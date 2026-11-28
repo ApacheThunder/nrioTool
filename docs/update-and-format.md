@@ -22,7 +22,8 @@ boots firmware directly, [restore the compatible safe-mode route](safe-mode.md)
 first. On DSi, the stock updater also requires the recognized DSi
 safe-mode patch before it upgrades. An archived version appearing in
 Check Cart does not guarantee it can be upgraded. For example, DS Fire
-Link 1.23o recognition is read-only.
+Link / Ultra N-Card 1.23o recognition is read-only. See the
+[Fire Card archive audit](fire-card-archive-audit.md) for the sampled builds.
 
 **Advanced NAND tools → Repair stock uDisk** is separate from the install
 menu. Use it for supported layouts with damaged stock firmware, not as

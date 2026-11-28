@@ -170,3 +170,10 @@ Removing a cart during a confirmation cancels the pending write. Never
 intentionally remove it while formatting or writing. If a write is
 interrupted, the old cart may still need repair. nrioTool does not resume
 an interrupted cart operation on the replacement.
+
+## Archived firmware matches
+
+Check Cart can name older uDisk builds and compare the safe-mode ARM9
+against archived samples. A match identifies firmware, not the cart
+model, and does not make an installer available. See the
+[Fire Card archive audit](fire-card-archive-audit.md) for the tested inputs.
