@@ -1,3 +1,4 @@
+#include "archive-safe-mode.h"
 #include <nds.h>
 #include <errno.h>
 #include <limits.h>
@@ -356,8 +357,11 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
     }
     add_rom(boot, "Primary 0x8000", &first);
     uint32_t safe_arm9;
-    if (nrio_safe_mode_arm9_crc(info->sectors, &first, &safe_arm9))
+    if (nrio_safe_mode_arm9_crc(info->sectors, &first, &safe_arm9)) {
         line(boot, " Safe ARM9 CRC %08lX", (unsigned long)safe_arm9);
+        const char *sample = nrio_archive_safe_mode(safe_arm9);
+        if (sample) line(boot, " ARM9 match: %s", sample);
+    }
     if (game_marker)
         line(boot, "0x40000 has a <<GAME>> marker.");
     else if (primary_occupies_secondary)

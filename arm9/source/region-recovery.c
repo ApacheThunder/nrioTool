@@ -167,13 +167,20 @@ struct nrio_boot_rom nrio_inspect_boot(uint32_t table, uint32_t sectors)
 bool nrio_safe_mode_arm9_crc(uint32_t sectors, const struct nrio_boot_rom *rom, uint32_t *result)
 {
     uint8_t sector[SECTOR];
-    if (!rom || !result || (rom->kind != NRIO_BOOT_STOCK && rom->kind != NRIO_BOOT_PATCHED) ||
-        rom->address >= SAFE_LIMIT || !full_map_entry(rom->address, sectors) ||
-        !nrio_recovery_read(rom->address / SECTOR, 1, sector) || !compact(sector) ||
-        word(sector + 0x80) != rom->size || !section_valid(sector, rom->size, 0x20))
-        return false;
+    if (!rom || !result || rom->address < 0x18000 || rom->address >= SAFE_LIMIT ||
+        !full_map_entry(rom->address, sectors) ||
+        !nrio_recovery_read(rom->address / SECTOR, 1, sector)) return false;
+    const uint32_t size = word(sector + 0x80);
+    const bool standard = (rom->kind == NRIO_BOOT_STOCK || rom->kind == NRIO_BOOT_PATCHED) &&
+                          size == rom->size && size <= SAFE_LIMIT && compact(sector);
+    /* The archived 4 Gbit Fire Link header has a stale CRC16 and declares
+       8.5 MiB. Recognize that exact header for diagnostics only. Never
+       classify it as a writable safe-mode layout. */
+    const bool legacy = rom->kind == NRIO_BOOT_UNKNOWN &&
+        (nrio_update_crc32(UINT32_MAX, sector, SECTOR) ^ UINT32_MAX) == 0x030a976d;
+    if ((!standard && !legacy) || !section_valid(sector, size, 0x20)) return false;
     uint32_t start = word(sector + 0x20), left = word(sector + 0x2c), offset = start;
-    if (start % SECTOR || rom->size > SAFE_LIMIT) return false;
+    if (start % SECTOR || start >= SAFE_LIMIT || left > SAFE_LIMIT - start) return false;
     uint32_t crc = UINT32_MAX, address;
     while (left) {
         if ((offset == start || offset % MAP_BYTES == 0) &&

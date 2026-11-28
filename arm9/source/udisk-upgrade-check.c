@@ -126,6 +126,10 @@ const struct nrio_udisk_archive *nrio_identify_archived_udisk(
         struct nrio_udisk_archive archive;
         uint32_t header_crc, second_crc;
     } known[] = {
+        {{"Fire Link 1.22c (8G)", 0xb1440, true, {0}}, 0x52fb6b25, 0x6bd4a435},
+        {{"Fire Link 1.22c", 0xaf640, true, {0}}, 0x52fb6b25, 0x4045f3fc},
+        {{"MK5 1.22f (16G family)", 0xca240, true, {0}}, 0x52fb6b25, 0x520cd29f},
+        {{"MK5 1.22f (8G family)", 0xca240, true, {0}}, 0x52fb6b25, 0x747d5005},
         {{"DS Linker 1.22G", 0xca240, true, {0x6c6fb904, 0x7476355f}}, 0x52fb6b25, 0x785c3c0a},
         {{"DS Linker 1.22N (16G)", 0xcbe40, true, {0xd97b481f}}, 0x52fb6b25, 0xe298c97e},
         {{"DS Linker 1.22N (8G)", 0xcbe40, true, {0x1e3ef963, 0x5d1ecdf7}}, 0x52fb6b25, 0x70e79b15},
@@ -140,10 +144,12 @@ const struct nrio_udisk_archive *nrio_identify_archived_udisk(
         {{"uDisk 1.23 family", 0xcc640, true,
           {0xe6127417, 0x649d01f2, 0x791a9e77, 0x521d0c43, 0xd09279a6, 0xcd15e623}}, 0x52fb6b25, 0xdd5d3138},
         {{"uDisk 1.23 family", 0xcc240, true, {0x8ab0fd5c, 0x7d201a10, 0x71cc1e0a}}, 0x52fb6b25, 0x522e3131},
-        {{"Fire Link 1.23o", 0x118240, true, {0}}, 0x52fb6b25, 0x87e45870},
+        {{"Fire Link / Ultra NC 1.23o", 0x118240, true, {0}}, 0x52fb6b25, 0x87e45870},
         {{"Early Fire Link dump", 0x6ec40, true, {0}}, 0x52fb6b25, 0xcdf180ec},
         {{"UFPEX 1.21H", 0x70a40, true, {0xdbba7a69, 0x8ee5adda}}, 0x52fb6b25, 0x509f0714},
         {{"uDisk 1.33 beta", 0x8fc40, false, {0xe053174e}}, 0x7b89635b, 0x146d52b3},
+        {{"DS Linker 1.39", 0x90440, false, {0}}, 0x2b48d9e9, 0x5e34537c},
+        {{"uDisk 1.42", 0x90440, false, {0}}, 0x2b48d9e9, 0x86381aa4},
         {{"uDisk 1.41 / Linker 1.40", 0x90440, false, {0x992a7515, 0xebc41b7a}}, 0x2b48d9e9, 0x7c908e1e},
         {{"uDisk 1.43", 0x91e40, false, {0xa9832196}}, 0xdf310827, 0x67634b4e},
         {{"uDisk 1.44", 0x91c40, false, {0x0703601d}}, 0x4d9daf2c, 0xc3ec801b},
