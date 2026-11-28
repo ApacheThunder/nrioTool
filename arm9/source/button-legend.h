@@ -3,13 +3,20 @@
 
 #include <stdio.h>
 
-/* Leave column 31 unused to keep libnds from wrapping the border. */
+/* Center a 30-column box. Don't print the right margin, since a newline
+   after column 32 can make libnds wrap twice. */
+static inline void nrio_button_legend_centered(const char *top, const char *middle, const char *bottom)
+{
+    puts(" +--------- BUTTONS ----------+");
+    printf(" | %-26.26s |\n", top);
+    if (middle) printf(" | %-26.26s |\n", middle);
+    if (bottom) printf(" | %-26.26s |\n", bottom);
+    printf(" +----------------------------+");
+}
+
 static inline void nrio_button_legend(const char *top, const char *bottom)
 {
-    puts("+---------- BUTTONS ----------+");
-    printf("| %-27.27s |\n", top);
-    if (bottom) printf("| %-27.27s |\n", bottom);
-    printf("+-----------------------------+");
+    nrio_button_legend_centered(top, bottom, NULL);
 }
 
 #endif

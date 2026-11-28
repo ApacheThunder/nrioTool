@@ -835,11 +835,12 @@ static MenuAction PickAction(const char *title, const MenuItem (&items)[count], 
 	for (;;) {
 		if (redraw) {
 			consoleClear();
-			const size_t footer = MENU_CONTROLS_ROW - MENU_CONSOLE_TOP;
-			if (2 + visibleCount * 2 > footer + 1) {
+			// A single-row legend is three rows tall, including its borders.
+			const size_t footer = MENU_CONTROLS_ROW - BottomConsoleRow() - 2;
+			size_t row = 2;
+			if (2 * visibleCount + 1 > footer) {
 				// Long menus use a uniform one-row list above the footer.
-				const size_t footerRow = 24 - BottomConsoleRow() - 4;
-				const size_t rows = footerRow - 3;
+				const size_t rows = footer - 3;
 				const size_t from = selected < rows ? 0 : selected - rows + 1;
 				const size_t to = from + rows < visibleCount ? from + rows : visibleCount;
 				printf("%s\n", title);
@@ -847,21 +848,18 @@ static MenuAction PickAction(const char *title, const MenuItem (&items)[count], 
 					printf("Options %lu-%lu of %lu\n", (unsigned long)(from + 1),
 					       (unsigned long)to, (unsigned long)visibleCount);
 				else putchar('\n');
-				for (size_t i = from; i < to; ++i)
+				for (size_t i = from; i < to; ++i, ++row)
 					printf("%c %s\n", i == selected ? '>' : ' ', visible[i]->label);
-				for (size_t row = 2 + to - from; row < footerRow; ++row) putchar('\n');
-				nrio_button_legend(exits ? "Up/Down A Select B Exit" : "Up/Down A Select B Back", nullptr);
 			} else {
 				printf("%s\n\n", title);
-				size_t row = 2;
 				for (size_t i = 0; i < visibleCount; ++i) {
 					if (i) { putchar('\n'); ++row; }
 					printf("%c %s\n", i == selected ? '>' : ' ', visible[i]->label);
 					++row;
 				}
-				for (; row < footer; ++row) putchar('\n');
-				puts(exits ? "Up/Down  A Select  B Exit" : "Up/Down  A Select  B Back");
 			}
+			for (; row < footer; ++row) putchar('\n');
+			nrio_button_legend(exits ? "Up/Down  A Select  B Exit" : "Up/Down  A Select  B Back", nullptr);
 			redraw = false;
 		}
 

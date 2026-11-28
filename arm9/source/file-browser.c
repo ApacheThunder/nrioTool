@@ -250,8 +250,9 @@ static void check_rom_file(const char *path, const struct volume *volume)
         return;
     }
     consoleClear();
-    printf("Check ROM launch\n\n%lu of %u ROM map slots\n\nA Scan file  B Back\n",
+    printf("Check ROM launch\n\n%lu of %u ROM map slots\n\n",
            (unsigned long)chunks, NRIO_LAUNCH_MAX);
+    nrio_button_legend("A Scan file  B Back", NULL);
     if (!(input() & KEY_A)) { fclose(f); return; }
     uint32_t done = 0;
     bool ok = fseek(f, 0, SEEK_SET) == 0;
@@ -463,7 +464,7 @@ static void transfer_summary(const char *summary, char done[][32], unsigned coun
             nrio_button_legend("Up/Down Scroll  X Summary", "A/B Back");
         } else {
             printf("%s\n\n", summary);
-            nrio_button_legend(count ? "X Completed files  A/B Back" : "A/B Back", NULL);
+            nrio_button_legend(count ? "X Completed files A/B Back" : "A/B Back", NULL);
         }
         unsigned key = input();
         if (key & (KEY_A | KEY_B)) return;
@@ -617,8 +618,11 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
             else printf("%u files %s\n", clip.count, clip.mode == CUTTING ? "queued to move" : queued ? "queued to copy" : "marked");
             if (queued) BottomConsoleQueuedColor(false);
         } else putchar('\n');
+        // Align the four-row browser legend with the other menu footers.
+        for (int row = BottomConsoleRow() + LIST_ROWS + 4; row < MENU_CONTROLS_ROW - 3; ++row)
+            putchar('\n');
         nrio_button_legend(count > 1 || cart_problem ? "L/R Drive  A Open  B Back" : "A Open   B Back",
-                           queued ? "X Actions Y Paste START New" : "X Actions SEL Mark ST New");
+                           queued ? "X Actions Y Paste ST New" : "X Actions SEL Mark ST New");
         unsigned key = input();
         if (nrio_slot1_changed()) break;
         if (key & KEY_B) {

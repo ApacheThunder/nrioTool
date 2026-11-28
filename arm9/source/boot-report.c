@@ -26,7 +26,7 @@
 #include "udisk-setup-io.h"
 #include "udisk-upgrade-check.h"
 
-enum { PAGE_COUNT = 7, REPORT_LINES = 20, VISIBLE_LINES = 12, LINE_BYTES = 32, SECTOR = 512 };
+enum { PAGE_COUNT = 7, REPORT_LINES = 20, VISIBLE_LINES = 13, LINE_BYTES = 32, SECTOR = 512 };
 struct report_page { char line[REPORT_LINES][LINE_BYTES]; unsigned count; };
 enum menu_file { NOT_CHECKED, MISSING, VALID_HEADER, UNKNOWN_HEADER, READ_ERROR };
 enum early_state { NO_READ, UNSTABLE_MAIN, ERASED, KNOWN_HEADER, UNKNOWN_MAIN };
@@ -225,10 +225,12 @@ static enum nrio_report_action show_report(const struct report_page *pages, bool
         const unsigned max_offset = p->count > VISIBLE_LINES ? p->count - VISIBLE_LINES : 0;
         for (unsigned i = 0; i < VISIBLE_LINES; ++i)
             puts(i + offset < p->count ? p->line[i + offset] : "");
-        nrio_button_legend("L Help  R Retry  A/B Back",
-                           max_offset ? "Up/Down Scroll  Left/Right Pg" : "Left/Right Page");
-        printf("\n%s", backup_available ? "X Backup  Y Scan  SEL 4GiB"
-                             : scan_available ? "Y Scan  SEL 4GiB" : "SEL 4GiB probe");
+        // Leave one blank row above the box and one at the bottom of the screen.
+        putchar('\n');
+        nrio_button_legend_centered("L Help  R Retry  A/B Back",
+                                max_offset ? "Up/Dn Scroll Left/Right Pg" : "Left/Right Page",
+                                backup_available ? "X Backup  Y Scan  SEL 4GiB" :
+                                scan_available ? "Y Scan  SEL 4GiB" : "SEL 4GiB probe");
         for (;;) {
             swiWaitForVBlank();
             if (nrio_slot1_changed()) return NRIO_REPORT_BACK;

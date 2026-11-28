@@ -12,6 +12,7 @@
 #include "slot1-watch.h"
 #include "region-recovery.h"
 #include "boot-report.h"
+#include "button-legend.h"
 #include "fireline-layout.h"
 #include "boot-spare.h"
 #include "c1-diagnostics.h"
@@ -200,7 +201,8 @@ static int choose_backup(const char *root, const char *title)
     }
     for (;;) {
         consoleClear();
-        printf("%s\n\nBackup: block0-%03d\n\nLeft / Right: choose backup\nA: inspect   B: cancel\n", title, index);
+        printf("%s\n\nBackup: block0-%03d\n\n", title, index);
+        nrio_button_legend("Left/Right Choose backup", "A Inspect  B Cancel");
         uint32_t down;
         do {
             swiWaitForVBlank();
@@ -566,7 +568,8 @@ bool nrioTool_c1_read_test(const char *root)
 {
     struct reference_state state = {.root = root, .index = -1};
     consoleClear();
-    puts("Compare NAND reads with and\nwithout the last C1 command.\nUse a working N-Card.\n\nA Choose known-good backup\nX Run without a backup\nB Back");
+    puts("Compare NAND reads with and\nwithout the last C1 command.\nUse a working N-Card.\n");
+    nrio_button_legend_centered("A Choose known-good backup", "X Run without a backup", "B Back");
     unsigned key;
     do { swiWaitForVBlank(); scanKeys(); key = keysDown(); } while (!(key & (KEY_A | KEY_B | KEY_X)));
     if (key & KEY_B) return true;
