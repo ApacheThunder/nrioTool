@@ -74,7 +74,7 @@ The Main Menu probes Slot-1 with the read-only NAND backend and lists the SRL du
 
 The SRL and banner dumps save to the current storage's `nrioFiles` directory. They publish the finished file after a successful read and close. Press **B** during a dump to cancel. Safe-mode dumps get numbered filenames when a previous dump exists. Move other existing outputs before repeating a dump.
 
-**Test NAND dump** uses the raw NAND reader to save the first 3,300 sectors as `nrio_data.bin`. Starting it replaces any existing file of that name. Cancelling with **B** keeps the partial file.
+**Test NAND dump** offers two options that read through the raw NAND driver. **Quick dump (3300 sectors)** is the original sample and replaces `nrioFiles/nrio_data.bin`. **Full dump to DSi SD** reads the main area of every physical sector for a recognized NAND chip and saves `sd:/nrioFiles/nrio-full.bin`. It does not include spare/OOB data. Full dump checks SD free space and won’t overwrite an existing dump. Cancelling with **B** or hitting an I/O error can leave a partial file (`nrio-full.part` for the full dump).
 
 ## Mount the N-Card over USB
 

@@ -21,6 +21,7 @@
 #include "nds_card.h"
 #include "launch_engine.h"
 #include "srl-dump.h"
+#include "nand-dump.h"
 #include "slot2-usb.h"
 #include "slot1-watch.h"
 #include "udisk-setup.h"
@@ -43,15 +44,6 @@ extern "C" const u8 usb_mount_bin_end[] __attribute__((weak));
 
 #define CONSOLE_SCREEN_WIDTH 32
 #define CONSOLE_SCREEN_HEIGHT 24
-
-// #define NUM_SECTORS 4023552
-// #define NUM_SECTORS 3991808
-// #define NUM_SECTORS 524288 // 2GBIT (256MB)
-// #define NUM_SECTORS 32769
-// #define NUM_SECTORS 16896
-// #define NUM_SECTORS 10000
-// #define NUM_SECTORS 5056
-#define NUM_SECTORS 3300 // Default
 
 #define SECTOR_SIZE 512
 
@@ -538,90 +530,168 @@ void DoImageDump() {
 	}
 }
 
-void DoTestDump() {
+// The 32-column console can wrap twice if a line fills the last column.
+static void DrawNandDumpScreen(const char *title, const char *detail,
+                               const char *line2 = nullptr, const char *line3 = nullptr,
+                               const char *buttons = nullptr) {
+	SelectBotConsole();
 	consoleClear();
-	DoWait(60);
-	iprintf("About to dump %d sectors.\n\n", NUM_SECTORS);
-	puts("A Continue  B Back");
-	for (;;) {
+	printf("%.30s\n\n", title);
+	const char *lines[] = {detail, line2, line3};
+	for (const char *line : lines) {
+		if (line) printf("%.30s\n", line);
+	}
+	if (buttons) {
+		printf("\x1b[%d;0f", MENU_CONTROLS_ROW - BottomConsoleRow() - 2);
+		nrio_button_legend(buttons, nullptr);
+	}
+}
+
+static void NandDumpError(const char *detail, const char *line2 = nullptr) {
+	DrawNandDumpScreen("NAND dump stopped", detail, line2, nullptr, "A or B Back");
+	do {
 		swiWaitForVBlank();
 		scanKeys();
-		const u32 keys = keysDown();
-		if (keys & KEY_B) return;
-		if (keys & KEY_A) break;
+	} while (!(keysDown() & (KEY_A | KEY_B)));
+}
+
+struct NandDumpSession {
+	FILE *file;
+	u32 sectors;
+	u32 progressInterval;
+	bool full;
+};
+
+static bool NandDumpContinue(u32 done, void *context) {
+	const auto &session = *static_cast<NandDumpSession *>(context);
+	scanKeys();
+	if (!nrio_slot1_allowed() || (keysDown() & KEY_B)) return false;
+	if (done % session.progressInterval == 0) {
+		char progress[32];
+		snprintf(progress, sizeof(progress), "%lu / %lu sectors",
+		         (unsigned long)done, (unsigned long)session.sectors);
+		DrawNandDumpScreen(session.full ? "Dumping full NAND" : "Dumping quick NAND sample",
+		                   progress, nullptr, nullptr, "B Cancel");
 	}
-	if ((wasDSi && !sdMounted) || (!wasDSi && !fatMounted)) {
-		MountFATDevices(wasDSi);
-		if ((wasDSi && !sdMounted) || (!wasDSi && !fatMounted)) { DoFATerror(true, wasDSi); return; }
+	return true;
+}
+
+static void DoTestDump(bool full) {
+	if (!nrio_slot1_allowed()) return;
+	if ((wasDSi && !sdMounted) || (!wasDSi && !fatMounted)) MountFATDevices(wasDSi);
+	if (full && (!wasDSi || !sdMounted)) {
+		NandDumpError("Full dump needs DSi SD.");
+		return;
 	}
-	consoleClear();
-	puts("Probing raw NAND...");
+	if (!full && ((wasDSi && !sdMounted) || (!wasDSi && !fatMounted))) {
+		NandDumpError(wasDSi ? "Could not mount the DSi SD." : "Could not mount storage.");
+		return;
+	}
+
+	DrawNandDumpScreen("Test NAND dump", "Probing raw NAND...");
 	nrio_raw_info info;
 	if (!nrio_srl_open(&info)) {
-		DoError("Could not probe Slot-1 NAND.", false);
+		NandDumpError("Could not probe Slot-1 NAND.");
 		return;
 	}
-	if (info.sectors < NUM_SECTORS) {
+	const u32 sectors = full ? info.sectors : NRIO_TEST_DUMP_SECTORS;
+	if (info.sectors < sectors) {
 		nrio_recovery_shutdown();
-		DoError("NAND smaller than dump range.", false);
+		NandDumpError("NAND smaller than dump range.");
 		return;
 	}
-	const char *path = sdMounted ? "sd:/nrioFiles/nrio_data.bin" : "fat:/nrioFiles/nrio_data.bin";
-	puts("Opening nrio_data.bin...");
-	FILE *dest = fopen(path, "wb");
-	if (!dest) {
-		nrio_recovery_shutdown();
-		DoError("Could not open nrio_data.bin.", false);
-		return;
-	}
-	puts("Reading first NAND sector...");
-	ProgressTracker = NUM_SECTORS;
-	textBuffer = "Dumping sectors to nrio_data.bin\n\nPress [B] to abort...\n\n\n";
-	textProgressBuffer = "Sectors Remaining: ";
-	bool readFailed = false;
-	bool saveFailed = false;
-	bool cancelled = false;
-	for (int i = 0; i < NUM_SECTORS; ++i) {
-		scanKeys();
-		if (keysDown() & KEY_B) {
-			cancelled = true;
-			break;
+
+	const char *path = full ? "sd:/nrioFiles/nrio-full.bin" :
+		sdMounted ? "sd:/nrioFiles/nrio_data.bin" : "fat:/nrioFiles/nrio_data.bin";
+	const char *partial = full ? "sd:/nrioFiles/nrio-full.part" : path;
+	if (full) {
+		struct statvfs space;
+		if (access(path, F_OK) == 0 || access(partial, F_OK) == 0) {
+			nrio_recovery_shutdown();
+			NandDumpError("Move nrio-full.bin or .part", "before dumping again.");
+			return;
 		}
-		if (!nrio_recovery_read(i, 1, ReadBuffer)) {
-			readFailed = true;
-			break;
-		}
-		if (fwrite(ReadBuffer, SECTOR_SIZE, 1, dest) != 1) {
-			saveFailed = true;
-			break;
-		}
-		--ProgressTracker;
-		UpdateProgressText = true;
-	}
-	if (fclose(dest)) saveFailed = true;
-	nrio_recovery_shutdown();
-	while (UpdateProgressText) swiWaitForVBlank();
-	if (saveFailed) {
-		DoError("Could not save nrio_data.bin.\nFile may be incomplete.", false);
-		return;
-	}
-	if (readFailed) {
-		DoError("Could not read NAND.\nFile may be incomplete.", false);
-		return;
-	}
-	consoleClear();
-	puts(cancelled ? "Dump cancelled.\nPartial file saved.\n" : "Sector dump finished!\n");
-	printf("Press [A] to return to menu\n\n");
-	printf("Press [B] to exit\n");
-	while(1) {
-		swiWaitForVBlank();
-		scanKeys();
-		if(keysDown() & KEY_A) return;
-		if(keysDown() & KEY_B) { 
-			ErrorState = true;
+		if (statvfs("sd:/", &space) != 0 ||
+		    (u64)space.f_bsize * space.f_bavail < (u64)sectors * NRIO_DUMP_SECTOR_BYTES) {
+			nrio_recovery_shutdown();
+			NandDumpError("Not enough free space on SD", "or SD space could not be read.");
 			return;
 		}
 	}
+
+	char id[32], size[32];
+	snprintf(id, sizeof(id), "NAND ID %08lX", (unsigned long)info.nand_id);
+	snprintf(size, sizeof(size), "%lu sectors (%lu KiB)",
+	         (unsigned long)sectors, (unsigned long)(sectors / 2));
+	DrawNandDumpScreen(full ? "Full NAND dump (main data)" : "Quick NAND dump", id, size,
+	                   full ? "Save nrio-full.bin to SD." : "Replaces nrio_data.bin.",
+	                   "A Continue  B Back");
+	for (;;) {
+		swiWaitForVBlank();
+		scanKeys();
+		if (!nrio_slot1_allowed() || (keysDown() & KEY_B)) {
+			nrio_recovery_shutdown();
+			return;
+		}
+		if (keysDown() & KEY_A) break;
+	}
+
+	constexpr u32 chunkSectors = 32;
+	alignas(4) static u8 buffer[chunkSectors * NRIO_DUMP_SECTOR_BYTES];
+	FILE *dest = fopen(partial, "wb");
+	if (!dest) {
+		nrio_recovery_shutdown();
+		NandDumpError("Could not create dump file.");
+		return;
+	}
+	NandDumpSession session{dest, sectors, full ? 2048u : 64u, full};
+	const nrio_dump_ops ops{
+		NandDumpContinue,
+		[](u32 lba, u32 count, void *data, void *) {
+			return nrio_recovery_read(lba, count, data);
+		},
+		[](const void *data, u32 count, void *ctx) {
+			auto &out = *static_cast<NandDumpSession *>(ctx);
+			return nrio_slot1_allowed() &&
+			       fwrite(data, NRIO_DUMP_SECTOR_BYTES, count, out.file) == count;
+		},
+		&session,
+	};
+	u32 done;
+	// Keep the existing single-sector read/write cadence for a same-cart quick dump.
+	const auto result = nrio_stream_nand_dump(sectors, full ? chunkSectors : 1, buffer, &ops, &done);
+	const bool closed = fclose(dest) == 0;
+	nrio_recovery_shutdown();
+	const bool changed = !nrio_slot1_allowed();
+	const bool finished = result == NRIO_DUMP_OK && closed && !changed;
+	const bool published = finished && (!full || rename(partial, path) == 0);
+	char copied[32], readFailure[32];
+	snprintf(copied, sizeof(copied), "%lu / %lu sectors",
+	         (unsigned long)done, (unsigned long)sectors);
+	const char *title = "NAND dump stopped";
+	const char *detail;
+	const char *file = full ? "Check nrio-full.part on SD." : "nrio_data.bin may be partial.";
+	if (published) {
+		title = "NAND dump complete";
+		detail = full ? "Saved nrio-full.bin to SD." : "Saved nrio_data.bin.";
+		file = nullptr;
+	} else if (changed) {
+		detail = "Cart removed or changed.";
+	} else if (!closed || result == NRIO_DUMP_SAVE_FAILED) {
+		detail = "Could not save the dump.";
+	} else if (result == NRIO_DUMP_READ_FAILED) {
+		snprintf(readFailure, sizeof(readFailure), "Read failed near LBA %lX.", (unsigned long)done);
+		detail = readFailure;
+	} else if (!finished) {
+		detail = "Dump cancelled.";
+	} else {
+		detail = "Could not rename the dump.";
+	}
+	DrawNandDumpScreen(title, detail, file, copied, "A or B Back");
+	do {
+		swiWaitForVBlank();
+		scanKeys();
+	} while (!(keysDown() & (KEY_A | KEY_B)));
 }
 
 static void RefreshSrlLayout() {
@@ -807,7 +877,7 @@ static void DoUsbMount() {
 enum class MenuAction {
 	Back, CartChanged,
 	Utility, Dldi, FileBrowser,
-	DumpMain, DumpStage2, DumpUdisk, DumpFireline, DumpBanner, DumpCartRom, TestDump,
+	DumpMain, DumpStage2, DumpUdisk, DumpFireline, DumpBanner, DumpCartRom, TestDump, QuickNandDump, FullNandDump,
 	BootCart, BootGm9, Usb,
 	CheckCart, ExportRecovery, CompareC1, SaveBlock0, Advanced, BuildUpdate,
 	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ReplaceSafeMode, RepairUdisk, UdiskSetup, QuickFormat, FullFormat,
@@ -1083,6 +1153,16 @@ static void RunDldiMenu() {
 	}
 }
 
+static void RunNandDumpMenu() {
+	const MenuItem items[] = {
+		{MenuAction::QuickNandDump, "Quick dump (3300 sectors)"},
+		{MenuAction::FullNandDump, "Full dump to DSi SD"},
+	};
+	const auto action = PickAction("Test NAND dump", items);
+	if (action == MenuAction::QuickNandDump) DoTestDump(false);
+	else if (action == MenuAction::FullNandDump) DoTestDump(true);
+}
+
 static MenuAction MainMenu() {
 	const MenuItem items[] = {
 		{MenuAction::FileBrowser, "File Browser"},
@@ -1240,7 +1320,7 @@ int main(int argc, char **argv) {
 			case MenuAction::DumpBanner:
 				DoNandDump("banner.bin", NRIO_RAW_BANNER_OFFSET, NRIO_RAW_BANNER_BYTES / SECTOR_SIZE, /*padBanner=*/true);
 				break;
-			case MenuAction::TestDump: DoTestDump(); break;
+			case MenuAction::TestDump: RunNandDumpMenu(); break;
 			default: ErrorState = true; break;
 		}
 		swiWaitForVBlank();
