@@ -1,19 +1,23 @@
 #!/bin/sh
 # Diagnostic regressions against a local checkout of fire-card-archive.
 set -eu
-if [ "$#" -ne 1 ]; then
-    echo "Usage: $0 /path/to/fire-card-archive" >&2
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+    echo "Usage: $0 /path/to/fire-card-archive [increased-limit.nds]" >&2
     exit 2
 fi
 archive=$(cd "$1" && pwd)
+modified=${2:-}
+case "$modified" in ""|/*) ;; *) modified="$PWD/$modified" ;; esac
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 "${HOST_CC:-cc}" -std=c11 -Wall -Wextra -Werror -O2 -ffunction-sections -fdata-sections \
     -Iarm9/source -Itests/mocks/archive tests/archived-firmware.c \
-    arm9/source/archive-safe-mode.c arm9/source/udisk-upgrade-check.c arm9/source/srl-dump.c \
+    arm9/source/archive-safe-mode.c arm9/source/boot-identity.c arm9/source/udisk-upgrade-check.c arm9/source/srl-dump.c \
     arm9/source/fireline-layout.c arm9/source/region-recovery.c arm9/source/recovery_nand/restore.c \
     -Wl,--gc-sections -o "$tmp/check"
+
+"$tmp/check" identity
 
 firmware() {
     bsdtar -xOf "$archive/$1" "$2" > "$tmp/firmware.nds"
@@ -34,9 +38,10 @@ firmware 'Ultra N-Card/Ultra_N-Card_v123o.rar' unc_123o_english/udisk/roms/NAND_
     'Fire Link / Ultra NC 1.23o' 118240
 
 safe() { "$tmp/check" safe "$archive/$1" "$2" "$3"; }
-safe 'DS Fire Link/Dumps/4GBit (old revision)/stage2.bin' 'early Fire Link' dca3e6fc
+safe 'DS Fire Link/Dumps/4GBit (old revision)/stage2.bin' 'early FL / Linker' dca3e6fc
 safe 'DS Fire Link/Dumps/8GBit/stage2.nds' 'Fire Link 8G' 9207ea03
 safe 'DS Fire Link/Dumps/16GBit/stage2.nds' 'Fire Link 16G' 08dd4499
 safe 'ExpressCard/Dumps/nrio_stage2.nds' 'ExpressCard' 7aa1f862
 safe 'NeoFlash/MK5/Dumps/16GBit/stage2.nds' 'MK5 GIGA' 9fd001d3
 safe 'NeoFlash/MK5 DX/Dumps/16GBit/stage2.nds' 'MK5 DX' 903b7b00
+if [ -n "$modified" ]; then "$tmp/check" safe "$modified" 'modded USB limit' c31cb9f8; fi

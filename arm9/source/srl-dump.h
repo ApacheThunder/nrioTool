@@ -19,6 +19,8 @@ struct nrio_srl_layout {
 
 bool nrio_srl_open(struct nrio_raw_info *info);
 struct nrio_srl_layout nrio_srl_detect(uint32_t sectors);
+/* Read-only recognition. Returns declared size, or zero on no match. */
+uint32_t nrio_srl_direct_ds(uint32_t address, uint32_t sectors);
 bool nrio_srl_plan(uint32_t table, uint32_t sectors,
                    uint32_t addresses[NRIO_SRL_MAP_ENTRIES], uint32_t *blocks);
 

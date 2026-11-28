@@ -10,6 +10,7 @@
 #include "udisk/updater.h"
 #include "udisk-upgrade-check.h"
 #include "bundle-assets.h"
+#include "boot-identity.h"
 
 enum { SECTOR = 512, PAGE = 2048, SPARE = 64, MAP_BYTES = 0x4000,
        SAFE_LIMIT = 0x40000, UDISK_BYTES = 0xc0000 };
@@ -164,7 +165,8 @@ struct nrio_boot_rom nrio_inspect_boot(uint32_t table, uint32_t sectors)
 
 /* Fingerprint the executable separately from the ARM7 patch and banner,
    so a hardware report can distinguish safe-mode revisions. Read only. */
-bool nrio_safe_mode_arm9_crc(uint32_t sectors, const struct nrio_boot_rom *rom, uint32_t *result)
+bool nrio_safe_mode_identity(uint32_t sectors, const struct nrio_boot_rom *rom,
+                             struct nrio_safe_mode_identity *result)
 {
     uint8_t sector[SECTOR];
     if (!rom || !result || rom->address < 0x18000 || rom->address >= SAFE_LIMIT ||
@@ -176,12 +178,18 @@ bool nrio_safe_mode_arm9_crc(uint32_t sectors, const struct nrio_boot_rom *rom, 
     /* The archived 4 Gbit Fire Link header has a stale CRC16 and declares
        8.5 MiB. Recognize that exact header for diagnostics only. Never
        classify it as a writable safe-mode layout. */
-    const bool legacy = rom->kind == NRIO_BOOT_UNKNOWN &&
-        (nrio_update_crc32(UINT32_MAX, sector, SECTOR) ^ UINT32_MAX) == 0x030a976d;
-    if ((!standard && !legacy) || !section_valid(sector, size, 0x20)) return false;
+    uint32_t header_crc = nrio_update_crc32(UINT32_MAX, sector, SECTOR) ^ UINT32_MAX;
+    const bool legacy = rom->kind == NRIO_BOOT_UNKNOWN && header_crc == 0x030a976d;
+    /* The increased-limit capture uses a different ARM7 boot stub. */
+    const bool modified = rom->kind == NRIO_BOOT_COMPACT && header_crc == 0xfedd3eee;
+    if ((!standard && !legacy && !modified) || !section_valid(sector, size, 0x20)) return false;
     uint32_t start = word(sector + 0x20), left = word(sector + 0x2c), offset = start;
     if (start % SECTOR || start >= SAFE_LIMIT || left > SAFE_LIMIT - start) return false;
     uint32_t crc = UINT32_MAX, address;
+    struct nrio_safe_mode_identity identity = {0};
+    enum { DESC_BYTES = 18, CARRY_BYTES = DESC_BYTES - 1 };
+    uint8_t stream[CARRY_BYTES + SECTOR];
+    unsigned carry = 0;
     while (left) {
         if ((offset == start || offset % MAP_BYTES == 0) &&
             (!read_mapping(NRIO_RAW_PRIMARY_TABLE, offset, &address) ||
@@ -191,10 +199,25 @@ bool nrio_safe_mode_arm9_crc(uint32_t sectors, const struct nrio_boot_rom *rom, 
             return false;
         const uint32_t used = left < SECTOR ? left : SECTOR;
         crc = nrio_update_crc32(crc, sector, used);
+        memcpy(stream + carry, sector, used);
+        const unsigned available = carry + used;
+        for (unsigned i = 0; i + DESC_BYTES <= available; ++i) {
+            uint16_t pid;
+            if (stream[i] != DESC_BYTES || !nrio_safe_usb_pid(stream + i, &pid)) continue;
+            if (!identity.usb_descriptors) identity.usb_pid = pid;
+            else if (pid != identity.usb_pid) {
+                identity.usb_pid_mismatch = true;
+                identity.other_pid = pid;
+            }
+            ++identity.usb_descriptors;
+        }
+        carry = available < CARRY_BYTES ? available : CARRY_BYTES;
+        memmove(stream, stream + available - carry, carry);
         left -= used;
         offset += used;
     }
-    *result = crc ^ UINT32_MAX;
+    identity.arm9_crc = crc ^ UINT32_MAX;
+    *result = identity;
     return true;
 }
 

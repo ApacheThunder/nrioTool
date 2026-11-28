@@ -25,7 +25,15 @@ struct nrio_boot_rom {
 
 struct nrio_boot_rom nrio_inspect_boot(uint32_t table, uint32_t sectors);
 struct nrio_boot_rom nrio_inspect_primary_route(uint32_t sectors);
-bool nrio_safe_mode_arm9_crc(uint32_t sectors, const struct nrio_boot_rom *rom, uint32_t *crc);
+struct nrio_safe_mode_identity {
+    uint32_t arm9_crc;
+    uint16_t usb_pid, other_pid;
+    unsigned usb_descriptors;
+    bool usb_pid_mismatch;
+};
+
+bool nrio_safe_mode_identity(uint32_t sectors, const struct nrio_boot_rom *rom,
+                             struct nrio_safe_mode_identity *identity);
 const char *nrio_boot_kind_name(enum nrio_boot_kind kind);
 void nrio_install_region(const char *root, const struct nrio_raw_info *info,
                          void *snapshot, bool udisk, bool bios);

@@ -52,3 +52,24 @@ Run `tests/archived-firmware.sh /path/to/fire-card-archive` with a C compiler
 and bsdtar. The test puts the original firmware in deliberately non-contiguous
 mock NAND maps, checks both table positions, checks damage rejection, and
 verifies the new archive entries contain no write-eligible image hashes.
+
+
+## Identity follow-up
+
+- The exact same safe-mode ARM9 checksum, `DCA3E6FC`, occurs in the
+  archived 4 Gbit Fire Link and Apache Thunder's patched FPGA DS Linker
+  sample. The match is now labeled for both. Their surrounding ROM
+  headers are not interchangeable. The increased-limit safe-mode
+  sample has a distinct ARM9 checksum of `C31CB9F8`.
+- The normal setup word `10830000` occurs with both erase geometries in
+  Apache's captures. The Layton archive has setup word `10430000` and
+  raw prefix pair `6B 20` with trailer `4F`. Its different save pair
+  from Brain Age, despite the same nominal capacity, is another reason
+  not to use these bytes as a geometry fallback.
+- The ExpressCard file named `nrio_data.bin` starts with a compact
+  safe-mode header. From file offset `0x80000`, all 35 complete
+  128 KiB chunks are byte-identical. The DS Linker `nrio_test.bin`
+  begins with erased bytes and repeats early headers throughout, not
+  just near the start. Treat both as captures of an uncertain read
+  view, not as evidence that those physical NAND ranges should be
+  rewritten or that the sampling stride matches an erase block.

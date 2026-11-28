@@ -1,0 +1,19 @@
+#ifndef NRIO_BOOT_IDENTITY_H
+#define NRIO_BOOT_IDENTITY_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+struct nrio_gao_identity {
+    uint8_t save_pair[2], trailer;
+    /* Argument to the traced PC writer. 3 also represents its default. */
+    unsigned writer_selector;
+};
+
+/* Diagnostic information from the raw NAND prefix, never a geometry hint. */
+bool nrio_gao_identity(const uint8_t sector[512], struct nrio_gao_identity *identity);
+
+// Matches the device descriptor shape used by the archived NRIO safe modes.
+bool nrio_safe_usb_pid(const uint8_t data[18], uint16_t *pid);
+
+#endif

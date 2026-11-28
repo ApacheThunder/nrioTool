@@ -5,6 +5,7 @@
 #include "udisk-upgrade-check.h"
 #include "srl-dump.h"
 #include "archive-safe-mode.h"
+#include "boot-identity.h"
 #include "region-recovery.h"
 
 enum { SECTOR = 512, NAND_BYTES = 0x300000, FIRST = 0x80000 };
@@ -52,28 +53,101 @@ static int check_safe_mode(const char *path, const char *label, uint32_t expecte
     }
     assert(total >= 0x13400 && !ferror(file) && fclose(file) == 0);
     const struct nrio_boot_rom rom = nrio_inspect_boot(0x8000, NAND_BYTES / SECTOR);
-    uint32_t crc;
-    assert(nrio_safe_mode_arm9_crc(NAND_BYTES / SECTOR, &rom, &crc));
-    assert(crc == expected);
-    if (expected == 0xdca3e6fc) assert(rom.kind == NRIO_BOOT_UNKNOWN);
-    const char *match = nrio_archive_safe_mode(crc);
+    struct nrio_safe_mode_identity identity;
+    assert(nrio_safe_mode_identity(NAND_BYTES / SECTOR, &rom, &identity));
+    assert(identity.arm9_crc == expected);
+    if (expected == 0xdca3e6fc && rom.size == 0) assert(rom.kind == NRIO_BOOT_UNKNOWN);
+    if (expected == 0xc31cb9f8) assert(rom.kind == NRIO_BOOT_COMPACT);
+    const char *match = nrio_archive_safe_mode(identity.arm9_crc);
     assert(match && !strcmp(match, label));
-    assert(nrio_archive_safe_mode(crc ^ 1) == NULL);
+    assert(nrio_archive_safe_mode(identity.arm9_crc ^ 1) == NULL);
+    const unsigned copies = expected == 0xdca3e6fc ? 1u : 2u;
+    assert(identity.usb_descriptors == copies && identity.usb_pid == 0x5679);
+    assert(!identity.usb_pid_mismatch);
+
+    /* Add a distinct PID split across an ARM9 sector boundary. */
+    static const uint8_t descriptor[] = {
+        0x12, 0x01, 0x10, 0x01, 0, 0, 0, 0x10, 0x66, 0x66, 0x78, 0x56,
+        0x00, 0x01, 0x04, 0x20, 0x48, 0x01,
+    };
+    uint8_t *crossing = nand + rom.address + 0x3fa;
+    uint8_t original[sizeof(descriptor)];
+    memcpy(original, crossing, sizeof(original));
+    memcpy(crossing, descriptor, sizeof(descriptor));
+    assert(nrio_safe_mode_identity(NAND_BYTES / SECTOR, &rom, &identity));
+    assert(identity.usb_descriptors == copies + 1 && identity.usb_pid == 0x5678);
+    assert(identity.usb_pid_mismatch && identity.other_pid == 0x5679);
+    memcpy(crossing, original, sizeof(original));
 
     /* Reject a different header even when given an otherwise valid ROM plan. */
     nand[rom.address + 0x80] ^= 1;
-    assert(!nrio_safe_mode_arm9_crc(NAND_BYTES / SECTOR, &rom, &crc));
+    assert(!nrio_safe_mode_identity(NAND_BYTES / SECTOR, &rom, &identity));
     nand[rom.address + 0x80] ^= 1;
 
     /* The diagnostic must refuse an ARM9 mapping outside safe mode. */
     le32(nand + 0x8004, 0x40000);
-    assert(!nrio_safe_mode_arm9_crc(NAND_BYTES / SECTOR, &rom, &crc));
-    printf("%s safe-mode ARM9 matched (%08X).\n", label, crc);
+    assert(!nrio_safe_mode_identity(NAND_BYTES / SECTOR, &rom, &identity));
+    printf("%s safe-mode ARM9 matched (%08X).\n", label, expected);
+    return 0;
+}
+
+static int check_identity(void)
+{
+    uint8_t prefix[512] = {
+        0x67, 0x61, 0x6f, 0, 0, 0x0f, 0xc2, 0x20, 0x40, 0x12, 0, 0, 0x80, 0xe8,
+        0x60, 0, 0x21, 0xf0, 0x68, 0xcf,
+    };
+    struct nrio_gao_identity gao;
+    assert(nrio_gao_identity(prefix, &gao) && gao.writer_selector == 1 && gao.trailer == 0xcf);
+    prefix[0x0e] = 0x6b;
+    prefix[0x0f] = 0x20;
+    prefix[0x13] = 0x4f;
+    assert(nrio_gao_identity(prefix, &gao) && gao.writer_selector == 2 && gao.trailer == 0x4f);
+    prefix[0x0e] = 0x74;
+    prefix[0x0f] = 0x33;
+    assert(nrio_gao_identity(prefix, &gao) && gao.writer_selector == 3);
+    prefix[0x0e] ^= 1;
+    assert(nrio_gao_identity(prefix, &gao) && gao.writer_selector == 0);
+    prefix[0x12] ^= 1;
+    assert(!nrio_gao_identity(prefix, &gao));
+
+    /* Do not label a real DS-style direct ROM above 0x80000 as uDisk. */
+    memset(nand, 0xff, sizeof(nand));
+    const uint32_t target = 0x90000, table = 0x8000, sectors = NAND_BYTES / SECTOR;
+    le32(nand + table, target);
+    uint8_t *header = nand + target;
+    memset(header, 0, 512);
+    memcpy(header + 0x0c, "ABCD", 4);
+    le32(header + 0x20, 0x400);
+    le32(header + 0x2c, 0x100);
+    le32(header + 0x30, 0x600);
+    le32(header + 0x3c, 0x80);
+    le32(header + 0x80, 0x800);
+    uint16_t crc = nrio_safe_mode_crc16(header, 0x15e);
+    header[0x15e] = crc;
+    header[0x15f] = crc >> 8;
+    assert(nrio_srl_direct_ds(target, sectors) == 0x800);
+    assert(!nrio_srl_direct_ds(target, target / SECTOR));
+    struct nrio_srl_layout layout = nrio_srl_detect(sectors);
+    assert(layout.stage2_table == table && layout.bootleg && !layout.udisk_table);
+    uint32_t blocks;
+    assert(nrio_srl_plan(table, sectors, addresses, &blocks) && blocks == 1 && addresses[0] == target);
+    header[0x15e] ^= 1;
+    assert(!nrio_srl_direct_ds(target, sectors));
+    memcpy(header + 0x0c, "DSGB", 4);
+    crc = nrio_safe_mode_crc16(header, 0x15e);
+    header[0x15e] = crc;
+    header[0x15f] = crc >> 8;
+    assert(!nrio_srl_direct_ds(target, sectors));
+    layout = nrio_srl_detect(sectors);
+    assert(layout.udisk_table == table && !layout.stage2_table);
+    puts("GAO identity and direct-boot routing checks passed.");
     return 0;
 }
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "identity")) return check_identity();
     assert(argc == 5);
     if (!strcmp(argv[1], "safe"))
         return check_safe_mode(argv[2], argv[3], (uint32_t)strtoul(argv[4], NULL, 16));

@@ -177,3 +177,18 @@ Check Cart can name older uDisk builds and compare the safe-mode ARM9
 against archived samples. A match identifies firmware, not the cart
 model, and does not make an installer available. See the
 [Fire Card archive audit](fire-card-archive-audit.md) for the tested inputs.
+
+
+**NAND and early boot** shows the save-byte pair and trailer from a
+recognized raw `gao` prefix. The pair labels come from the traced
+Windows writer. They do not establish what save mode the ASIC is
+actually using, and the trailer is not a capacity or erase-size check.
+
+**Boot Tables** reports USB device descriptor IDs found inside the
+mapped safe-mode ARM9 executable. This is a static ROM read. It does
+not test whether the cart enumerates on a PC. If one of two matching
+descriptor copies has a different PID, the report prints both IDs.
+
+A validated DS-style ROM at or above NAND `0x80000` follows the existing
+**Dump bootleg SRL** path instead of being labeled uDisk from its
+address alone. The dumper still validates the full declared block map.

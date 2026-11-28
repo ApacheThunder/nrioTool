@@ -13,6 +13,8 @@
 #include "slot1-watch.h"
 #include "fireline-layout.h"
 #include "boot-spare.h"
+#include "boot-identity.h"
+#include "srl-dump.h"
 #include "cart-probe.h"
 #include "bundle-assets.h"
 #include "button-legend.h"
@@ -76,12 +78,14 @@ static bool blank_ff(const uint8_t *p, size_t count)
     return true;
 }
 
-static enum early_state check_early(unsigned pages, uint32_t *card_type)
+static enum early_state check_early(unsigned pages, uint32_t *card_type,
+                                    struct nrio_gao_identity *gao, bool *has_gao)
 {
     uint8_t main[PAGE_SIZE], retry[PAGE_SIZE], spare[SPARE_SIZE];
     if (!nrio_recovery_read(0, PAGE_SIZE / SECTOR, main) ||
         !nrio_recovery_read(0, PAGE_SIZE / SECTOR, retry)) return NO_READ;
     if (memcmp(main, retry, sizeof(main))) return UNSTABLE_MAIN;
+    *has_gao = nrio_gao_identity(main, gao);
     if (!memcmp(main + 0x400, "DSGB", 4) && !memcmp(main + 0x40c, "DSGB", 4)) {
         *card_type = main[0x408] | (uint32_t)main[0x409] << 8 |
                      (uint32_t)main[0x40a] << 16 | (uint32_t)main[0x40b] << 24;
@@ -309,13 +313,22 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
     line(nand, "%s", probe == NRIO_CART_PROBE_RETRY_READY ?
          "Probe: read-only setup retry" : "Probe: direct NAND ID");
     uint32_t card_type;
-    enum early_state early = check_early(erase_pages, &card_type);
+    bool has_gao = false;
+    struct nrio_gao_identity gao;
+    enum early_state early = check_early(erase_pages, &card_type, &gao, &has_gao);
     line(nand, "");
     line(nand, "%s", early == ERASED ? "Block 0 is all FF." : early == KNOWN_HEADER
                     ? "DSGB boot header found." : early == NO_READ
                     ? "Early NAND read failed." : early == UNSTABLE_MAIN
                     ? "Main NAND changed on retry." : "Unknown early main data.");
     if (early == ERASED) line(nand, "Main and spare both erased.");
+    if (has_gao) {
+        line(nand, "GAO save pair %02X %02X", gao.save_pair[0], gao.save_pair[1]);
+        line(nand, "GAO trailer byte %02X", gao.trailer);
+        if (gao.writer_selector == 3) line(nand, "DLL pair: 3/default");
+        else if (gao.writer_selector) line(nand, "DLL pair: selector %u", gao.writer_selector);
+        else line(nand, "DLL pair: unknown");
+    }
     add_boot_spare(spare);
 
     if (early == KNOWN_HEADER) {
@@ -333,6 +346,13 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
     }
 
     struct nrio_boot_rom first = nrio_inspect_primary_route(info->sectors);
+    if (first.kind == NRIO_BOOT_UNKNOWN && first.address > NRIO_RAW_SECONDARY_TABLE) {
+        const uint32_t direct_size = nrio_srl_direct_ds(first.address, info->sectors);
+        if (direct_size) {
+            first.kind = NRIO_BOOT_DIRECT_DS;
+            first.size = direct_size;
+        }
+    }
     /* Some single-game carts have a repeated marker where nrioTool would
        normally look for a second map. It is not a verified DS ROM header. */
     bool game_marker = false;
@@ -356,11 +376,15 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
             line(boot, "Fire Link 16G map match.");
     }
     add_rom(boot, "Primary 0x8000", &first);
-    uint32_t safe_arm9;
-    if (nrio_safe_mode_arm9_crc(info->sectors, &first, &safe_arm9)) {
-        line(boot, " Safe ARM9 CRC %08lX", (unsigned long)safe_arm9);
-        const char *sample = nrio_archive_safe_mode(safe_arm9);
+    struct nrio_safe_mode_identity safe;
+    if (nrio_safe_mode_identity(info->sectors, &first, &safe)) {
+        line(boot, " Safe ARM9 CRC %08lX", (unsigned long)safe.arm9_crc);
+        const char *sample = nrio_archive_safe_mode(safe.arm9_crc);
         if (sample) line(boot, " ARM9 match: %s", sample);
+        if (safe.usb_pid_mismatch)
+            line(boot, " USB PIDs differ: %04X/%04X", safe.usb_pid, safe.other_pid);
+        else if (safe.usb_descriptors)
+            line(boot, " USB 6666:%04X (%u copies)", safe.usb_pid, safe.usb_descriptors);
     }
     if (game_marker)
         line(boot, "0x40000 has a <<GAME>> marker.");

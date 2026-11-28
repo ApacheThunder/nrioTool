@@ -44,7 +44,7 @@ struct nrio_srl_layout nrio_srl_detect(uint32_t sectors)
     struct nrio_srl_layout layout = {0};
     uint32_t primary = first_address(NRIO_RAW_PRIMARY_TABLE, sectors);
     uint32_t secondary = first_address(NRIO_RAW_SECONDARY_TABLE, sectors);
-    if (primary >= UDISK_ADDRESS) {
+    if (primary >= UDISK_ADDRESS && !nrio_srl_direct_ds(primary, sectors)) {
         layout.udisk_table = NRIO_RAW_PRIMARY_TABLE;
     } else {
         if (primary) {
@@ -63,6 +63,20 @@ static bool valid_section(const uint8_t *header, uint32_t size, uint32_t field)
 {
     uint32_t start = word(header + field), length = word(header + field + 12);
     return start >= SECTOR && start < size && length && length <= size - start;
+}
+
+uint32_t nrio_srl_direct_ds(uint32_t address, uint32_t sectors)
+{
+    uint8_t data[SECTOR];
+    if (address < NRIO_RAW_SECONDARY_TABLE || !valid_address(address, sectors) ||
+        !nrio_recovery_read(address / SECTOR, 1, data)) return 0;
+    /* The compact firmware and old DSGBA wrappers aren't ordinary DS ROMs. */
+    if (!memcmp(data + 0x0c, "####", 4) || !memcmp(data + 0x0c, "DSGB", 4) ||
+        nrio_safe_mode_crc16(data, 0x15e) != (data[0x15e] | data[0x15f] << 8)) return 0;
+    uint32_t size = word(data + 0x80);
+    if (size > NRIO_SRL_MAP_ENTRIES * NRIO_SRL_MAP_BLOCK ||
+        !valid_section(data, size, 0x20) || !valid_section(data, size, 0x30)) return 0;
+    return size;
 }
 
 static bool read_srl_sector(void *context, uint32_t lba, uint8_t sector[SECTOR])
