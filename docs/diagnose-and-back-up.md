@@ -156,6 +156,18 @@ With independent storage available, **Dump FireLine OS** in the main
 menu saves the mapped image with its padding as `nrioFiles/fireline-os.nds`.
 This check does not enable legacy formatting or installation.
 
+## Copy a folder between SD and N-Card
+
+In **File Browser**, highlight the folder and press **X → Copy folder**.
+Press **L/R** to switch drives if needed, open the destination folder,
+then press **Y** and confirm with **A**. The named folder is created in
+the destination, including its subfolders. If it already exists, the
+copy merges folders and skips existing files. Use the regular file
+actions if you want to replace an individual file.
+
+**B** stops the copy. Completed files stay in the destination and the
+original folder stays untouched. Cut is only available for files.
+
 ## Swap carts on DSi
 
 When nrioTool is running in DSi mode with access to the Slot-1 status

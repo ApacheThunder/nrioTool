@@ -48,7 +48,7 @@ includes a `title` folder for a HiyaCFW System Menu install.
 
 * **Main Menu** dumps the main, safe-mode, bootleg, or uDisk SRL as available, exports the banner, and runs a 3,300-sector raw NAND test dump.
 * **Utility Menu** opens **Advanced NAND tools**, checks the cart, builds update files, and mounts USB with a detected Slot-2 writer. In DSi mode it also provides **DLDI Menu**, **Boot Cart**, and **Boot GodMode9Nrio**.
-* **File Browser** switches between available volumes and supports batch copy and cut, paste previews, filename conflict choices, rename, delete, and a touch keyboard. GodMode9Nrio remains available.
+* **File Browser** switches between available volumes and supports whole-folder copy, batch file copy and cut, paste previews, filename conflict choices, rename, delete, and a touch keyboard. GodMode9Nrio remains available.
 * **DLDI Menu** is available in DSi mode. It keeps the FAT-image dump and can dump or restore logical FAT sector 0 without mounting the cart filesystem. Restore requires an exact 512-byte FAT boot sector or FAT MBR, saves the existing sector, and verifies the write after restarting the driver. Just looking at the menu no longer forces a reboot.
 
 **Build Update File** only converts `nrioFiles/update.bin` to

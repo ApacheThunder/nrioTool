@@ -16,6 +16,7 @@
 #include "launch-check.h"
 #include "file-browser.h"
 #include "file-transfer.h"
+#include "folder-copy.h"
 #include "name-editor.h"
 #include "udisk-setup.h"
 #include "ui.h"
@@ -148,7 +149,7 @@ static void print_size(uint64_t bytes)
 
 enum { MAX_PICK = 32 };
 enum queue_mode { PICKING, COPYING, CUTTING };
-struct clipboard { char *paths[MAX_PICK]; unsigned count; enum queue_mode mode; };
+struct clipboard { char *paths[MAX_PICK]; unsigned count; enum queue_mode mode; bool folder; };
 
 static const char *basename_of(const char *path) { return strrchr(path, '/') + 1; }
 
@@ -164,7 +165,10 @@ static void drop_pick(struct clipboard *clip, unsigned i)
     free(clip->paths[i]);
     --clip->count;
     memmove(clip->paths + i, clip->paths + i + 1, (clip->count - i) * sizeof(clip->paths[0]));
-    if (!clip->count) clip->mode = PICKING;
+    if (!clip->count) {
+        clip->mode = PICKING;
+        clip->folder = false;
+    }
 }
 
 static void clear_picks(struct clipboard *clip)
@@ -301,7 +305,7 @@ static void check_rom_file(const char *path, const struct volume *volume)
     message(report);
 }
 
-enum action { CANCEL, COPY, CUT, PASTE, CLEAR_CLIPBOARD, RENAME, DELETE, CHECK_LAUNCH };
+enum action { CANCEL, COPY, COPY_FOLDER, CUT, PASTE, CLEAR_CLIPBOARD, RENAME, DELETE, CHECK_LAUNCH };
 
 static enum action item_menu(const struct entry *item, const struct clipboard *clip, bool opened)
 {
@@ -313,6 +317,8 @@ static enum action item_menu(const struct entry *item, const struct clipboard *c
         actions[count++] = (struct action_item){COPY, marked ? "Copy marked files" : "Copy"};
         actions[count++] = (struct action_item){CUT, marked ? "Cut marked files" : "Cut"};
     }
+    if (!clip->count && item && item->dir)
+        actions[count++] = (struct action_item){COPY_FOLDER, "Copy folder"};
     if (queued && opened) actions[count++] = (struct action_item){PASTE, "Paste here"};
     if (clip->count) actions[count++] = (struct action_item){CLEAR_CLIPBOARD,
                             queued ? "Cancel clipboard" : "Clear marks"};
@@ -534,6 +540,86 @@ static bool paste(const struct volume *volumes, unsigned count, unsigned volume,
     return true;
 }
 
+static bool folder_poll(void *unused)
+{
+    (void)unused;
+    scanKeys();
+    return !nrio_slot1_changed() && !(keysHeld() & KEY_B);
+}
+
+static void folder_next_file(void *context, const char *name, unsigned index)
+{
+    struct transfer_status *status = context;
+    status->name = name;
+    status->file = index;
+}
+
+static bool folder_progress(void *context, bool verify, uint64_t done, uint64_t total)
+{
+    return folder_poll(NULL) && progress(context, verify, done, total);
+}
+
+static bool paste_folder(const char *dir, const char *label, struct clipboard *clip)
+{
+    const char *source = clip->paths[0];
+    const char *name = basename_of(source);
+    char dest[PATH_BYTES];
+    if (!path_join(dest, dir, name)) {
+        message("Folder path is too long.");
+        return false;
+    }
+    struct nrio_folder_stats stats;
+    consoleClear();
+    puts("Scanning folder...\n");
+    nrio_button_legend("B Cancel", NULL);
+    enum nrio_folder_result result = nrio_folder_copy(source, NULL, &stats,
+                                                       folder_poll, NULL, NULL, NULL);
+    if (result != NRIO_FOLDER_OK) {
+        if (result != NRIO_FOLDER_CANCELLED) message("Could not scan the folder.");
+        return false;
+    }
+    consoleClear();
+    printf("Copy folder\n%s\n\n%u files, ", display(name, 31), stats.files);
+    print_size(stats.bytes);
+    puts("\n\nFrom");
+    show_path(source);
+    printf("To %s\n", label);
+    show_path(dest);
+    bool known;
+    uint64_t free = free_bytes(dir, &known);
+    if (known) { print_size(free); puts(" free"); }
+    puts("\nExisting files are kept.\n");
+    nrio_button_legend("A Paste   B Cancel", NULL);
+    for (;;) {
+        unsigned key = input();
+        if (key & KEY_B) return false;
+        if (key & KEY_A) break;
+    }
+
+    struct transfer_status status = {0, stats.files, 0, 0, name};
+    result = nrio_folder_copy(source, dest, &stats, folder_poll,
+                              folder_next_file, folder_progress, &status);
+    if (result == NRIO_FOLDER_OVERLAP) {
+        message("Can't copy a folder onto\nitself or into its own tree.");
+        return false;
+    }
+    char summary[128];
+    snprintf(summary, sizeof(summary), "%s\n\nCopied:  %u\nSkipped: %u\nSource kept.",
+             result == NRIO_FOLDER_OK ? "Folder copy finished." :
+             result == NRIO_FOLDER_CANCELLED ? "Folder copy stopped." :
+             "Folder copy failed.", stats.copied, stats.skipped);
+    if (result == NRIO_FOLDER_OK) clear_picks(clip);
+    message(summary);
+    return true;
+}
+
+static bool paste_items(const struct volume *volumes, unsigned count, unsigned vol,
+                        const char *dir, struct clipboard *clip)
+{
+    return clip->folder ? paste_folder(dir, volumes[vol].label, clip) :
+                          paste(volumes, count, vol, dir, clip);
+}
+
 static void parent(char *dir)
 {
     char *slash = strrchr(dir, '/');
@@ -651,7 +737,7 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
             selected = cursors[vol];
             reload = true;
         } else if (key & KEY_Y && queued && opened) {
-            reload = paste(volumes, count, vol, dir, &clip);
+            reload = paste_items(volumes, count, vol, dir, &clip);
         } else if (key & KEY_SELECT && list.size && !list.items[selected].dir) {
             if (queued) { message("Paste or cancel the queue first."); continue; }
             char path[PATH_BYTES];
@@ -677,8 +763,14 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
                     if (clip.count || add_pick(&clip, path))
                         clip.mode = action == CUT ? CUTTING : COPYING;
                     break;
+                case COPY_FOLDER:
+                    if (add_pick(&clip, path)) {
+                        clip.folder = true;
+                        clip.mode = COPYING;
+                    }
+                    break;
                 case PASTE:
-                    reload = paste(volumes, count, vol, dir, &clip);
+                    reload = paste_items(volumes, count, vol, dir, &clip);
                     break;
                 case CLEAR_CLIPBOARD:
                     clear_picks(&clip);
