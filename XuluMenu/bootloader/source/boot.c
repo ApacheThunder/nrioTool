@@ -45,6 +45,7 @@ Helpful information:
 #include "card.h"
 #include "boot.h"
 #include "sdmmc.h"
+#include "xmenu-save.h"
 
 void arm7clearRAM();
 
@@ -283,7 +284,10 @@ void startBinary_ARM7 (void) {
 	REG_IME=0;
 	while(REG_VCOUNT!=191);
 	while(REG_VCOUNT==191);
-	// copy NDS ARM9 start address into the header, starting ARM9
+	/* Finish Slot-1 setup before releasing the next ARM9. NRIO is the
+	   DLDI interface's four-byte type in little-endian order. */
+	prepareXMenuHandoff(*(vu16*)0x02FFFF5E,
+	                    !(dsiSD && dsiMode) && _io_dldi.ioType == 0x4f49524e);
 	*((vu32*)0x02FFFE24) = TEMP_ARM9_START_ADDRESS;
 	ARM9_START_FLAG = 1;
 	// Start ARM7

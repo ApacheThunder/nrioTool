@@ -163,6 +163,27 @@ static bool write_embedded(void *id, FILE *out)
     return nrio_asset_stream(*(unsigned *)id, out);
 }
 
+bool nrioTool_prepare_xulu_boot(uint32_t *cluster)
+{
+    const char *folder = "sd:/nrioFiles";
+    unsigned asset = NRIO_ASSET_XULU;
+    struct nrio_file_id expected;
+    struct stat st;
+    char path[48], temp[48];
+    if (!nrio_asset_info(asset, &expected.bytes, &expected.crc)) return false;
+    if (mkdir(folder, 0777) && errno != EEXIST) return false;
+
+    // A versioned name keeps an existing user-provided xBootStrap.nds intact.
+    snprintf(path, sizeof(path), "%s/xulu-%08lX.nds", folder, (unsigned long)expected.crc);
+    snprintf(temp, sizeof(temp), "%s/xulu-%08lX.tmp", folder, (unsigned long)expected.crc);
+    if (!nrio_file_matches(path, expected) &&
+        nrio_write_new_file(path, temp, expected, write_embedded, &asset) != NRIO_FILE_OK)
+        return false;
+    if (stat(path, &st) || !st.st_ino) return false;
+    *cluster = st.st_ino;
+    return true;
+}
+
 static bool custom_set_present(const char *root, struct nrio_file_id *xmenu,
                                 struct nrio_file_id ids[])
 {

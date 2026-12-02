@@ -25,6 +25,7 @@
 #include "udisk-setup.h"
 #include "udisk-setup-io.h"
 #include "udisk-upgrade-check.h"
+#include "xulu-install.h"
 
 enum { PAGE_COUNT = 7, REPORT_LINES = 20, VISIBLE_LINES = 13, LINE_BYTES = 32, SECTOR = 512 };
 struct report_page { char line[REPORT_LINES][LINE_BYTES]; unsigned count; };
@@ -462,7 +463,9 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
         menu = check_menu("cart:/xmenu.dat");
         const char *kind = file_state(menu);
         if (menu != MISSING && menu != READ_ERROR) {
-            if (matches_asset("cart:/xmenu.dat", NRIO_ASSET_XULU)) { kind = "XuluMenu"; menu = VALID_HEADER; }
+            struct nrio_file_id wrapper = {0};
+            nrio_asset_info(NRIO_ASSET_XULU, &wrapper.bytes, &wrapper.crc);
+            if (nrio_match_xulu_wrapper("cart:/xmenu.dat", wrapper, NULL)) { kind = "XuluMenu"; menu = VALID_HEADER; }
             else if (matches_asset("cart:/xmenu.dat", NRIO_ASSET_XMENU)) { kind = "stock XMenu"; menu = VALID_HEADER; }
         }
         line(files, "xmenu.dat: %s", kind);

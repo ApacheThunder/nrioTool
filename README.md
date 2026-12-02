@@ -61,6 +61,11 @@ make it bootable. The separate XuluMenu installer uses its own payload format.
 In DSi mode, **Boot GodMode9Nrio** uses an existing
 `sd:/nrioFiles/GM9Nrio.nds` or extracts the bundled copy if needed.
 
+**Boot Cart** stages the bundled file-based XuluMenu launcher on DSi SD
+under a versioned name. When it loads a recognized stock XMenu from an
+N-Card, it sends uDisk 1.45's initial save pair without writing a B7 map.
+This does not change the hidden XuluMenu NAND installer.
+
 ## Dump the cartridge ROM
 
 **Main Menu → Dump cartridge ROM** saves the Slot-1 ROM view to a new

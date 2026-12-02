@@ -19,6 +19,23 @@ static int present(const char *path)
     return S_ISREG(st.st_mode) ? 1 : -1;
 }
 
+bool nrio_match_xulu_wrapper(const char *path, struct nrio_file_id current,
+                             struct nrio_file_id *matched)
+{
+    /* Recognize the previous bundled build and the older NitroFS copy too. */
+    static const struct nrio_file_id previous[] = {
+        {280640, UINT32_C(0xebcb366b)},
+        {281664, UINT32_C(0xd3f52a77)},
+    };
+    struct nrio_file_id actual;
+    if (!nrio_file_identify(path, 0x80000, &actual)) return false;
+    bool known = actual.bytes == current.bytes && actual.crc == current.crc;
+    for (unsigned i = 0; !known && i < sizeof(previous) / sizeof(*previous); ++i)
+        known = actual.bytes == previous[i].bytes && actual.crc == previous[i].crc;
+    if (known && matched) *matched = actual;
+    return known;
+}
+
 enum nrio_xulu_result nrio_restore_stock_menu(const char *root,
     struct nrio_file_id legacy_launcher, struct nrio_file_id stock, nrio_file_source stream,
     unsigned stock_asset)
@@ -31,12 +48,13 @@ enum nrio_xulu_result nrio_restore_stock_menu(const char *root,
     if (!has_live) return nrio_write_new_file(live, temp, stock, stream, &stock_asset) == NRIO_FILE_OK
         ? NRIO_XULU_OK : NRIO_XULU_ERROR;
     if (nrio_file_matches(live, stock)) return NRIO_XULU_ALREADY;
-    if (!nrio_file_matches(live, legacy_launcher)) return NRIO_XULU_UNCHANGED;
+    struct nrio_file_id matched;
+    if (!nrio_match_xulu_wrapper(live, legacy_launcher, &matched)) return NRIO_XULU_UNCHANGED;
     if (present(saved) != 0 || present(staged) != 0 || present(temp) != 0)
         return NRIO_XULU_ALIAS_CONFLICT;
     if (nrio_write_new_file(staged, temp, stock, stream, &stock_asset) != NRIO_FILE_OK)
         return NRIO_XULU_ERROR;
-    if (!nrio_file_matches(live, legacy_launcher) || rename(live, saved)) {
+    if (!nrio_file_matches(live, matched) || rename(live, saved)) {
         unlink(staged);
         return NRIO_XULU_ERROR;
     }

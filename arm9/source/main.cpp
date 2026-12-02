@@ -80,7 +80,6 @@ DTCM_DATA volatile bool nrioDLDIMounted = false;
 DTCM_DATA volatile bool sdMounted = false;
 DTCM_DATA volatile bool wasDSi = false;
 DTCM_DATA volatile bool ntrMode = false;
-DTCM_DATA volatile bool uDiskFileFound = false;
 DTCM_DATA volatile bool WarningPosted = false;
 DTCM_DATA volatile bool UpdateProgressText = false;
 DTCM_DATA volatile bool UpdateDebugText = false;
@@ -332,48 +331,13 @@ static bool CopyBundledFile(FILE *source, FILE *dest, u32 bytes) {
 
 void DoCartBoot() {
 	consoleClear();
-	if(access("sd:/nrioFiles/xBootStrap.nds", F_OK) != 0 && nitroFSMounted) {
-		FILE *src = fopen("nitro:/xBootStrap.nds", "rb");
-		if (src) {
-			FILE *dest = fopen("sd:/nrioFiles/xBootStrap.nds", "wb");
-			if (dest) {
-				fseek(src, 0, SEEK_END);
-				u32 fSize = ftell(src);
-				fseek(src, 0, SEEK_SET);
-				if (fSize < MAXFILESIZE && fSize > 0) {
-					printf("WARNING: xBootStrap not found!\n");
-					printf("Trying to use NitroFS copy.\n\n");
-					printf("Please wait...\n");
-					bool copied = CopyBundledFile(src, dest, fSize);
-					fclose(src);
-					if (fclose(dest)) copied = false;
-					if (!copied) remove("sd:/nrioFiles/xBootStrap.nds");
-				}
-			}
-		}
-	}
-	if (access("sd:/nrioFiles/xBootStrap.nds", F_OK) == 0) {
-		struct stat st;
-		char filePath[PATH_MAX];
-		int pathLen;
-		const char* filename = "sd:/nrioFiles/xBootStrap.nds";
-		if (stat (filename, &st) < 0) { ErrorState = true; return; }
-		if (!getcwd (filePath, PATH_MAX)) { ErrorState = true; return; }
-		pathLen = strlen(filename);
-		strcpy (filePath + pathLen, filename);
-		runLaunchEngine(-1, st.st_ino, false);
-		ErrorState = true;
+	uint32_t cluster;
+	if (!nrioTool_prepare_xulu_boot(&cluster)) {
+		DoError("Could not stage the bundled\nXuluMenu on DSi SD.", false);
 		return;
-	} else {
-		printf("ERROR: xBootStrap.nds not found!");
-		printf("\n\n\nPress [A] to abort.\n");
-		while(1) {
-			swiWaitForVBlank();
-			scanKeys();
-			if(keysDown() & KEY_A)return;
-		}
 	}
-	return;
+	runLaunchEngine(-1, cluster, false);
+	ErrorState = true;
 }
 
 void DoGM9iBoot() {
@@ -1121,7 +1085,6 @@ static bool PrepareDldiAction() {
 		DoError("DLDI Init Failed!\n");
 		return false;
 	}
-	if (!uDiskFileFound) uDiskFileFound = (access("sd:/nrioFiles/xBootStrap.nds", F_OK) == 0);
 	struct statvfs st;
 	if (!cartSize && statvfs("fat:/", &st) == 0) cartSize = (st.f_bsize * st.f_blocks) / 1024;
 	return true;
