@@ -92,7 +92,7 @@ Set `DEVKITPRO` and `DEVKITARM` for devkitARM and add the devkitPro tools to `PA
 make LIBNDS=/path/to/legacy-sdk/opt/devkitpro/libnds
 ```
 
-The Makefile builds `nrioTool.nds`, embeds the starter bundle and patches in the unified C NRIO DLDI. The same driver handles the private cart mounts and the bundled USB app. Menu setup does not depend on a NitroFS FAT image. Keep the external `nrioFiles` directory for optional inputs, logs and backups. [Integration notes and host tests](https://github.com/nextcode4u/DLDI-REA-Decomp/tree/main/n-card/nrioTool)
+The Makefile builds `nrioTool.nds` and embeds the starter bundle. nrioTool’s private `cart:/` filesystem mount uses a directly linked ARM9 NRIO driver in ITCM and DTCM. The launch-time DLDI and bundled USB app are separate and unchanged. Menu setup does not depend on a NitroFS FAT image. Keep the external `nrioFiles` directory for optional inputs, logs and backups. [In-app driver notes](arm9/nrio-driver/README.md) · [Integration notes and host tests](https://github.com/nextcode4u/DLDI-REA-Decomp/tree/main/n-card/recovery/nrioTool)
 
 ## Developer note
 

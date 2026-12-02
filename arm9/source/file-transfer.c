@@ -59,9 +59,11 @@ enum nrio_file_result nrio_file_transfer(const char *source, const char *dest,
         return rename(source, dest) == 0 ? NRIO_FILE_OK : NRIO_FILE_FAILED;
 
     enum nrio_file_result result = NRIO_FILE_FAILED;
-    char temp[PATH_BYTES], backup[PATH_BYTES];
-    uint8_t *buf = malloc(2 * CHUNK);
+    // Keep the temporary names with the I/O buffers, not on ARM9's DTCM stack.
+    uint8_t *buf = malloc(2 * CHUNK + 2 * PATH_BYTES);
     if (!buf) return result;
+    char *temp = (char *)buf + 2 * CHUNK;
+    char *backup = temp + PATH_BYTES;
     FILE *in = fopen(source, "rb"), *out = NULL;
     bool temporary = false;
     uint64_t total = (uint64_t)src.st_size;

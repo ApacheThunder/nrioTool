@@ -401,7 +401,7 @@ static bool confirm_paste(const char *dir, const struct clipboard *clip, const s
     if (clip->count == 1) printf("%s\n\n", display(basename_of(first), 31));
     else if (all_sizes) { print_size(total); puts(" total\n"); }
     if (one_folder) {
-        char source[PATH_BYTES];
+        static char source[PATH_BYTES];
         memcpy(source, first, parent_len);
         source[parent_len] = 0;
         printf("From %s\n", source_label);
@@ -486,11 +486,12 @@ static bool paste(const struct volume *volumes, unsigned count, unsigned volume,
     if (!confirm_paste(dir, clip, volumes, count, volumes[volume].label)) return false;
     unsigned total = clip->count, i = 0, completed = 0, skipped = 0, failed = 0, warnings = 0;
     bool stopped = false;
-    char done_names[MAX_PICK][32];
+    // Paste runs synchronously. Keep large UI buffers out of the DTCM stack.
+    static char done_names[MAX_PICK][32];
+    static char dest[PATH_BYTES];
     while (completed + skipped + failed < total) {
         const char *source = clip->paths[i];
         const char *name = basename_of(source);
-        char dest[PATH_BYTES];
         struct stat st;
         if (!path_join(dest, dir, name)) { ++failed; ++i; continue; }
         bool replace = false;
@@ -563,7 +564,7 @@ static bool paste_folder(const char *dir, const char *label, struct clipboard *c
 {
     const char *source = clip->paths[0];
     const char *name = basename_of(source);
-    char dest[PATH_BYTES];
+    static char dest[PATH_BYTES];
     if (!path_join(dest, dir, name)) {
         message("Folder path is too long.");
         return false;
@@ -644,17 +645,16 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
                    bool *mounted_here)
 {
     struct listing list = {0};
-    /* Keep the three path buffers off the DS system stack. */
+    /* Browser paths are only used on the main thread and can share scratch. */
     struct clipboard clip = {0};
-    static char dirs[3][PATH_BYTES];
+    static char dirs[3][PATH_BYTES], path[PATH_BYTES], renamed[PATH_BYTES];
     char names[3][256] = {{0}};
     unsigned cursors[3] = {0};
     for (unsigned i = 0; i < count; ++i) strcpy(dirs[i], volumes[i].root);
-    char first_dir[PATH_BYTES];
     struct stat st;
-    if (path_join(first_dir, volumes[0].root, "nrioFiles") &&
-        stat(first_dir, &st) == 0 && S_ISDIR(st.st_mode))
-        strcpy(dirs[0], first_dir);
+    if (path_join(path, volumes[0].root, "nrioFiles") &&
+        stat(path, &st) == 0 && S_ISDIR(st.st_mode))
+        strcpy(dirs[0], path);
     unsigned vol = 0, selected = 0;
     bool reload = true, opened = false, space_ok = false;
     uint64_t free = 0;
@@ -681,8 +681,7 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
             unsigned n = start + i;
             if (n < list.size) {
                 const struct entry *entry = &list.items[n];
-                char full[PATH_BYTES];
-                bool marked = clip.count && path_join(full, dir, entry->name) && find_pick(&clip, full) >= 0;
+                bool marked = clip.count && path_join(path, dir, entry->name) && find_pick(&clip, path) >= 0;
                 bool queued = marked && clip.mode != PICKING;
                 printf("%c%c ", n == selected ? '>' : ' ', marked ? '*' : entry->dir ? '/' : ' ');
                 if (queued) BottomConsoleQueuedColor(true);
@@ -740,14 +739,13 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
             reload = paste_items(volumes, count, vol, dir, &clip);
         } else if (key & KEY_SELECT && list.size && !list.items[selected].dir) {
             if (queued) { message("Paste or cancel the queue first."); continue; }
-            char path[PATH_BYTES];
             if (path_join(path, dir, list.items[selected].name)) {
                 int mark = find_pick(&clip, path);
                 if (mark >= 0) drop_pick(&clip, (unsigned)mark);
                 else add_pick(&clip, path);
             }
         } else if (key & KEY_START && opened) {
-            char name[256] = "", path[PATH_BYTES];
+            char name[256] = "";
             if (nrio_edit_name("New folder", name)) {
                 bool valid = path_join(path, dir, name);
                 if (!valid || mkdir(path, 0777)) message("Could not create folder.");
@@ -755,7 +753,6 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
             }
         } else if (key & KEY_X) {
             const struct entry *item = list.size ? &list.items[selected] : NULL;
-            char path[PATH_BYTES];
             if (item && !path_join(path, dir, item->name)) item = NULL;
             enum action action = item_menu(item, &clip, opened);
             switch (action) {
@@ -776,7 +773,7 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
                     clear_picks(&clip);
                     break;
                 case RENAME: {
-                    char name[256], renamed[PATH_BYTES];
+                    char name[256];
                     strcpy(name, item->name);
                     if (!nrio_edit_name("Rename", name) || !strcmp(name, item->name)) break;
                     struct stat st;
@@ -804,7 +801,6 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
             }
         } else if (list.size) {
             const struct entry *item = &list.items[selected];
-            char path[PATH_BYTES];
             if (!path_join(path, dir, item->name)) continue;
             if (key & KEY_UP) selected = selected ? selected - 1 : list.size - 1;
             else if (key & KEY_DOWN) selected = (selected + 1) % list.size;

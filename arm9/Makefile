@@ -51,6 +51,7 @@ ifneq ($(BUILD),$(notdir $(CURDIR)))
 #---------------------------------------------------------------------------------
 
 export ARM9ELF := $(CURDIR)/$(TARGET).elf
+export NRIO_DRIVER := $(CURDIR)/nrio-driver
 
 export VPATH := $(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
                 $(foreach dir,$(DATA),$(CURDIR)/$(dir)) \
@@ -82,7 +83,10 @@ export OFILES_BIN   :=	$(addsuffix .o,$(BINFILES))
 
 export OFILES_SOURCES := $(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(SFILES:.s=.o)
 
-export OFILES := $(BMPFILES:.bmp=.o) $(OFILES_BIN) $(OFILES_SOURCES)
+export OFILES_NRIO := $(patsubst nrio-driver/%.c,nrio/%.itcm.o,\
+                      $(wildcard nrio-driver/card/*.c nrio-driver/dldi/*.c \
+                                 nrio-driver/ftl/*.c nrio-driver/nand/*.c))
+export OFILES := $(BMPFILES:.bmp=.o) $(OFILES_BIN) $(OFILES_SOURCES) $(OFILES_NRIO)
 
 export HFILES := $(BMPFILES:.bmp=.h) $(addsuffix .h,$(subst .,_,$(BINFILES)))
 
@@ -110,11 +114,19 @@ else
 #---------------------------------------------------------------------------------
 # main targets
 #---------------------------------------------------------------------------------
-$(ARM9ELF) : $(OFILES)
+$(ARM9ELF) : $(OFILES) ../nrio-driver/tcm-check.ld
 	@echo linking $(notdir $@)
-	@$(LD)  $(LDFLAGS) $(OFILES) $(LIBPATHS) $(LIBS) -o $@
+	@$(LD)  $(LDFLAGS) -Wl,-T,../nrio-driver/tcm-check.ld $(OFILES) $(LIBPATHS) $(LIBS) -o $@
 
 #---------------------------------------------------------------------------------
+# devkitARM places code from *.itcm.o in ARM9 ITCM. Keep ARM mode for
+# the two bus hot paths, as in the standalone BlocksDS driver.
+nrio/card/bus.itcm.o nrio/card/fifo.itcm.o: NRIO_MODE := -marm
+nrio/%.itcm.o: $(NRIO_DRIVER)/%.c ../Makefile
+	@mkdir -p "$(@D)"
+	@echo "NRIO $<"
+	@$(CC) $(CFLAGS) $(NRIO_MODE) -ffreestanding -ffunction-sections -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
+
 %.bin.o %_bin.h : %.bin
 #---------------------------------------------------------------------------------
 	@echo $(notdir $<)
@@ -131,6 +143,7 @@ $(ARM9ELF) : $(OFILES)
 	grit $< -fts -o$*
 
 -include $(DEPSDIR)/*.d
+-include $(OFILES_NRIO:.o=.d)
 
 #---------------------------------------------------------------------------------------
 endif
