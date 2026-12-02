@@ -17,6 +17,7 @@
 #include "file-browser.h"
 #include "file-transfer.h"
 #include "folder-copy.h"
+#include "folder-delete.h"
 #include "name-editor.h"
 #include "udisk-setup.h"
 #include "ui.h"
@@ -621,6 +622,41 @@ static bool paste_items(const struct volume *volumes, unsigned count, unsigned v
                           paste(volumes, count, vol, dir, clip);
 }
 
+static bool folder_delete_continue(void)
+{
+    if (nrio_slot1_changed()) return false;
+    scanKeys();
+    return !(keysHeld() & KEY_B);
+}
+
+static bool delete_folder(const char *path, const char *name, struct clipboard *clip)
+{
+    if (!confirm("Delete folder?", name)) return false;
+    static struct nrio_delete_result result;
+    bool ok = nrio_delete_folder(path, false, folder_delete_continue, &result);
+    bool recursive = false;
+    if (!ok && (result.error == ENOTEMPTY || result.error == EEXIST)) {
+        if (!confirm("Delete folder and everything\ninside?", name)) return false;
+        recursive = true;
+        consoleClear();
+        printf("Deleting folder\n%s\n\n", display(name, 31));
+        nrio_button_legend("B Stop", NULL);
+        swiWaitForVBlank();
+        ok = nrio_delete_folder(path, true, folder_delete_continue, &result);
+    }
+    if (ok || recursive) update_picks(clip, path, NULL);
+    if (!ok) {
+        consoleClear();
+        puts(result.error == ECANCELED ? "Delete stopped." : "Delete failed.");
+        printf("Removed %u files, %u folders.\n\nStopped at:\n", result.files, result.folders);
+        show_path(*result.failed_path ? result.failed_path : path);
+        if (result.error != ECANCELED) printf("Error %d\n", result.error);
+        nrio_button_legend("A/B Back", NULL);
+        while (!(input() & (KEY_A | KEY_B))) {}
+    }
+    return true; // Refresh even if a failed delete changed some entries.
+}
+
 static void parent(char *dir)
 {
     char *slash = strrchr(dir, '/');
@@ -789,12 +825,11 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
                 }
                 case CHECK_LAUNCH: check_rom_file(path, &volumes[vol]); break;
                 case DELETE:
-                    if (confirm(item->dir ? "Delete empty folder?" : "Delete file?", item->name)) {
-                        if (item->dir ? rmdir(path) : unlink(path)) message("Could not delete. Folders\nmust be empty.");
-                        else {
-                            update_picks(&clip, path, NULL);
-                            reload = true;
-                        }
+                    if (item->dir) reload = delete_folder(path, item->name, &clip);
+                    else if (confirm("Delete file?", item->name)) {
+                        if (unlink(path)) message("Could not delete file.");
+                        else update_picks(&clip, path, NULL);
+                        reload = true;
                     }
                     break;
                 default: break;
