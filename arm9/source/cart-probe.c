@@ -26,6 +26,21 @@ bool nrio_open_cart_view(enum nrio_raw_mode mode, struct nrio_raw_info *info)
         return true;
     }
     state = has_id() ? NRIO_CART_PROBE_UNSUPPORTED : NRIO_CART_PROBE_NO_ID;
+    // An explicit force restore can retry ASIC setup without reading the
+    // damaged ROM. Require two matching supported NAND ID/geometry probes.
+    if (state == NRIO_CART_PROBE_NO_ID && mode == NRIO_RAW_SD_FORCE_BLOCK0) {
+        InitCartNandReadMode(0);
+        if (probe(mode, info)) {
+            const struct nrio_raw_info first = *info;
+            if (probe(mode, info) && info->nand_id == first.nand_id &&
+                info->sectors == first.sectors && info->workspace_bytes == first.workspace_bytes) {
+                state = NRIO_CART_PROBE_RETRY_READY;
+                return true;
+            }
+        }
+        nrio_recovery_shutdown();
+        return false;
+    }
     /* A cart with no bootable ROM never reaches the normal post-ROM setup.
        Try those existing ASIC mode commands once, without loading an SRL.
        This retry is diagnostic only and does not open a writable view. */

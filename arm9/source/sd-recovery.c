@@ -511,6 +511,75 @@ static void restore_saved_block0(const char *root, const struct nrio_raw_info *i
     }
 }
 
+// Return 0 for a missing optional plane, 1 for an exact image and -1
+// for any other error. Don't silently treat a failed read as missing.
+static int read_force_plane(const char *root, const char *name, uint32_t pages,
+                            unsigned offset, unsigned stride)
+{
+    char path[64];
+    int length = snprintf(path, sizeof(path), "%s/force-block0/%s", root, name);
+    if (length < 0 || (size_t)length >= sizeof(path)) return -1;
+    FILE *file = fopen(path, "rb");
+    if (!file) return errno == ENOENT ? 0 : -1;
+    bool ok = true;
+    for (uint32_t i = 0; ok && i < pages; ++i)
+        ok = fread(restore_image + i * (PAGE + SPARE) + offset, 1, stride, file) == stride;
+    ok = ok && fgetc(file) == EOF && !ferror(file);
+    if (fclose(file)) ok = false;
+    return ok ? 1 : -1;
+}
+
+static void force_saved_block0(const char *root, const struct nrio_raw_info *info)
+{
+    if (!root) { puts("Need DSi SD or Slot-2 storage."); return; }
+    const uint32_t pages = nrio_recovery_pages_per_block();
+    if (pages != 64 && pages != 128) { puts("Unsupported erase geometry."); return; }
+    const int main = read_force_plane(root, "main.bin", pages, 0, PAGE);
+    const int spare = read_force_plane(root, "spare.bin", pages, PAGE, SPARE);
+    nrio_region_screen("Force restore block 0");
+    if (main < 0 || spare < 0) {
+        printf("Invalid image size or read.\n"
+               "main.bin: %lu bytes%s\nspare.bin: %lu bytes%s\nNo NAND changes made.\n",
+               (unsigned long)pages * PAGE, main < 0 ? " (bad)" : "",
+               (unsigned long)pages * SPARE, spare < 0 ? " (bad)" : "");
+        return;
+    }
+    if (!main && !spare) {
+        puts("Put main.bin and/or spare.bin\nin nrioFiles/force-block0.\nNo NAND changes made.");
+        return;
+    }
+
+    const unsigned planes = (main ? NRIO_FORCE_MAIN : 0) | (spare ? NRIO_FORCE_SPARE : 0);
+    printf("Replace: %s\nNAND %08lX, %lu pages\n", main && spare ? "main + spare" :
+           main ? "main only" : "spare only", (unsigned long)info->nand_id, (unsigned long)pages);
+    puts(main && spare ? "No current block data needed." : "Other data must be readable.");
+    puts("Image/cart match NOT checked.\nA wrong image can stop boot.");
+    if (!nrio_confirm_write()) return;
+
+    // Recheck only the hardware identity, not the contents or boot route.
+    struct nrio_raw_info current;
+    if (!nrio_slot1_allowed() || !select_view(NRIO_RAW_SD_FORCE_BLOCK0, &current) ||
+        current.nand_id != info->nand_id || current.sectors != info->sectors ||
+        nrio_recovery_pages_per_block() != pages ||
+        !nrio_recovery_bind_workspace(workspace, sizeof(workspace))) {
+        puts("Cart changed or no longer reads.\nNo NAND changes made.");
+        return;
+    }
+
+    nrio_region_screen("Writing block 0");
+    puts("Erasing, writing and verifying.\nKeep the console powered on.");
+    if (nrio_recovery_force_block0(restore_image, pages * (PAGE + SPARE), planes)) {
+        puts("\nBlock 0 verified.\nRestart to test boot.");
+    } else {
+        struct nrio_raw_write_error error;
+        nrio_recovery_get_write_error(&error);
+        if (error.stage == NRIO_RAW_WRITE_READ_BLOCK)
+            puts("Could not preserve other data.\nNo NAND changes made.");
+        else puts("Restore not verified.");
+        nrio_show_write_error();
+    }
+}
+
 static void check_cart(const char *root)
 {
     struct nrio_raw_info info;
@@ -791,6 +860,7 @@ void nrioTool_sd_recovery(int action, const char *root)
         ? NRIO_RAW_SD_BANNER_INSTALL : NRIO_RAW_SAFE_MODE_INSTALL;
     if (action == 2) mode = NRIO_RAW_MAIN_READ;
     if (action == 4 || action == 12) mode = NRIO_RAW_SD_BLOCK0_RESTORE;
+    if (action == 13) mode = NRIO_RAW_SD_FORCE_BLOCK0;
     if (action >= 6 && action <= 11) mode = NRIO_RAW_SD_REGION_INSTALL;
     if (!select_view(mode, &info)) {
         puts("Could not probe Slot-1 NAND.");
@@ -798,6 +868,8 @@ void nrioTool_sd_recovery(int action, const char *root)
         if (!save_backup(root, false, &info)) puts("Could not save the block-0 backup.");
     } else if (!nrio_recovery_bind_workspace(workspace, sizeof(workspace))) {
         puts("Could not reserve the erase buffer.");
+    } else if (action == 13) {
+        force_saved_block0(root, &info);
     } else if (action == 12) {
         patch_main_marker(root, &info);
     } else if (action == 11) {

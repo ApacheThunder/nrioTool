@@ -51,6 +51,7 @@ enum nrio_raw_mode {
     NRIO_RAW_SD_BANNER_INSTALL = 0x100,
     NRIO_RAW_SD_BLOCK0_RESTORE,
     NRIO_RAW_SD_REGION_INSTALL,
+    NRIO_RAW_SD_FORCE_BLOCK0,
 };
 
 struct nrio_sector_patch {
@@ -98,6 +99,13 @@ bool nrio_recovery_prepare_banner_spare_restore(void);
 bool nrio_recovery_install_sd_banner(void);
 bool nrio_recovery_prepare_block0_restore(const void *backup, uint32_t bytes);
 bool nrio_recovery_install_block0_restore(void);
+
+enum { NRIO_FORCE_MAIN = 1, NRIO_FORCE_SPARE = 2 };
+/* The image holds interleaved page records with the selected planes filled.
+   Read only the omitted plane, then erase/program/verify physical block 0. */
+bool nrio_recovery_force_block0(const void *image, uint32_t bytes, unsigned planes);
+bool force_restore_block0(uint32_t pages, uint8_t *records, const uint8_t *image,
+                          unsigned planes, struct nrio_raw_write_error *error);
 enum nrio_main_marker_status {
     NRIO_MARKER_UNRECOGNIZED, NRIO_MARKER_ORIGINAL, NRIO_MARKER_PATCHED, NRIO_MARKER_READ_ERROR,
 };

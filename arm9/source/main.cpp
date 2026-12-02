@@ -880,7 +880,7 @@ enum class MenuAction {
 	DumpMain, DumpStage2, DumpUdisk, DumpFireline, DumpBanner, DumpCartRom, TestDump, QuickNandDump, FullNandDump,
 	BootCart, BootGm9, Usb,
 	CheckCart, ExportRecovery, CompareC1, SaveBlock0, Advanced, BuildUpdate,
-	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ReplaceSafeMode, RepairUdisk, UdiskSetup, QuickFormat, FullFormat,
+	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, ReplaceSafeMode, RepairUdisk, UdiskSetup, QuickFormat, FullFormat,
 	InstallUdisk, InstallCustomUdisk, InstallXulu, SetupStockMenu, CopyXMenu, RemoveUpdater,
 	DumpFatSector, RestoreFatSector, DumpFatImage, FormatHelp,
 };
@@ -1006,6 +1006,7 @@ static void RunAdvancedMenu(const char *startupRecoveryRoot) {
 		{MenuAction::RepairUdisk, "Repair stock uDisk"},
 		{MenuAction::SaveBlock0, "Dump block 0"},
 		{MenuAction::RestoreBlock0, "Restore block 0"},
+		{MenuAction::ForceBlock0, "Force restore block 0"},
 		{MenuAction::RestoreArm7, "Restore banner ARM7"},
 		{MenuAction::PatchMainMarker, "Patch main ARM9 marker"},
 	};
@@ -1019,6 +1020,10 @@ static void RunAdvancedMenu(const char *startupRecoveryRoot) {
 			case MenuAction::RepairUdisk: RunRecoveryAction(7, startupRecoveryRoot); break;
 			case MenuAction::SaveBlock0: RunRecoveryAction(2, startupRecoveryRoot); break;
 			case MenuAction::RestoreBlock0: RunRecoveryAction(4, startupRecoveryRoot); break;
+			case MenuAction::ForceBlock0:
+				if (startupRecoveryRoot || RecoveryStorageRoot()) RunRecoveryAction(13, startupRecoveryRoot);
+				else DoError("Need DSi SD or Slot-2 storage.", false);
+				break;
 			case MenuAction::RestoreArm7: RunRecoveryAction(3, startupRecoveryRoot); break;
 			case MenuAction::PatchMainMarker: RunRecoveryAction(12, startupRecoveryRoot); break;
 			default: return;

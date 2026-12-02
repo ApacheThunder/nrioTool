@@ -54,7 +54,8 @@ bool nrio_recovery_select_mode(enum nrio_raw_mode mode)
 {
     if (!geometry.sectors || mode_locked ||
         ((unsigned)mode > NRIO_RAW_SAFE_MODE_INSTALL && mode != NRIO_RAW_SD_BANNER_INSTALL &&
-         mode != NRIO_RAW_SD_BLOCK0_RESTORE && mode != NRIO_RAW_SD_REGION_INSTALL) ||
+         mode != NRIO_RAW_SD_BLOCK0_RESTORE && mode != NRIO_RAW_SD_REGION_INSTALL &&
+         mode != NRIO_RAW_SD_FORCE_BLOCK0) ||
         (mode == NRIO_RAW_BANNER_WRITE && !banner_is_armed())) return false;
     active_mode = mode;
     mode_locked = true;
@@ -131,6 +132,14 @@ bool nrio_recovery_install_block0_restore(void)
     if (active_mode != NRIO_RAW_SD_BLOCK0_RESTORE || !workspace ||
         write_error.stage != NRIO_RAW_WRITE_NONE) return false;
     return install_block0_restore(geometry.pages_per_block, workspace, &write_error);
+}
+
+bool nrio_recovery_force_block0(const void *image, uint32_t bytes, unsigned planes)
+{
+    if (!geometry.sectors || active_mode != NRIO_RAW_SD_FORCE_BLOCK0 || !workspace ||
+        !image || bytes != geometry.pages_per_block * PAGE_RECORD_SIZE ||
+        write_error.stage != NRIO_RAW_WRITE_NONE) return false;
+    return force_restore_block0(geometry.pages_per_block, workspace, image, planes, &write_error);
 }
 
 enum nrio_main_marker_status nrio_recovery_probe_main_marker(void *records, uint32_t bytes)
