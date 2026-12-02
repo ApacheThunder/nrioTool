@@ -51,9 +51,14 @@ includes a `title` folder for a HiyaCFW System Menu install.
 * **File Browser** switches between available volumes and supports whole-folder copy, batch file copy and cut, paste previews, filename conflict choices, rename, confirmed folder deletion, and a touch keyboard. GodMode9Nrio remains available.
 * **DLDI Menu** is available in DSi mode. It keeps the FAT-image dump and can dump or restore logical FAT sector 0 without mounting the cart filesystem. Restore requires an exact 512-byte FAT boot sector or FAT MBR, saves the existing sector, and verifies the write after restarting the driver. Just looking at the menu no longer forces a reboot.
 
-**Build Update File** only converts `nrioFiles/update.bin` to
-`nrioFiles/update_converted.bin` with `MKR` sector markers. It does not
-install firmware. In DSi mode, **Boot GodMode9Nrio** uses an existing
+**Build Update File** converts a raw firmware image at `nrioFiles/update.bin`
+to `nrioFiles/update_converted.bin`, with the three ECC bytes the stock
+uDisk 1.45 BIOS updater expects after each 512-byte sector. It pads the
+decoded image with `FF` to a 128 KiB boundary and does not install firmware.
+The converted file replaces the `udisk_eng.nds` NitroFS payload when
+rebuilding that stock updater. Renaming the converted file to `.nds` does not
+make it bootable. The separate XuluMenu installer uses its own payload format.
+In DSi mode, **Boot GodMode9Nrio** uses an existing
 `sd:/nrioFiles/GM9Nrio.nds` or extracts the bundled copy if needed.
 
 ## Dump the cartridge ROM

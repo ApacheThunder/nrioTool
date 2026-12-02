@@ -2,7 +2,7 @@
 
 typedef uint32_t u32;
 typedef uint8_t u8;
-#include "../source/card/nand_ecc.h"
+#include "../card/nand_ecc.h"
 
 /* ARM9 0x020033B8, with the aligned 512-byte input used by the updater. */
 void udisk_payload_ecc(const uint8_t sector[UDISK_SECTOR_BYTES], uint8_t ecc[3])

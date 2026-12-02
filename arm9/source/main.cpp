@@ -8,6 +8,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <limits.h>
+#include <fcntl.h>
 
 #include <string.h>
 #include <unistd.h>
@@ -26,9 +27,11 @@
 #include "slot1-watch.h"
 #include "udisk-setup.h"
 #include "file-browser.h"
+#include "udisk/update-file.h"
 #include "button-legend.h"
 #include "gm9-bundle.h"
 extern "C" {
+#include "file-transfer.h"
 #include "boot-report.h"
 #include "cart-probe.h"
 #include "rom-dump-ui.h"
@@ -52,11 +55,6 @@ extern "C" const u8 usb_mount_bin_end[] __attribute__((weak));
 
 
 #define FALLBACKSIZE 20000
-
-#define UPDATEBUFFER  0x02700000
-// #define MAXUPDATERESULTSIZE 1545
-#define MAXUPDATERESULTSIZE 4096
-// #define UPDATE_SIZE 1170
 
 
 tNDSHeader* ndsHeader = (tNDSHeader*)NDS_HEADER;
@@ -235,81 +233,88 @@ void MountFATDevices(bool mountSD = true) {
 	
 }
 
+static void UpdateFileProgress(size_t remaining) {
+	if (remaining % 32 == 0) {
+		ProgressTracker = (int)remaining;
+		UpdateProgressText = true;
+	}
+}
+
 void DoUpdateConvert() {
 	consoleClear();
-	DoWait(60);
-	printf("About to convert update file...\n\n");
-	printf("Press A to continue.\n");
-	printf("Press B to abort.\n");
-	while(1) {
+	printf("Build a stock updater payload?\n\n");
+	printf("A Build     B Back\n");
+	while (1) {
 		swiWaitForVBlank();
 		scanKeys();
-		if(keysDown() & KEY_A)break;
-		if(keysDown() & KEY_B)return;
+		if (keysDown() & KEY_A) break;
+		if (keysDown() & KEY_B) return;
 	}
 	if ((wasDSi && !sdMounted) || (!wasDSi && !fatMounted)) {
 		MountFATDevices(wasDSi);
-		if ((wasDSi && !sdMounted) || (!wasDSi && !fatMounted)) { DoFATerror(true, wasDSi); return; }
-	}
-	
-	FILE *src;
-	
-	if (sdMounted) { src = fopen("sd:/nrioFiles/update.bin", "rb"); } else { src = fopen("fat:/nrioFiles/update.bin", "rb"); }
-	
-	if (!src) { DoError("ERROR: Failed to find/open\n update file!", false); return; }
-	
-	fseek(src, 0, SEEK_END);
-	int fileSize = (int)(ftell(src) / 0x200);
-	fseek(src, 0, SEEK_SET);
-	
-	int UpdateResultSize = (((fileSize * 512) + (fileSize * 3)) / 512) + 1;
-	
-	if (UpdateResultSize > MAXUPDATERESULTSIZE) { DoError("ERROR: Update result will exceed\nmemory limits!", false); return; }
-	
-	// if (fileSize != UPDATE_SIZE) { fclose(src); DoError("ERROR: Unexpected file size for\n target file!", false); return; }
-
-	consoleClear();
-	ProgressTracker = (fileSize + 1);
-	textBuffer = "Reading and converting\nupdate.bin...\n\n\n";
-	textProgressBuffer = "Blocks Remaining: ";
-	u32 MarkerOffset = 0;
-	
-	for (int i = 0; i < (fileSize + 1); i++) {
-		fseek(src, (u32)(i * 512), SEEK_SET);
-		u32 ReadOffset = ((u32)UPDATEBUFFER + ((u32)(i * 512) + MarkerOffset));
-		fread((void*)ReadOffset, 1, 0x200, src);
-		/* *(vu8*)((u32)(ReadOffset + 0x200)) = 0x3C;
-		*(vu8*)((u32)(ReadOffset + 0x201)) = 0xC0;
-		*(vu8*)((u32)(ReadOffset + 0x202)) = 0x3C;*/
-		*(vu8*)((u32)(ReadOffset + 0x200)) = 0x4D;
-		*(vu8*)((u32)(ReadOffset + 0x201)) = 0x4B;
-		*(vu8*)((u32)(ReadOffset + 0x202)) = 0x52;
-		MarkerOffset += 0x03;
-		ProgressTracker--;
-		UpdateProgressText = true;
-	}
-	fclose(src);
-	while(UpdateProgressText)swiWaitForVBlank();
-	FILE *dest;
-	if (sdMounted) { dest = fopen("sd:/nrioFiles/update_converted.bin", "wb"); } else { dest = fopen("fat:/nrioFiles/update_converted.bin", "wb"); }
-	if (!dest) { DoError("ERROR: Failed to create\nupdate_converted.bin!", false); return; }
-	consoleClear();
-	printf("Writing final result to\nupdate_converted.bin...\n");
-	fwrite((void*)UPDATEBUFFER, (u32)(UpdateResultSize * 512), 1, dest);
-	fclose(dest);
-	while (UpdateProgressText)swiWaitForVBlank();
-	consoleClear();
-	iprintf("Conversion finished!\n\n");
-	iprintf("Press A to return to menu\n");
-	iprintf("Press B to exit!\n");
-	while(1) {
-		swiWaitForVBlank();
-		scanKeys();
-		if(keysDown() & KEY_A) return;
-		if(keysDown() & KEY_B) { 
-			ErrorState = true;
+		if ((wasDSi && !sdMounted) || (!wasDSi && !fatMounted)) {
+			DoFATerror(true, wasDSi);
 			return;
 		}
+	}
+
+	const char *source = sdMounted ? "sd:/nrioFiles/update.bin" : "fat:/nrioFiles/update.bin";
+	const char *dest = sdMounted ? "sd:/nrioFiles/update_converted.bin"
+	                            : "fat:/nrioFiles/update_converted.bin";
+	const char *temp = sdMounted ? "sd:/nrioFiles/NRIOUPD.TMP" : "fat:/nrioFiles/NRIOUPD.TMP";
+	FILE *src = fopen(source, "rb");
+	if (!src) { DoError("Could not open update.bin.", false); return; }
+	long bytes = fseek(src, 0, SEEK_END) ? -1 : ftell(src);
+	if (bytes <= 0 || !udisk_update_file_size((size_t)bytes) || fseek(src, 0, SEEK_SET)) {
+		fclose(src);
+		DoError("Invalid update.bin size.", false);
+		return;
+	}
+
+	int fd = open(temp, O_WRONLY | O_CREAT | O_EXCL, 0666);
+	if (fd < 0) {
+		fclose(src);
+		DoError("Could not create NRIOUPD.TMP.", false);
+		return;
+	}
+	FILE *output = fdopen(fd, "wb");
+	consoleClear();
+	textBuffer = "Building update_converted.bin\n\n";
+	textProgressBuffer = "Sectors remaining: ";
+	bool ok = output && udisk_build_update_file(src, output, (size_t)bytes, UpdateFileProgress);
+	if (output) {
+		if (fclose(output)) ok = false;
+	} else {
+		close(fd);
+	}
+	fclose(src);
+	while (UpdateProgressText) swiWaitForVBlank();
+	if (!ok) {
+		unlink(temp);
+		DoError("Update file write failed.", false);
+		return;
+	}
+
+	consoleClear();
+	puts("Saving update file...");
+	enum nrio_file_result result = nrio_file_transfer(temp, dest, true, true, NULL, NULL);
+	if (result == NRIO_FILE_RESTORE_FAILED) {
+		DoError("Rename failed. Check .BAK\nand NRIOUPD.TMP.", false);
+		return;
+	}
+	unlink(temp);
+	if (result != NRIO_FILE_OK && result != NRIO_FILE_OLD_KEPT && result != NRIO_FILE_SOURCE_KEPT) {
+		DoError("Could not save converted file.", false);
+		return;
+	}
+	consoleClear();
+	puts("Saved update_converted.bin.");
+	if (result == NRIO_FILE_OLD_KEPT) puts("Old copy kept as .BAK.");
+	puts("\nNo firmware was written.\n\nA or B Back");
+	while (1) {
+		swiWaitForVBlank();
+		scanKeys();
+		if (keysDown() & (KEY_A | KEY_B)) return;
 	}
 }
 
