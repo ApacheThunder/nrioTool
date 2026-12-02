@@ -12,6 +12,8 @@ enum nrio_udisk_setup_action {
     NRIO_UDISK_COPY_MENU,
     NRIO_UDISK_STOCK_MENU,
     NRIO_UDISK_REMOVE_UPDATER,
+    NRIO_UDISK_INSTALL_AUTOBOOT,
+    NRIO_UDISK_REMOVE_AUTOBOOT,
 };
 
 void nrioTool_quick_format(const char *backup_root);

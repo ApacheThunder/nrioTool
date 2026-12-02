@@ -53,7 +53,7 @@ data:
 
 .PHONY: xulu-menu
 xulu-menu:
-	$(MAKE) -C XuluMenu
+	$(MAKE) -C XuluMenu xBootStrap.nds nrio-autoboot.nds
 
 bundle: xulu-menu
 	python3 embed_bundle.py "$(CURDIR)"

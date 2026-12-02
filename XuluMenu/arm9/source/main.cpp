@@ -35,6 +35,7 @@
 #include "consolebg.h"
 #include "iconTitle.h"
 #include "nds_loader_arm9.h"
+#include "autoboot.h"
 
 static bool isAutoBoot = false;
 
@@ -101,12 +102,20 @@ int FileBrowser() {
 }
 
 int main(void) {
+#ifdef NRIO_AUTOBOOT
+	scanKeys();
+	bool skip = keysHeld() & KEY_B;
+#endif
 	if (!isAutoBoot) { extern u64 *fake_heap_end; *fake_heap_end = 0; }
 	if (!fatInitDefault()) {
 		InitGUI();
 		iprintf ("\n\n\nFAT init failed!\n\n");
 		return exitProgram();
 	}
+#ifdef NRIO_AUTOBOOT
+	scanKeys();
+	nrio_autoboot_launch(skip || (keysHeld() & KEY_B));
+#endif
 	if (isAutoBoot) {
 		scanKeys();
 		if((access("/xmenu.srl", F_OK) == 0) && !(keysHeld() & KEY_B)) {

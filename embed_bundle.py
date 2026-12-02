@@ -29,14 +29,20 @@ def main():
             raise SystemExit("Unexpected uDisk payload.")
         chunks = [runtime[i:i + 0x20000] for i in range(0, len(runtime), 0x20000)]
         chunks += [archive.read(name) for name in STARTER_FILES]
-    xulu = (root / "XuluMenu/xBootStrap.nds").read_bytes()
-    if not 0x8000 <= len(xulu) <= 0x80000 or b"NAND FLASH CARD LIBFATNRIO" not in xulu:
-        raise SystemExit("Expected the file-based XuluMenu build with the NRIO DLDI.")
-    for field in (0x20, 0x30):
-        offset, _, _, size = unpack_from("<4I", xulu, field)
-        if offset < 0x200 or not size or offset + size > len(xulu):
-            raise SystemExit("Invalid XuluMenu ARM executable section.")
-    chunks.append(xulu)
+    for name, expected_driver_size in (("xBootStrap.nds", 15), ("nrio-autoboot.nds", 14)):
+        image = (root / "XuluMenu" / name).read_bytes()
+        dldi = image.find(b"\xed\xa5\x8d\xbf Chishm\0")
+        if (not 0x8000 <= len(image) <= 0x80000 or dldi < 0
+                or image[dldi + 0x0d] != expected_driver_size
+                or image[dldi + 0x60:dldi + 0x64] != b"NRIO"):
+            raise SystemExit(f"Expected {name} with its NRIO DLDI.")
+        if expected_driver_size == 14 and image[0x0c:0x10] != b"NRAB":
+            raise SystemExit("Missing NRIO autoboot identifier.")
+        for field in (0x20, 0x30):
+            offset, _, _, size = unpack_from("<4I", image, field)
+            if offset < 0x200 or not size or offset + size > len(image):
+                raise SystemExit(f"Invalid {name} ARM executable section.")
+        chunks.append(image)
     index, compressed = bytearray(), bytearray()
     header = b"NRIOSD01" + pack("<I", len(chunks))
     for source in chunks:

@@ -22,7 +22,7 @@ NITRO_FILES :=
 
 include $(DEVKITARM)/ds_rules
 
-.PHONY: data bootloader clean
+.PHONY: data bootloader clean autoboot-arm9
 
 #---------------------------------------------------------------------------------
 # main targets
@@ -50,6 +50,17 @@ $(TARGET).nds : $(NITRO_FILES) arm7/$(TARGET).elf arm9/$(TARGET).elf
 	-h 0x200 $(XULU_BANNER)
 	@dlditool ../nrio.dldi $@
 
+# Reuse the same loader as the normal browser, with a separate ARM9 build.
+# The forwarder uses the portable 16 KiB driver for modern homebrew slots.
+autoboot-arm9: $(TARGET).nds
+	$(MAKE) -C arm9 TARGET=nrio-autoboot BUILD=build-autoboot EXTRA_CFLAGS=-DNRIO_AUTOBOOT
+
+nrio-autoboot.nds: autoboot-arm9 nrio-autoboot.dldi
+	@ndstool -c $@ -7 arm7/$(TARGET).elf -9 arm9/nrio-autoboot.elf \
+		-h 0x200 -b ../icon.bmp "N-Card Autoboot;Loads boot.nds;Hold B for XMenu" \
+		-g NRAB 00 NRIOAUTOBOOT
+	@dlditool nrio-autoboot.dldi $@
+
 data:
 	@mkdir -p data
 
@@ -67,7 +78,8 @@ arm9/$(TARGET).elf: bootloader
 #---------------------------------------------------------------------------------
 clean:
 	$(MAKE) -C arm9 clean
+	$(MAKE) -C arm9 TARGET=nrio-autoboot BUILD=build-autoboot clean
 	$(MAKE) -C arm7 clean
 	$(MAKE) -C bootloader clean
 	rm -rf data
-	rm -f $(TARGET).nds
+	rm -f $(TARGET).nds nrio-autoboot.nds

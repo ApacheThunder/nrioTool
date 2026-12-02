@@ -2,6 +2,7 @@
 *.nds
 *.bin
 build
+build-autoboot
 data
 
 !nrio-banner.bin

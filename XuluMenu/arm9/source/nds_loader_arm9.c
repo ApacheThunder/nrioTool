@@ -224,6 +224,11 @@ eRunNdsRetCode runNds (const void* loader, u32 loaderSize, u32 cluster, bool ini
 	int argSize;
 	const char* argChar;
 
+#ifdef NRIO_AUTOBOOT
+	// Restore the console state if chainloading fails before reset.
+	u32 previous_irqs = REG_IE;
+	u8 previous_vram = VRAM_D_CR;
+#endif
 	irqDisable(IRQ_ALL);
 
 	// Direct CPU access to VRAM bank C
@@ -273,7 +278,13 @@ eRunNdsRetCode runNds (const void* loader, u32 loaderSize, u32 cluster, bool ini
 
 	if(dldiPatchNds) {
 		// Patch the loader with a DLDI for the card
-		if (!dldiPatchLoader ((data_t*)LCDC_BANK_D, loaderSize, initDisc))return RUN_NDS_PATCH_DLDI_FAILED;
+		if (!dldiPatchLoader ((data_t*)LCDC_BANK_D, loaderSize, initDisc)) {
+#ifdef NRIO_AUTOBOOT
+			VRAM_D_CR = previous_vram;
+			REG_IE = previous_irqs;
+#endif
+			return RUN_NDS_PATCH_DLDI_FAILED;
+		}
 	}
 
 	irqDisable(IRQ_ALL);
