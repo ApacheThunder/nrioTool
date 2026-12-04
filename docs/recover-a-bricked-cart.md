@@ -72,4 +72,10 @@ For a new banner, use **Install custom banner** with `nrioFiles/banner.bin`. Sup
 
 Fully erased block 0 cannot be reconstructed by this tool without verified original boot data. The targeted banner repair is an exception only if the other copies survive. Keep the current block dump and report for diagnosis. Formatting does not recreate boot data, and matching the cart label or capacity is not enough to pick a donor image.
 
+The [N-Card block-0 archive](https://github.com/nextcode4u/DLDI-REA-Decomp/tree/main/n-card/recovery/block0-archive)
+lists reference images with their source cart, NAND geometry, boot layout, and
+restore test results. Compare the layout and any readable anchor sectors before
+considering a donor image. A shared NAND ID does not make two images
+interchangeable, and a reference capture is not necessarily a tested restore.
+
 **Patch main ARM9 marker** is not a general unbrick option. It reproduces a specific duplicate-marker edit on a verified ExpressCard layout, saves block 0 first, and preserves all spare records. Check Cart can identify whether the live pattern is supported without staging a write.
