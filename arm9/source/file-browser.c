@@ -23,7 +23,7 @@
 #include "ui.h"
 #include "slot1-watch.h"
 
-enum { PATH_BYTES = 1024, LIST_ROWS = 10, MAX_ENTRIES = 2048 };
+enum { PATH_BYTES = 1024, LIST_ROWS = 6, MAX_ENTRIES = 2048 };
 struct volume { const char *root, *label; };
 struct entry { char *name; bool dir; };
 struct listing { struct entry *items; unsigned size; bool incomplete; };
@@ -333,18 +333,44 @@ static enum action item_menu(const struct entry *item, const struct clipboard *c
         message("No file or clipboard item.");
         return CANCEL;
     }
+    enum { ACTION_TOP = 48, ACTION_HEIGHT = 16 };
+    enum action result = CANCEL;
     for (;;) {
-        consoleClear();
-        printf("Actions\n%s\n\n", item ? display(item->name, 31) : "(this folder)");
-        for (unsigned i = 0; i < count; ++i)
-            printf("%c %s\n\n", i == selected ? '>' : ' ', actions[i].label);
-        nrio_button_legend("Up/Down  A Select  B Back", NULL);
+        WorkspaceBegin();
+        WorkspaceAt(8, 16);
+        fputs("File actions", stdout);
+        WorkspaceButton(184, 14, 64, 18, "Back", false);
+        WorkspaceAt(8, 32);
+        fputs(item ? display(item->name, 30) : "Current folder", stdout);
+        for (unsigned i = 0; i < count; ++i) {
+            const unsigned y = ACTION_TOP + i * ACTION_HEIGHT;
+            WorkspaceRect(8, y - 3, 240, 14, i == selected ? WORK_FOCUS : WORK_PANEL);
+            if (i == selected) WorkspaceRect(8, y - 3, 2, 14, WORK_ACCENT);
+            WorkspaceAt(16, y);
+            fputs(actions[i].label, stdout);
+        }
+        WorkspaceFooter("Tap action or Up/Down + A");
         unsigned key = input();
-        if (key & KEY_B) return CANCEL;
-        if (key & KEY_A) return actions[selected].value;
+        if (key & KEY_B) break;
+        if (key & KEY_A) { result = actions[selected].value; break; }
+        if (key & KEY_TOUCH) {
+            touchPosition touch;
+            touchRead(&touch);
+            if (touch.px >= 184 && touch.px < 248 && touch.py >= 14 && touch.py < 32) break;
+            if (touch.px >= 8 && touch.px < 248 && touch.py >= ACTION_TOP - 3) {
+                const unsigned offset = touch.py - (ACTION_TOP - 3);
+                unsigned n = offset / ACTION_HEIGHT;
+                if (n < count && offset % ACTION_HEIGHT < 14) {
+                    result = actions[n].value;
+                    break;
+                }
+            }
+        }
         if (key & KEY_UP) selected = selected ? selected - 1 : count - 1;
         else if (key & KEY_DOWN) selected = (selected + 1) % count;
     }
+    WorkspaceEnd();
+    return result;
 }
 
 struct transfer_status { unsigned file, count, last, phase; const char *name; };
@@ -706,57 +732,114 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
             if (selected >= list.size) selected = list.size ? list.size - 1 : 0;
             reload = false;
         }
-        unsigned start = selected < LIST_ROWS ? 0 : selected - LIST_ROWS + 1;
-        consoleClear();
-        for (unsigned i = 0; i < count; ++i)
-            printf(i == vol ? "[%s] " : " %s  ", volumes[i].label);
-        if (cart_problem) printf(" N-Card!");
-        putchar('\n');
-        show_path(dir);
+        enum { ROW_TOP = 56, ROW_H = 16, ROW_EDGE = ROW_TOP - 3 };
+        const unsigned start = (selected / LIST_ROWS) * LIST_ROWS;
+        const bool queued = clip.count && clip.mode != PICKING;
+        const unsigned tabs = count + (cart_problem ? 1 : 0);
+        const unsigned tab_width = 240 / tabs;
+        const unsigned list_width = list.size > LIST_ROWS ? 216 : 240;
+        const bool paste_available = queued && opened;
+        WorkspaceBegin();
+        for (unsigned i = 0; i < tabs; ++i)
+            WorkspaceButton(8 + i * tab_width, 14, tab_width - (i + 1 < tabs ? 4 : 0), 20,
+                            i == count ? "N-Card !" : volumes[i].label, i == vol);
+
+        WorkspaceRect(8, 37, 240, 14, WORK_INPUT);
+        WorkspaceAt(16, 40);
+        size_t path_len = strlen(dir);
+        if (path_len > 29) {
+            putchar('<');
+            fputs(display(dir + path_len - 28, 28), stdout);
+        } else fputs(display(dir, 29), stdout);
         for (unsigned i = 0; i < LIST_ROWS; ++i) {
-            unsigned n = start + i;
+            unsigned n = start + i, y = ROW_TOP + i * ROW_H;
+            if (n >= list.size && i) break;
+            WorkspaceRect(8, y - 3, list_width, 14, list.size && n == selected ? WORK_FOCUS : WORK_PANEL);
+            if (list.size && n == selected) WorkspaceRect(8, y - 3, 2, 14, WORK_ACCENT);
+            WorkspaceAt(16, y);
             if (n < list.size) {
                 const struct entry *entry = &list.items[n];
                 bool marked = clip.count && path_join(path, dir, entry->name) && find_pick(&clip, path) >= 0;
-                bool queued = marked && clip.mode != PICKING;
-                printf("%c%c ", n == selected ? '>' : ' ', marked ? '*' : entry->dir ? '/' : ' ');
-                if (queued) BottomConsoleQueuedColor(true);
-                puts(display(entry->name, 28));
-                if (queued) BottomConsoleQueuedColor(false);
-            } else if (!i) puts(opened ? "(empty)" : "Could not open folder");
-            else putchar('\n');
+                printf("%c ", marked ? '*' : entry->dir ? '/' : ' ');
+                if (queued && marked) BottomConsoleQueuedColor(true);
+                fputs(display(entry->name, list_width == 240 ? 26 : 23), stdout);
+                if (queued && marked) BottomConsoleQueuedColor(false);
+            } else if (!i) fputs(opened ? "Empty folder" : "Could not open folder", stdout);
         }
-        if (cart_problem) puts("N-Card offline. L/R Retry");
-        else if (list.incomplete) puts("Listing limited");
-        else if (space_ok) { print_size(free); puts(" free"); }
-        else putchar('\n');
-        bool queued = clip.count && clip.mode != PICKING;
+        if (start) WorkspaceButton(228, 54, 20, 40, "^", false);
+        if (start + LIST_ROWS < list.size) WorkspaceButton(228, 105, 20, 40, "v", false);
+
+        WorkspaceRect(8, 149, 240, 12, WORK_INPUT);
+        WorkspaceAt(16, 152);
         if (clip.count) {
             if (queued) BottomConsoleQueuedColor(true);
-            if (clip.count == 1)
-                printf("%s %s\n", clip.mode == CUTTING ? "Cut:" : queued ? "Copy:" : "Mark:",
-                       display(basename_of(clip.paths[0]), 25));
-            else printf("%u files %s\n", clip.count, clip.mode == CUTTING ? "queued to move" : queued ? "queued to copy" : "marked");
+            if (clip.count == 1) {
+                const char *verb = clip.mode == CUTTING ? "Cut:" : queued ? "Copy:" : "Mark:";
+                printf("%s %s", verb, display(basename_of(clip.paths[0]), 24));
+            } else printf("%u files %s", clip.count, clip.mode == CUTTING ? "queued to move" : queued ? "queued to copy" : "marked");
             if (queued) BottomConsoleQueuedColor(false);
-        } else putchar('\n');
-        // Align the four-row browser legend with the other menu footers.
-        for (int row = BottomConsoleRow() + LIST_ROWS + 4; row < MENU_CONTROLS_ROW - 3; ++row)
-            putchar('\n');
-        nrio_button_legend(count > 1 || cart_problem ? "L/R Drive  A Open  B Back" : "A Open   B Back",
-                           queued ? "X Actions Y Paste ST New" : "X Actions SEL Mark ST New");
+        } else if (cart_problem) fputs("N-Card offline. L/R Retry", stdout);
+        else if (list.incomplete) fputs("Listing limited", stdout);
+        else if (list.size || space_ok) {
+            if (list.size) printf("%u/%u", selected + 1, list.size);
+            if (space_ok) { if (list.size) fputs("  |  ", stdout); print_size(free); fputs(" free", stdout); }
+        }
+        WorkspaceButton(8, 162, 46, 18, "B Up", false);
+        WorkspaceButton(56, 162, 78, 18, paste_available ? "Paste..." : "X Actions", paste_available);
+        if (opened) WorkspaceButton(136, 162, 56, 18, "ST New", false);
+        WorkspaceButton(194, 162, 54, 18, "Y Exit", false);
+        const char *controls = paste_available ? "A Open  L/R Drive  X Actions" : "A Open  L/R Drive  SEL Mark";
+        WorkspaceAt(((32 - strlen(controls)) / 2) * 8, 184);
+        fputs(controls, stdout);
+
         unsigned key = input();
-        if (nrio_slot1_changed()) break;
-        if (key & KEY_B) {
+        unsigned target = tabs;
+        bool touch_paste = false;
+        if (key & KEY_TOUCH) {
+            touchPosition touch;
+            touchRead(&touch);
+            unsigned x = touch.px, y = touch.py;
+            key = 0;
+            if (y >= 14 && y < 34 && x >= 8) {
+                unsigned tab = (x - 8) / tab_width;
+                if (tab < tabs && (x - 8) % tab_width < tab_width - (tab + 1 < tabs ? 4 : 0) && tab != vol)
+                    target = tab;
+            } else if (y >= ROW_EDGE && y < ROW_EDGE + LIST_ROWS * ROW_H && x >= 8 && x < 8 + list_width) {
+                unsigned n = start + (y - ROW_EDGE) / ROW_H;
+                if (n < list.size && (y - ROW_EDGE) % ROW_H < 14) {
+                    if (n == selected) key = KEY_A;
+                    else selected = n;
+                }
+            } else if (x >= 228 && x < 248) {
+                if (start && y >= 54 && y < 94) key = KEY_LEFT;
+                if (start + LIST_ROWS < list.size && y >= 105 && y < 145) key = KEY_RIGHT;
+            }
+            if (y >= 162 && y < 180) {
+                if (x >= 8 && x < 54) key = KEY_B;
+                if (x >= 56 && x < 134) {
+                    if (paste_available) touch_paste = true;
+                    else key = KEY_X;
+                }
+                if (x >= 136 && x < 192) key = KEY_START;
+                if (x >= 194 && x < 248) key = KEY_Y;
+            }
+        }
+        if (nrio_slot1_changed() || (key & KEY_Y)) break;
+        if (touch_paste) {
+            WorkspaceEnd();
+            reload = paste_items(volumes, count, vol, dir, &clip);
+        } else if (key & KEY_B) {
             if (!strcmp(dir, volumes[vol].root)) break;
             parent(dir);
             names[vol][0] = 0;
             selected = 0;
             reload = true;
-        } else if (key & (KEY_L | KEY_R)) {
+        } else if ((key & (KEY_L | KEY_R)) || target < tabs) {
             cursors[vol] = selected;
             if (list.size) strcpy(names[vol], list.items[selected].name);
             else names[vol][0] = 0;
-            if (cart_problem) {
+            if (cart_problem && (target == count || target == tabs)) {
+                WorkspaceEnd();
                 cart_problem = try_mount_cart();
                 if (cart_problem) {
                     message(cart_problem);
@@ -767,14 +850,12 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
                 strcpy(dirs[count], volumes[count].root);
                 vol = count++;
             } else if (count > 1) {
-                vol = (vol + count + (key & KEY_L ? count - 1 : 1)) % count;
+                vol = target < count ? target : (vol + count + (key & KEY_L ? count - 1 : 1)) % count;
             } else continue;
             selected = cursors[vol];
             reload = true;
-        } else if (key & KEY_Y && queued && opened) {
-            reload = paste_items(volumes, count, vol, dir, &clip);
         } else if (key & KEY_SELECT && list.size && !list.items[selected].dir) {
-            if (queued) { message("Paste or cancel the queue first."); continue; }
+            if (queued) { WorkspaceEnd(); message("Paste or cancel the queue first."); continue; }
             if (path_join(path, dir, list.items[selected].name)) {
                 int mark = find_pick(&clip, path);
                 if (mark >= 0) drop_pick(&clip, (unsigned)mark);
@@ -852,12 +933,14 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
                     if (!stat(path, &st)) {
                         char info[80];
                         snprintf(info, sizeof(info), "%s\n%lu bytes", display(item->name, 31), (unsigned long)st.st_size);
+                        WorkspaceEnd();
                         message(info);
                     }
                 }
             }
         }
     }
+    WorkspaceEnd();
     release(&list);
     clear_picks(&clip);
 }
@@ -870,7 +953,7 @@ void nrio_file_browser(bool sd, bool slot2, bool slot1_fat)
     bool mounted_here = false;
     const char *cart_problem = NULL;
     if (sd) volumes[count++] = (struct volume){"sd:/", "SD Card"};
-    if (slot2) volumes[count++] = (struct volume){"fat:/", "Slot-2 storage"};
+    if (slot2) volumes[count++] = (struct volume){"fat:/", "Slot-2"};
     if (slot1_fat) volumes[count++] = (struct volume){"fat:/", "N-Card"};
     else {
         cart_problem = try_mount_cart();
