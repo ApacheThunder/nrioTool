@@ -17,6 +17,7 @@
 #include "boot-spare.h"
 #include "c1-diagnostics.h"
 #include "cart-probe.h"
+#include "cold-recovery.h"
 #include "block0-backup-check.h"
 #include "rom-dump-ui.h"
 #include "recovery_nand/raw_nand.h"
@@ -529,7 +530,8 @@ static int read_force_plane(const char *root, const char *name, uint32_t pages,
     return ok ? 1 : -1;
 }
 
-static void force_saved_block0(const char *root, const struct nrio_raw_info *info)
+static void force_saved_block0(const char *root, const struct nrio_raw_info *info,
+                               const struct nrio_cold_session *session, const struct nrio_cold_report *report)
 {
     if (!root) { puts("Need DSi SD or Slot-2 storage."); return; }
     const uint32_t pages = nrio_recovery_pages_per_block();
@@ -558,26 +560,45 @@ static void force_saved_block0(const char *root, const struct nrio_raw_info *inf
 
     // Recheck only the hardware identity, not the contents or boot route.
     struct nrio_raw_info current;
-    if (!nrio_slot1_allowed() || !select_view(NRIO_RAW_SD_FORCE_BLOCK0, &current) ||
-        current.nand_id != info->nand_id || current.sectors != info->sectors ||
+    const bool opened = nrio_slot1_allowed() &&
+        (session ? nrio_cold_recovery_open_force(session, &current, report) :
+                   select_view(NRIO_RAW_SD_FORCE_BLOCK0, &current));
+    if (!opened || current.nand_id != info->nand_id || current.sectors != info->sectors ||
         nrio_recovery_pages_per_block() != pages ||
         !nrio_recovery_bind_workspace(workspace, sizeof(workspace))) {
         puts("Cart changed or no longer reads.\nNo NAND changes made.");
+        nrio_cold_report_line(report, "Live NAND recheck failed.");
         return;
     }
 
+    nrio_cold_report_line(report, "Restore confirmed. Planes %u.", planes);
     nrio_region_screen("Writing block 0");
     puts("Erasing, writing and verifying.\nKeep the console powered on.");
     if (nrio_recovery_force_block0(restore_image, pages * (PAGE + SPARE), planes)) {
         puts("\nBlock 0 verified.\nRestart to test boot.");
+        nrio_cold_report_line(report, "Block 0 verified.");
     } else {
         struct nrio_raw_write_error error;
         nrio_recovery_get_write_error(&error);
         if (error.stage == NRIO_RAW_WRITE_READ_BLOCK)
             puts("Could not preserve other data.\nNo NAND changes made.");
         else puts("Restore not verified.");
-        nrio_show_write_error();
+        if (report) {
+            char detail[128];
+            nrio_format_write_error(detail, sizeof(detail), &error);
+            nrio_cold_report_line(report, "Restore failed (stage %lu).", (unsigned long)error.stage);
+            nrio_cold_report_line(report, "Page %lX, detail %lX.", (unsigned long)error.page, (unsigned long)error.detail);
+            nrio_cold_report_line(report, "%s", detail);
+        } else nrio_show_write_error();
     }
+}
+
+void nrio_cold_restore_block0(const char *root, const struct nrio_cold_session *session,
+                             const struct nrio_cold_report *report)
+{
+    if (session->pages && nrio_slot1_allowed())
+        force_saved_block0(root, &session->info, session, report);
+    nrio_recovery_shutdown();
 }
 
 static void check_cart(const char *root)
@@ -863,13 +884,22 @@ void nrioTool_sd_recovery(int action, const char *root)
     if (action == 13) mode = NRIO_RAW_SD_FORCE_BLOCK0;
     if (action >= 6 && action <= 11) mode = NRIO_RAW_SD_REGION_INSTALL;
     if (!select_view(mode, &info)) {
-        puts("Could not probe Slot-1 NAND.");
+        uint32_t id;
+        enum nrio_cart_probe_state probe = nrio_cart_probe_result(&id);
+        if (probe == NRIO_CART_PROBE_FOREIGN)
+            puts("This is not an N-Card.\nNo changes made.");
+        else if (probe == NRIO_CART_PROBE_ID_CHANGED)
+            puts("NAND ID or geometry unstable.\nNo changes made.\nSee Check Cart.");
+        else {
+            printf("Could not probe Slot-1 NAND.\nLast ID: %08lX\nNo changes made.\n", (unsigned long)id);
+            if (action == 13) puts("See Check Cart for probe steps.");
+        }
     } else if (action == 2) {
         if (!save_backup(root, false, &info)) puts("Could not save the block-0 backup.");
     } else if (!nrio_recovery_bind_workspace(workspace, sizeof(workspace))) {
         puts("Could not reserve the erase buffer.");
     } else if (action == 13) {
-        force_saved_block0(root, &info);
+        force_saved_block0(root, &info, NULL, NULL);
     } else if (action == 12) {
         patch_main_marker(root, &info);
     } else if (action == 11) {

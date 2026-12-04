@@ -11,6 +11,18 @@ void SelectTopConsole(void);
 void SelectBotConsole(void);
 int BottomConsoleRow(void);
 void BottomConsoleQueuedColor(bool enabled);
+/* Bottom-only file workspace. Coordinates are pixels; rect x/width are even. */
+enum { WORK_BG = 1, WORK_PANEL, WORK_KEY, WORK_EDGE, WORK_FOCUS, WORK_ACCENT, WORK_INPUT };
+void WorkspaceBegin(void);
+void WorkspaceEnd(void);
+void WorkspaceRect(unsigned x, unsigned y, unsigned w, unsigned h, unsigned color);
+void WorkspaceAt(unsigned x, unsigned y);
+void WorkspaceFooter(const char *label);
+void WorkspaceButton(unsigned x, unsigned y, unsigned w, unsigned h, const char *label, bool focused);
+/* Menu pickers shade the existing bottom artwork instead of replacing it. */
+void MenuCanvasBegin(void);
+void MenuCanvasEnd(void);
+void MenuCanvasShade(unsigned x, unsigned y, unsigned w, unsigned h);
 void consoleClearTop(bool KeepTopSelected);
 
 void PrintToTop(const char* Message, int data, bool clearScreen);

@@ -28,6 +28,7 @@
 #define CARD_INIT_HEADER_CRC 0x16
 #define CARD_INIT_ROM_READ 0x17
 #define CARD_INIT_ROM_LAYOUT 0x18
+#define CARD_INIT_NOT_NCARD 0x19
 #define CARD_NDS_HEADER_SIZE (0x200)
 #define CARD_SECURE_AREA_OFFSET (0x4000)
 #define CARD_SECURE_AREA_SIZE (0x4000)
@@ -44,6 +45,9 @@ extern u32 cardNandRwStart;
 
 ITCM_CODE u32 cardInit (sNDSHeaderExt* ndsHeader, bool SkipSlotReset);
 
+const char *cardInitLastStage(void);
+u32 cardInitNCardHeader(u32 *cardType);
+u32 cardInitNCardRecoveryTiming(u32 *cardType);
 u32 cardInitForRomDump(sNDSHeaderExt *header, u32 headerWindow[0x1000 / sizeof(u32)]);
 bool cardReadEarlyB7(u32 offset, u32 output[0x200 / sizeof(u32)]);
 bool cardReadDumpSector(u32 offset, u32 output[0x200 / sizeof(u32)]);

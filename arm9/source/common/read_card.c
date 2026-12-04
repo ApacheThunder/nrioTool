@@ -322,10 +322,10 @@ static void switchToTwlBlowfish(sNDSHeaderExt* ndsHeader) {
 /* The diagnostic path must not hang on an incomplete ROM transfer. */
 #define NRIO_ROM_POLL_LIMIT 2000000u
 
-static bool waitRomIdle(bool bounded)
+static bool waitRomIdle(void)
 {
     for (unsigned i = 0; REG_ROMCTRL & CARD_BUSY; ++i) {
-        if (bounded && i == NRIO_ROM_POLL_LIMIT) {
+        if (i == NRIO_ROM_POLL_LIMIT) {
             REG_ROMCTRL = CARD_nRESET;
             return false;
         }
@@ -335,7 +335,7 @@ static bool waitRomIdle(bool bounded)
 
 static bool dumpTransfer(u32 flags, u32 *dest, u32 words, const u8 command[8])
 {
-    if (!waitRomIdle(true)) return false;
+    if (!waitRomIdle()) return false;
     cardWriteCommand(command);
     REG_ROMCTRL = flags & ~CARD_WR;
     u32 transferred = 0;
@@ -358,21 +358,26 @@ static bool dumpParam(u8 command, u32 address, u32 flags, u32 *dest, u32 words)
     return dumpTransfer(flags, dest, words, wire);
 }
 
-/* Keep existing boot transfers unchanged outside an explicit ROM capture. */
+/* A corrupt header can stall the normal retail handshake. Bound every
+   init transfer so the app can still reach the NAND recovery menu. */
 #define INIT_TRANSFER(flags, dest, length, cmd) do {                         \
-    if (!nrio_slot1_allowed()) return CARD_INIT_ROM_READ;                  \
-    if (!dumpHeader) cardPolledTransfer(flags, dest, length, cmd);            \
-    else if (!dumpTransfer(flags, dest, (length) / sizeof(u32), cmd)) \
-        return CARD_INIT_ROM_READ;                                          \
+    if (!nrio_slot1_allowed() || !dumpTransfer(flags, dest,                  \
+            (length) / sizeof(u32), cmd)) return CARD_INIT_ROM_READ;        \
 } while (0)
 #define INIT_PARAM(cmd, address, flags, dest, words) do {                    \
-    if (!nrio_slot1_allowed()) return CARD_INIT_ROM_READ;                  \
-    if (!dumpHeader) cardParamCommand(cmd, address, flags, dest, words);      \
-    else if (!dumpParam(cmd, address, flags, dest, words))                   \
+    if (!nrio_slot1_allowed() || !dumpParam(cmd, address, flags, dest, words)) \
         return CARD_INIT_ROM_READ;                                          \
 } while (0)
 
-static ITCM_CODE u32 cardInitInternal(sNDSHeaderExt* ndsHeader, bool SkipSlotReset, u32 *dumpHeader) {
+/* Last init step reached. Kept separate from return codes for diagnostics. */
+static const char *init_stage = "not run";
+const char *cardInitLastStage(void) { return init_stage; }
+
+enum CardInitPath { CARD_INIT_NORMAL, CARD_INIT_HEADER_ONLY, CARD_INIT_RECOVERY_TIMING };
+
+static ITCM_CODE u32 cardInitInternal(sNDSHeaderExt* ndsHeader, bool SkipSlotReset,
+                                     u32 *dumpHeader, enum CardInitPath path) {
+	init_stage = "slot reset";
 	if (!nrio_slot1_allowed()) return 1;
 	u32 portFlagsKey1, portFlagsSecRead;
 	normalChip = false; // As defined by GBAtek, normal chip secure area and header are accessed in blocks of 0x200, other chip in blocks of 0x1000
@@ -405,15 +410,13 @@ static ITCM_CODE u32 cardInitInternal(sNDSHeaderExt* ndsHeader, bool SkipSlotRes
 	for(i = 0; i < 25; i++) { swiWaitForVBlank(); }
 	REG_AUXSPICNTH = CARD_CR1_ENABLE | CARD_CR1_IRQ;
 	REG_ROMCTRL=CARD_nRESET|CARD_SEC_SEED;
-	if (!waitRomIdle(dumpHeader != NULL)) return CARD_INIT_ROM_READ;
-	if (dumpHeader) {
-        INIT_PARAM(CARD_CMD_DUMMY, 0, CARD_ACTIVATE | CARD_nRESET | CARD_CLK_SLOW |
-                   CARD_BLK_SIZE(5) | CARD_DELAY2(0x18), NULL, 0);
-    } else cardReset();
-	if (!waitRomIdle(dumpHeader != NULL)) return CARD_INIT_ROM_READ;
+	if (!waitRomIdle()) return CARD_INIT_ROM_READ;
+    INIT_PARAM(CARD_CMD_DUMMY, 0, CARD_ACTIVATE | CARD_nRESET | CARD_CLK_SLOW |
+               CARD_BLK_SIZE(5) | CARD_DELAY2(0x18), NULL, 0);
 
 	toncset(headerData, 0, sizeof(headerData));
 	toncset(ndsHeader, 0, sizeof(*ndsHeader));
+	init_stage = "base header";
 	// Validate the base header before acting on any fields from it.
 	for (unsigned attempt = 0; ; ++attempt) {
 		INIT_PARAM(CARD_CMD_HEADER_READ, 0,
@@ -426,13 +429,27 @@ static ITCM_CODE u32 cardInitInternal(sNDSHeaderExt* ndsHeader, bool SkipSlotRes
 		swiWaitForVBlank();
 	}
 
-	if (dumpHeader) {
-        INIT_PARAM(CARD_CMD_HEADER_CHIPID, 0, CARD_CLK_SLOW | CARD_ACTIVATE |
-                   CARD_nRESET | CARD_BLK_SIZE(7), &iCardId, 1);
-        if (!iCardId || iCardId == UINT32_MAX) return CARD_INIT_ROM_READ;
-    } else iCardId = cardReadID(CARD_CLK_SLOW);
-	if (!waitRomIdle(dumpHeader != NULL)) return CARD_INIT_ROM_READ;
-	// iCardId = 0x00000FC2;
+    // Recovery only needs the CRC-checked base header. Stop before KEY1/KEY2
+    // and before using either ROMCTRL word supplied by the cartridge.
+    if (!dumpHeader && memcmp(ndsHeader->gameCode, "DSGB", 4) != 0)
+        return CARD_INIT_NOT_NCARD;
+    if (path == CARD_INIT_HEADER_ONLY) {
+        init_stage = "header ready";
+        return 0;
+    }
+
+    // The original header passed CRC and DSGB checks above. Use stock
+    // timings in this local copy only, never in a normal launch or dump.
+    if (path == CARD_INIT_RECOVERY_TIMING) {
+        ndsHeader->cardControl13 = 0x08586000;
+        ndsHeader->cardControlBF = 0x08181e88;
+        ndsHeader->readTimeout = 0x051e;
+    }
+
+    init_stage = "ROM chip ID";
+    INIT_PARAM(CARD_CMD_HEADER_CHIPID, 0, CARD_CLK_SLOW | CARD_ACTIVATE |
+               CARD_nRESET | CARD_BLK_SIZE(7), &iCardId, 1);
+    if (!iCardId || iCardId == UINT32_MAX) return CARD_INIT_ROM_READ;
 
 	normalChip = (iCardId & BIT(31)) != 0; // ROM chip ID MSB
 	nandChip = (iCardId & BIT(27)) != 0; // Card has a NAND chip
@@ -456,7 +473,7 @@ static ITCM_CODE u32 cardInitInternal(sNDSHeaderExt* ndsHeader, bool SkipSlotRes
             memcmp(dumpHeader, headerData, sizeof(headerData))) return CARD_INIT_ROM_READ;
     }
 
-	if (!dumpHeader && (ndsHeader->unitCode != 0 || ndsHeader->dsi_flags != 0)) {
+	if (path == CARD_INIT_NORMAL && !dumpHeader && (ndsHeader->unitCode != 0 || ndsHeader->dsi_flags != 0)) {
 		// Extended header found
 		if(normalChip) {
 			for(int i = 0; i < 8; i++) {
@@ -478,7 +495,8 @@ static ITCM_CODE u32 cardInitInternal(sNDSHeaderExt* ndsHeader, bool SkipSlotRes
 	}
 
 	// Check header CRC
-	if (ndsHeader->headerCRC16 != swiCRC16(0xFFFF, (void*)ndsHeader, 0x15E)) {
+	if (path != CARD_INIT_RECOVERY_TIMING &&
+        ndsHeader->headerCRC16 != swiCRC16(0xFFFF, (void*)ndsHeader, 0x15E)) {
 		return ERR_HEAD_CRC;
 	}
 	
@@ -500,10 +518,12 @@ static ITCM_CODE u32 cardInitInternal(sNDSHeaderExt* ndsHeader, bool SkipSlotRes
 	// Adjust card transfer method depending on the most significant bit of the chip ID
 	if (!normalChip)portFlagsKey1 |= CARD_SEC_LARGE;
 
+	init_stage = "KEY1";
 	// 3Ciiijjj xkkkkkxx - Activate KEY1 Encryption Mode
 	initKey1Encryption (cmdData, 0);
 	INIT_TRANSFER((ndsHeader->cardControl13 & (CARD_WR|CARD_nRESET|CARD_CLK_SLOW)) | CARD_ACTIVATE, NULL, 0, cmdData);
 
+	init_stage = "KEY2";
 	// 4llllmmm nnnkkkkk - Activate KEY2 Encryption Mode
 	createEncryptedCommand (CARD_CMD_ACTIVATE_SEC, cmdData, 0);
 
@@ -524,6 +544,7 @@ static ITCM_CODE u32 cardInitInternal(sNDSHeaderExt* ndsHeader, bool SkipSlotRes
 	// Update the DS card flags to suit KEY2 encryption
 	portFlagsKey1 |= CARD_SEC_EN | CARD_SEC_DAT;
 
+	init_stage = "secure chip ID";
 	// 1lllliii jjjkkkkk - 2nd Get ROM Chip ID / Get KEY2 Stream
 	createEncryptedCommand (CARD_CMD_SECURE_CHIPID, cmdData, 0);
 
@@ -533,6 +554,7 @@ static ITCM_CODE u32 cardInitInternal(sNDSHeaderExt* ndsHeader, bool SkipSlotRes
 	}
 	INIT_TRANSFER(portFlagsKey1 | CARD_BLK_SIZE(7), NULL, 0, cmdData);
 
+	init_stage = "secure area";
 	// 2bbbbiii jjjkkkkk - Get Secure Area Block
 	portFlagsSecRead = (ndsHeader->cardControlBF & (CARD_CLK_SLOW|CARD_DELAY1(0x1FFF)|CARD_DELAY2(0x3F)))
 		| CARD_ACTIVATE | CARD_nRESET | CARD_SEC_EN | CARD_SEC_DAT;
@@ -554,6 +576,7 @@ static ITCM_CODE u32 cardInitInternal(sNDSHeaderExt* ndsHeader, bool SkipSlotRes
 		}
 	}
 
+	init_stage = "data mode";
 	// Alllliii jjjkkkkk - Enter Main Data Mode
 	createEncryptedCommand (CARD_CMD_DATA_MODE, cmdData, 0);
 
@@ -562,6 +585,9 @@ static ITCM_CODE u32 cardInitInternal(sNDSHeaderExt* ndsHeader, bool SkipSlotRes
 		cardDelay(ndsHeader->readTimeout);
     }
 	INIT_TRANSFER(portFlagsKey1, NULL, 0, cmdData);
+
+    init_stage = "data mode ready";
+    if (path == CARD_INIT_RECOVERY_TIMING) return ERR_NONE;
 
     //CycloDS doesn't like the dsi secure area being decrypted
     if((ndsHeader->arm9romOffset != 0x4000) || secureArea[0] || secureArea[1]) {
@@ -597,12 +623,31 @@ static ITCM_CODE u32 cardInitInternal(sNDSHeaderExt* ndsHeader, bool SkipSlotRes
 
 ITCM_CODE u32 cardInit(sNDSHeaderExt *header, bool skipSlotReset)
 {
-    return cardInitInternal(header, skipSlotReset, NULL);
+    return cardInitInternal(header, skipSlotReset, NULL, CARD_INIT_NORMAL);
+}
+
+static u32 cardInitNCardRecovery(u32 *cardType, enum CardInitPath path)
+{
+    static sNDSHeaderExt header __attribute__((aligned(4)));
+    const u32 status = cardInitInternal(&header, false, NULL, path);
+    *cardType = 0;
+    if (!status) memcpy(cardType, (const u8 *)&header + 8, sizeof(*cardType));
+    return status;
+}
+
+u32 cardInitNCardHeader(u32 *cardType)
+{
+    return cardInitNCardRecovery(cardType, CARD_INIT_HEADER_ONLY);
+}
+
+u32 cardInitNCardRecoveryTiming(u32 *cardType)
+{
+    return cardInitNCardRecovery(cardType, CARD_INIT_RECOVERY_TIMING);
 }
 
 u32 cardInitForRomDump(sNDSHeaderExt *header, u32 headerWindow[0x1000 / sizeof(u32)])
 {
-    return cardInitInternal(header, false, headerWindow);
+    return cardInitInternal(header, false, headerWindow, CARD_INIT_NORMAL);
 }
 
 /* Explicit diagnostic only. Do not replace the header window in the

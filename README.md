@@ -46,8 +46,9 @@ includes a `title` folder for a HiyaCFW System Menu install.
 
 ## Features
 
-* **Main Menu** dumps the main, safe-mode, bootleg, or uDisk SRL as available, exports the banner, and runs a 3,300-sector raw NAND test dump.
-* **Utility Menu** opens **Advanced NAND tools**, checks the cart, builds update files, and mounts USB with a detected Slot-2 writer. In DSi mode it also provides **DLDI Menu**, **Boot Cart**, and **Boot GodMode9Nrio**.
+* **Main Menu** opens **Utility Menu**, **Dump Cart Data**, or **File Browser**, in that order. The dump menu groups the ROM, banner, SRL, and raw NAND exports available for the cart. Use **Up/Down** and **A**, or tap a menu item to highlight it and tap the highlighted row to open it.
+* **Utility Menu → Recover unbootable cart** runs a raw NAND check and can restore block 0 from DSi SD. [Recovery guide](docs/recover-a-bricked-cart.md#recover-an-unbootable-cart-from-dsi-sd)
+* **Utility Menu** keeps **Check Cart** and **Export recovery bundle** directly accessible. It also opens **Advanced NAND tools**, builds update files, and mounts USB with a detected Slot-2 writer. The C1 read test is grouped under **Advanced diagnostics**. In DSi mode it also provides **DLDI Menu**, **Open XuluMenu file browser**, and **Boot GodMode9Nrio**.
 * **File Browser** switches between available volumes and supports whole-folder copy, batch file copy and cut, paste previews, filename conflict choices, rename, confirmed folder deletion, and a touch keyboard. GodMode9Nrio remains available.
 * **DLDI Menu** is available in DSi mode. It keeps the FAT-image dump and can dump or restore logical FAT sector 0 without mounting the cart filesystem. Restore requires an exact 512-byte FAT boot sector or FAT MBR, saves the existing sector, and verifies the write after restarting the driver. Just looking at the menu no longer forces a reboot.
 
@@ -61,14 +62,13 @@ make it bootable. The separate XuluMenu installer uses its own payload format.
 In DSi mode, **Boot GodMode9Nrio** uses an existing
 `sd:/nrioFiles/GM9Nrio.nds` or extracts the bundled copy if needed.
 
-**Boot Cart** stages the bundled file-based XuluMenu launcher on DSi SD
-under a versioned name. When it loads a recognized stock XMenu from an
+**Open XuluMenu file browser** (formerly **Boot Cart**) opens the bundled
+XuluMenu browser from DSi SD. It does not boot the cart as the DSi System
+Menu does. Use the System Menu for normal cart boot. When it loads a recognized stock XMenu from an
 N-Card, it sends uDisk 1.45's initial save pair without writing a B7 map.
 This does not change the hidden XuluMenu NAND installer.
 
-## Dump the cartridge ROM
-
-**Main Menu → Dump cartridge ROM** saves the Slot-1 ROM view to a new
+**Main Menu → Dump Cart Data → Dump cartridge ROM** saves the Slot-1 ROM view to a new
 `nrioFiles/cart-rom-NNN.nds` on DSi SD or separate writable Slot-2
 storage. This is different from the 22-sector raw `stage1.bin` below.
 
@@ -78,13 +78,13 @@ cannot be read. [Recovery bundle instructions](docs/diagnose-and-back-up.md#expo
 
 ## Dump SRLs
 
-The Main Menu probes Slot-1 with the read-only NAND backend and lists the SRL dumps available for the detected layout. **Dump main SRL** saves the original 22-sector main area as `stage1.bin`. **Dump Safe Mode SRL**, **Dump bootleg SRL**, and **Dump uDisk SRL** follow their NAND block tables into `safe-original.nds`, `bootleg.nds`, or `udisk.nds`. The table reader recognizes a primary table redirected to uDisk and skips tables marked `QAFE`. Mapped dumps use 16 KiB blocks and retain the last block's padding. A credible ROM size limits the dump. Otherwise, the reader uses the valid prefix of the block table.
+The Main Menu probes Slot-1 with the read-only NAND backend. **Dump Cart Data** lists the SRL dumps available for the detected layout. **Dump main SRL** saves the original 22-sector main area as `stage1.bin`. **Dump Safe Mode SRL**, **Dump bootleg SRL**, and **Dump uDisk SRL** follow their NAND block tables into `safe-original.nds`, `bootleg.nds`, or `udisk.nds`. The table reader recognizes a primary table redirected to uDisk and skips tables marked `QAFE`. Mapped dumps use 16 KiB blocks and retain the last block's padding. A credible ROM size limits the dump. Otherwise, the reader uses the valid prefix of the block table.
 
 **Dump banner** saves the first 2 KiB banner at NAND offset `0x2000` as `banner.bin`. It appends `0x40` zero bytes to produce a standard `0x840`-byte v1 banner that **Install custom banner** also accepts.
 
 The SRL and banner dumps save to the current storage's `nrioFiles` directory. They publish the finished file after a successful read and close. Press **B** during a dump to cancel. Safe-mode dumps get numbered filenames when a previous dump exists. Move other existing outputs before repeating a dump.
 
-**Test NAND dump** offers two options that read through the raw NAND driver. **Quick dump (3300 sectors)** is the original sample and replaces `nrioFiles/nrio_data.bin`. **Full dump to DSi SD** reads the main area of every physical sector for a recognized NAND chip and saves `sd:/nrioFiles/nrio-full.bin`. It does not include spare/OOB data. Full dump checks SD free space and won’t overwrite an existing dump. Cancelling with **B** or hitting an I/O error can leave a partial file (`nrio-full.part` for the full dump).
+The two raw NAND options under **Dump Cart Data** read the main area, not spare data. **Quick NAND sample (3300)** is the original 3,300-sector sample and replaces `nrioFiles/nrio_data.bin`. **Full NAND dump to DSi SD** reads the main area of every physical sector for a recognized NAND chip and saves `sd:/nrioFiles/nrio-full.bin`. Full dump checks SD free space and won’t overwrite an existing dump. Cancelling with **B** or hitting an I/O error can leave a partial file (`nrio-full.part` for the full dump).
 
 ## Mount the N-Card over USB
 

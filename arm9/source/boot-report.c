@@ -16,6 +16,7 @@
 #include "boot-identity.h"
 #include "srl-dump.h"
 #include "cart-probe.h"
+#include "nrio_card.h"
 #include "bundle-assets.h"
 #include "button-legend.h"
 #include "nand-health.h"
@@ -272,21 +273,48 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
     uint32_t id;
     const enum nrio_cart_probe_state probe = nrio_cart_probe_result(&id);
     if (!info) {
-        if (probe == NRIO_CART_PROBE_RETRY_UNSTABLE) {
+        static const char *const paths[] = {"Direct", "Short", "Stock", "Repeat"};
+        static const char *const setup[] = {"not run", "66", "C1 0D21", "C1 0FB0",
+                                           "C1 header word", "complete"};
+        for (unsigned i = 0; i < NRIO_PROBE_COUNT; ++i) {
+            if (i == NRIO_PROBE_SHORT || i == NRIO_PROBE_STOCK) {
+                struct nrio_nand_setup_trace trace;
+                nrio_nand_setup_trace(&trace, i == NRIO_PROBE_STOCK);
+                if (trace.init_stage) {
+                    line(nand, "%s %s (%02lX)", paths[i], trace.init_stage,
+                         (unsigned long)trace.init_status);
+                    if (trace.setup_step)
+                        line(nand, "%08lX setup %s", (unsigned long)trace.setup_word,
+                             setup[trace.setup_step]);
+                }
+            }
+            uint32_t reply;
+            const char *stage = nrio_cart_probe_attempt(i, &reply);
+            if (stage) line(nand, "%s %s %08lX", paths[i], stage, (unsigned long)reply);
+        }
+        if (probe == NRIO_CART_PROBE_FOREIGN) {
+            line(summary, "This is not an N-Card.");
+            line(nand, "Header CRC valid, not DSGB.");
+            line(help, "Insert an N-Card and retry.");
+        } else if (probe == NRIO_CART_PROBE_RETRY_UNSTABLE) {
             line(summary, "NAND ID read after setup.");
             line(summary, "Page read failed or changed.");
             line(nand, "Raw ID %08lX", (unsigned long)id);
             line(nand, "Setup retry: unstable read.");
             line(help, "Reseat the cart, then press R.");
+        } else if (probe == NRIO_CART_PROBE_ID_CHANGED) {
+            line(summary, "NAND ID replies changed.");
+            line(summary, "Chip type not confirmed.");
+            line(nand, "Probe replies inconsistent.");
+            line(help, "Reseat the cart, then press R.");
+            line(help, "Share the full probe log.");
         } else if (probe == NRIO_CART_PROBE_UNSUPPORTED) {
-            line(summary, "NAND ID read, setup failed.");
+            line(summary, "Unrecognized NAND reply.");
             line(summary, "Raw ID %08lX", (unsigned long)id);
-            line(summary, "Geometry may be unsupported.");
+            line(summary, "Chip type not confirmed.");
             line(nand, "Raw ID %08lX", (unsigned long)id);
             line(help, "Press R to probe again.");
             line(help, "Note the NAND part number.");
-            line(help, "If it is 4 GiB, use SELECT");
-            line(help, "to test upper addresses.");
             line(help, "Share the ID and probe log.");
         } else {
             line(summary, "No Slot-1 NAND response.");
@@ -313,8 +341,9 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
     line(nand, "ID %08lX", (unsigned long)info->nand_id);
     line(nand, "%lu pages per erase block", (unsigned long)erase_pages);
     line(nand, "%lu physical sectors", (unsigned long)info->sectors);
-    line(nand, "%s", probe == NRIO_CART_PROBE_RETRY_READY ?
-         "Probe: read-only setup retry" : "Probe: direct NAND ID");
+    line(nand, "%s", nrio_cart_probe_used_stock_timing() ? "Probe: stock timing retry" :
+         probe == NRIO_CART_PROBE_RETRY_READY ? "Probe: header-only setup retry" :
+         "Probe: direct NAND ID");
     uint32_t card_type;
     bool has_gao = false;
     struct nrio_gao_identity gao;

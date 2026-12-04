@@ -3,6 +3,7 @@
 
 #include "../nrio-driver/dldi/iointerface.h"
 #include "cart-dldi.h"
+#include "cart-probe.h"
 #include "slot1-watch.h"
 #include "udisk-setup.h"
 
@@ -52,7 +53,7 @@ static bool guarded_shutdown(void)
 
 static bool open_driver(bool allow_writes)
 {
-    if (opened || !nrio_slot1_allowed()) return false;
+    if (opened || nrio_cart_probe_is_foreign() || !nrio_slot1_allowed()) return false;
     sysSetCardOwner(BUS_OWNER_ARM9);
     guarded = (DISC_INTERFACE){
         .ioType = 0x4f49524e, // NRIO

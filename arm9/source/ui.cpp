@@ -1,6 +1,7 @@
 #include <nds.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "ui.h"
 #include "font.h"
@@ -15,6 +16,9 @@ static unsigned queuedPalette = 15;
 
 static int bg;
 static int bgSub;
+static bool workspaceActive;
+static u8 menuShadow[256];
+static bool menuShadowReady;
 
 bool TopSelected = false;
 
@@ -23,6 +27,119 @@ void SelectBotConsole() { consoleSelect(&btConsole); }
 int BottomConsoleRow() { return btConsole.windowY; }
 void BottomConsoleQueuedColor(bool enabled) {
 	btConsole.fontCurPal = (enabled ? queuedPalette : 15) << 12;
+}
+
+static void RestoreBottomArt() {
+	dmaCopy(botConsoleBitmap, bgGetGfxPtr(bgSub), botConsoleBitmapLen);
+	dmaCopy(botConsolePal, BG_PALETTE_SUB, botConsolePalLen);
+	BG_PALETTE_SUB[255] = RGB15(31,31,31);
+	if (queuedPalette != 15) BG_PALETTE_SUB[queuedPalette * 16 + 15] = RGB15(31, 8, 8);
+}
+
+void WorkspaceRect(unsigned x, unsigned y, unsigned w, unsigned h, unsigned color) {
+	// Bitmap VRAM accepts halfword writes, so paint two palette indices at once.
+	const u16 pair = color * 0x0101;
+	volatile u16 *pixels = bgGetGfxPtr(bgSub);
+	for (unsigned row = y; row < y + h; ++row) {
+		volatile u16 *line = pixels + row * 128 + x / 2;
+		for (unsigned i = 0; i < w / 2; ++i) line[i] = pair;
+	}
+}
+
+void WorkspaceBegin() {
+	SelectBotConsole();
+	consoleClear();
+	BottomConsoleQueuedColor(false);
+	if (!workspaceActive) {
+		workspaceActive = true;
+		BG_PALETTE_SUB[WORK_BG] = RGB15(2, 4, 8);
+		BG_PALETTE_SUB[WORK_PANEL] = RGB15(4, 7, 12);
+		BG_PALETTE_SUB[WORK_KEY] = RGB15(7, 11, 16);
+		BG_PALETTE_SUB[WORK_EDGE] = RGB15(10, 15, 20);
+		BG_PALETTE_SUB[WORK_FOCUS] = RGB15(8, 14, 23);
+		BG_PALETTE_SUB[WORK_ACCENT] = RGB15(12, 23, 30);
+		BG_PALETTE_SUB[WORK_INPUT] = RGB15(3, 5, 9);
+	}
+	WorkspaceRect(0, 0, 256, 192, WORK_BG);
+}
+
+void WorkspaceEnd() {
+	if (!workspaceActive) return;
+	workspaceActive = false;
+	SelectBotConsole();
+	consoleClear();
+	BottomConsoleQueuedColor(false);
+	RestoreBottomArt();
+}
+
+void WorkspaceAt(unsigned x, unsigned y) {
+	btConsole.cursorX = x / 8;
+	btConsole.cursorY = y / 8 - btConsole.windowY;
+}
+
+void WorkspaceFooter(const char *label) {
+	const unsigned cells = strnlen(label, 30);
+	WorkspaceRect(8, 172, 240, 18, WORK_PANEL);
+	WorkspaceAt(((32 - cells) / 2) * 8, 176);
+	printf("%.30s", label);
+}
+
+void WorkspaceButton(unsigned x, unsigned y, unsigned w, unsigned h, const char *label, bool focused) {
+	WorkspaceRect(x + 2, y, w - 4, h, focused ? WORK_ACCENT : WORK_EDGE);
+	WorkspaceRect(x, y + 2, w, h - 4, focused ? WORK_FOCUS : WORK_KEY);
+	WorkspaceRect(x + 2, y + 2, w - 4, h - 4, focused ? WORK_FOCUS : WORK_KEY);
+	const unsigned ink = strlen(label) * 8;
+	WorkspaceAt((x + (w - ink + 8) / 2) & ~7u, (y + h / 2) & ~7u);
+	fputs(label, stdout);
+}
+
+void MenuCanvasBegin() {
+	if (workspaceActive) WorkspaceEnd();
+	SelectBotConsole();
+	consoleClear();
+	BottomConsoleQueuedColor(false);
+	dmaCopy(botConsoleBitmap, bgGetGfxPtr(bgSub), botConsoleBitmapLen);
+
+	if (menuShadowReady) return;
+	menuShadowReady = true;
+	// Reuse the backdrop's existing colors so pixels outside menu panels
+	// stay untouched. Ignore unused entries and preserve the art's blue tint.
+	const u16 *palette = botConsolePal;
+	const u8 *art = reinterpret_cast<const u8 *>(botConsoleBitmap);
+	bool used[256] = {};
+	for (unsigned i = 0; i < botConsoleBitmapLen; ++i) used[art[i]] = true;
+	for (unsigned src = 0; src < 256; ++src) {
+		const u16 color = palette[src];
+		const int r = (color & 31) * 2 / 3;
+		const int g = ((color >> 5) & 31) * 2 / 3;
+		const int b = ((color >> 10) & 31) * 3 / 4;
+		int best = 3 * 32 * 32;
+		menuShadow[src] = src;
+		for (unsigned dst = 1; dst < botConsolePalLen / 2 && dst < 255; ++dst) {
+			if (!used[dst] || !(palette[dst] & 0x7fff)) continue;
+			if (queuedPalette != 15 && dst == queuedPalette * 16 + 15) continue;
+			const int dr = (palette[dst] & 31) - r;
+			const int dg = ((palette[dst] >> 5) & 31) - g;
+			const int db = ((palette[dst] >> 10) & 31) - b;
+			const int distance = dr * dr + dg * dg + db * db;
+			if (distance < best) { best = distance; menuShadow[src] = dst; }
+		}
+	}
+}
+
+void MenuCanvasEnd() {
+	consoleClear();
+	dmaCopy(botConsoleBitmap, bgGetGfxPtr(bgSub), botConsoleBitmapLen);
+}
+
+void MenuCanvasShade(unsigned x, unsigned y, unsigned w, unsigned h) {
+	volatile u16 *pixels = bgGetGfxPtr(bgSub);
+	const u8 *art = reinterpret_cast<const u8 *>(botConsoleBitmap);
+	for (unsigned row = y; row < y + h; ++row) {
+		const unsigned start = row * 256 + x;
+		for (unsigned i = start; i < start + w; i += 2)
+			pixels[i / 2] = menuShadow[art[i]] | (menuShadow[art[i + 1]] << 8);
+	}
 }
 
 void consoleClearTop(bool KeepTopSelected) {

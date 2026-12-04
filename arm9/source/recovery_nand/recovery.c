@@ -43,6 +43,11 @@ uint32_t nrio_recovery_last_probe_id(void)
     return geometry.id;
 }
 
+const char *nrio_recovery_probe_stage(void)
+{
+    return nand_probe_id_stage();
+}
+
 void nrio_recovery_shutdown(void)
 {
     geometry.sectors = 0;

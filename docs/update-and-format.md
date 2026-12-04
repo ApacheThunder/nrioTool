@@ -25,8 +25,8 @@ Check Cart does not guarantee it can be upgraded. For example, DS Fire
 Link / Ultra N-Card 1.23o recognition is read-only. See the
 [Fire Card archive audit](fire-card-archive-audit.md) for the sampled builds.
 
-**Advanced NAND tools → Repair stock uDisk** is separate from the install
-menu. Use it for supported layouts with damaged stock firmware, not as
+**uDisk setup → Repair stock uDisk** is separate from **Install stock uDisk 1.45**.
+Use it for supported layouts with damaged stock firmware, not as
 a first step if only menu files are missing. It restores the bundled
 1.45 payload and its secondary map, and leaves block 0 alone. This repair
 still needs physical-cart verification.

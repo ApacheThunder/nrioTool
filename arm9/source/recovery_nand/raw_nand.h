@@ -19,6 +19,7 @@ struct nand_geometry {
 };
 
 bool nand_read_probe_id(u32 *id);
+const char *nand_probe_id_stage(void);
 bool nand_probe(struct nand_geometry *geometry);
 bool nand_read_main(u32 sector, u32 count, u8 *output);
 bool nand_load_page(u32 page, bool spare);

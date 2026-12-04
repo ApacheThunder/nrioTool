@@ -1,4 +1,5 @@
 #include "srl-dump.h"
+#include "cart-probe.h"
 #include "udisk-upgrade-check.h"
 
 #include <string.h>
@@ -31,6 +32,7 @@ static uint32_t first_address(uint32_t table, uint32_t sectors)
 
 bool nrio_srl_open(struct nrio_raw_info *info)
 {
+    if (nrio_cart_probe_is_foreign()) return false;
     if (nrio_recovery_startup() && nrio_recovery_select_mode(NRIO_RAW_MAIN_READ) &&
         nrio_recovery_get_info(info)) return true;
     nrio_recovery_shutdown();

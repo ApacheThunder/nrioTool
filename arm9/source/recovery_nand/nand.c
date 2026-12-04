@@ -99,24 +99,37 @@ static bool wait_nand(void)
     return false;
 }
 
+static const char *id_stage;
+
+const char *nand_probe_id_stage(void)
+{
+    return id_stage ? id_stage : "not run";
+}
+
 bool nand_read_probe_id(u32 *id)
 {
+    id_stage = "slot absent";
     if (!nrio_slot1_allowed()) return false;
     u32 reply;
     REG_AUXSPICNTH = CARD_SPICNTH_ENABLE | CARD_SPICNTH_IRQ;
+    id_stage = "bus idle";
     if (!wait_idle()) {
         return false;
     }
+    id_stage = "D1 61 90";
     frame(0xd1, 0x61, 0x90, 0);
     if (!command_word(0xa7180000, &reply)) {
         return false;
     }
+    id_stage = "D1 51";
     frame(0xd1, 0x51, 0, 0);
     if (!command_word(0xa7180000, &reply)) {
         return false;
     }
+    id_stage = "D0";
     frame(0xd0, 0, 0, 0);
     if (!command_word(0xa7180000, &reply)) return false;
+    id_stage = "ID reply";
     *id = reply;
     return true;
 }

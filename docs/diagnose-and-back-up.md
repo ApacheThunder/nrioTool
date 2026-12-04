@@ -19,9 +19,9 @@
 
 **NAND and early boot** separates the last logical ROM initialization from
 the raw NAND result. The last ROM result is historical. In the L-start
-recovery path it may not have been attempted. Check Cart also reports whether the main ARM9 marker is supported, already patched, unknown, or unreadable. Neither this check nor the boot spare check stages a repair. Check Cart recognizes some archived DS Linker, DS Fire Link, Ultra FlashPass EX, and stock uDisk versions from two sectors of the mapped ROM. That identification alone does not authorize writes or add support for a new NAND geometry.
+recovery path it may not have been attempted. If NAND probing fails, **NAND and early boot** shows the last ROM, ASIC setup, and NAND ID steps for each attempted route. This does not write any NAND data. Check Cart also reports whether the main ARM9 marker is supported, already patched, unknown, or unreadable. Neither this check nor the boot spare check stages a repair. Check Cart recognizes some archived DS Linker, DS Fire Link, Ultra FlashPass EX, and stock uDisk versions from two sectors of the mapped ROM. That identification alone does not authorize writes or add support for a new NAND geometry.
 
-If the direct NAND ID probe gets no usable reply, the read-only recovery
+If the direct NAND ID probe times out or returns an unrecognized ID, the read-only recovery
 path tries the existing cart setup sequence once without launching the
 cart ROM. Two reads of the first sector must agree before it uses that
 retry for diagnostics or backups. The report tells you whether the retry
@@ -31,7 +31,7 @@ test on physically bricked hardware.
 
 ## Compare the final C1 command
 
-Use **Utility Menu → Compare C1 NAND reads** on a working cart from DSi
+Use **Utility Menu → Advanced diagnostics → Compare C1 NAND reads** on a working cart from DSi
 SD or separate writable Slot-2 storage. Keep the same cart in all three
 passes. On DS, reinsert it when asked. A recognized DSGB ROM supplies its
 actual setup word. This test does not guess a word for an unreadable ROM.
