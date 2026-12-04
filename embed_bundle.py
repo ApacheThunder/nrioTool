@@ -29,14 +29,14 @@ def main():
             raise SystemExit("Unexpected uDisk payload.")
         chunks = [runtime[i:i + 0x20000] for i in range(0, len(runtime), 0x20000)]
         chunks += [archive.read(name) for name in STARTER_FILES]
-    for name, expected_driver_size in (("xBootStrap.nds", 15), ("nrio-autoboot.nds", 14)):
+    for name in ("xBootStrap.nds", "nrio-autoboot.nds"):
         image = (root / "XuluMenu" / name).read_bytes()
         dldi = image.find(b"\xed\xa5\x8d\xbf Chishm\0")
         if (not 0x8000 <= len(image) <= 0x80000 or dldi < 0
-                or image[dldi + 0x0d] != expected_driver_size
+                or image[dldi + 0x0d] != 14 or image[dldi + 0x0f] != 14
                 or image[dldi + 0x60:dldi + 0x64] != b"NRIO"):
             raise SystemExit(f"Expected {name} with its NRIO DLDI.")
-        if expected_driver_size == 14 and image[0x0c:0x10] != b"NRAB":
+        if name == "nrio-autoboot.nds" and image[0x0c:0x10] != b"NRAB":
             raise SystemExit("Missing NRIO autoboot identifier.")
         for field in (0x20, 0x30):
             offset, _, _, size = unpack_from("<4I", image, field)
@@ -56,7 +56,10 @@ def main():
     if not output.exists() or output.read_bytes() != data:
         output.write_bytes(data)
     # Previous builds placed an uncompressed copy here.
-    (root / "data/udisk_145.bin").unlink(missing_ok=True)
+    try:
+        (root / "data/udisk_145.bin").unlink()
+    except FileNotFoundError:
+        pass
     print(f"Packed {len(chunks)} resident assets into {len(data):,} bytes.")
 
 

@@ -96,13 +96,19 @@ The standard build includes the checked-in `data/usb_mount.bin` payload. The com
 
 ## Build
 
-Set `DEVKITPRO` and `DEVKITARM` for devkitARM and add the devkitPro tools to `PATH`. The asset packer uses Python 3 and the ARM9 build needs `nds-zlib`. The tested build uses libnds 1.8.3 and libfat-nds 1.1.5 in a shared legacy SDK directory. Run this from the repository root.
+Set `DEVKITPRO` and `DEVKITARM` for devkitARM and add the devkitPro tools to `PATH`. The asset packer uses Python 3 with its standard `zlib` module, and the ARM9 build needs devkitPro’s `nds-zlib` package. The tested build uses libnds 1.8.3 and libfat-nds 1.1.5 in a shared legacy SDK directory. Run this from the repository root.
 
 ```sh
 make LIBNDS=/path/to/legacy-sdk/opt/devkitpro/libnds
 ```
 
-The Makefile builds `nrioTool.nds` and embeds the starter bundle. nrioTool’s private `cart:/` filesystem mount uses a directly linked ARM9 NRIO driver in ITCM and DTCM. The launch-time DLDI and bundled USB app are separate and unchanged. Menu setup does not depend on a NitroFS FAT image. Keep the external `nrioFiles` directory for optional inputs, logs and backups. [In-app driver notes](arm9/nrio-driver/README.md) · [Integration notes and host tests](https://github.com/nextcode4u/DLDI-REA-Decomp/tree/main/n-card/recovery/nrioTool)
+If the ARM9 compiler can’t find `zlib.h` or the linker can’t find
+`-lz`, install `nds-zlib` via devkitPro pacman (`pacman -S nds-zlib`
+in the devkitPro MSYS2 shell, or `dkp-pacman -S nds-zlib` on Linux).
+An HTTP 403 from the package server is separate from the Python asset
+packer error. [devkitPro portlibs](https://github.com/devkitPro/pacman-packages)
+
+The Makefile builds `nrioTool.nds` and embeds the starter bundle. nrioTool’s private `cart:/` filesystem mount uses a directly linked ARM9 NRIO driver in ITCM and DTCM. The launch-time DLDI is the same portable 16 KiB BlocksDS driver used by the bundled XuluMenu browser and autoboot forwarder. The ROM loaders reserve 16 KiB for DLDI. The bundled USB app is unchanged. The build generates `data/nrio_bundle.bin` from `assets/starter.zip` and the two XuluMenu builds. You don’t need to supply `data/udisk_145.bin`. Menu setup does not depend on a NitroFS FAT image. Keep the external `nrioFiles` directory for optional inputs, logs and backups. [In-app driver notes](arm9/nrio-driver/README.md) · [Integration notes and host tests](https://github.com/nextcode4u/DLDI-REA-Decomp/tree/main/n-card/recovery/nrioTool)
 
 ## Developer note
 

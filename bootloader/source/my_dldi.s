@@ -44,12 +44,12 @@ __mydldi_start:
 #endif
 	.asciz	" Chishm"		@ Identifying Magic string (8 bytes with null terminator)
 	.byte	0x01			@ Version number
-	.byte	0x1a		@ 16KiB	@ Log [base-2] of the size of this driver in bytes.
+	.byte	0x0e		@ 16KiB	@ Log [base-2] of the size of this driver in bytes.
 	.byte	0x00			@ Sections to fix
-	.byte 	0x1a		@ 16KiB	@ Log [base-2] of the allocated space in bytes.
+	.byte 	0x0e		@ 16KiB	@ Log [base-2] of the allocated space in bytes.
 	
 @---------------------------------------------------------------------------------
-@ Text identifier - can be anything up to 47 chars + terminating null -- 16 bytes
+@ Text identifier - can be anything up to 47 chars + terminating null
 	.align	4
 	.asciz "Loader (No interface)"
 
@@ -95,7 +95,7 @@ _DLDI_shutdown:
 	.align
 	.pool
 
-	.space (__mydldi_start + 32768) - .	@ Fill to 32KiB
+	.space (__mydldi_start + 16384) - .	@ Fill to 16KiB
 
 _dldi_end:
 	.end
