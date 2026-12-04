@@ -4,6 +4,8 @@ Inspect, back up, and repair N-Card and compatible clones on a Nintendo DS,
 DS Lite, or DSi. You can also dump hidden SRLs, manage files, and mount a
 working cart filesystem over USB with a Slot-2 writer.
 
+[Download nrioTool 2.0](https://github.com/ApacheThunder/nrioTool/releases/tag/2.0) and choose `nrioTool.zip`.
+
 ## List of Known Carts
 
 <p align="center">
@@ -38,11 +40,10 @@ It checks the NAND, boot spare records, boot tables, and filesystem without writ
 2. On DS or DS Lite, launch `nrioTool.nds` from a homebrew launcher. For advanced recovery or formatting, use separate writable Slot-2 DLDI storage and put `nrioFiles` at its root. Standard dumps use `fat:/nrioFiles`.
 3. Use **Up/Down** to highlight a row, **A** to select, and **B** to go back. Options depend on the cart, console mode, and available storage. If normal startup is blocked by a bad cart, hold **L** while starting nrioTool from separate storage to go straight to recovery.
 
-The older releases do not have all the features in these guides. The 1.7
-release includes the CIA build SylverReZ helped test. The 1.9 release
-includes a `title` folder for a HiyaCFW System Menu install.
-[1.7 release](https://github.com/ApacheThunder/nrioTool/releases/tag/1.7) ·
-[1.9 release](https://github.com/ApacheThunder/nrioTool/releases/tag/1.9)
+The 2.0 ZIP also includes `nrioTool.cia` for 3DS and a `title` folder for a
+HiyaCFW System Menu install. Neither is needed when launching `nrioTool.nds`
+directly. Copy or merge the included `nrioFiles` folder without replacing your
+existing backups.
 
 ## Features
 
@@ -92,7 +93,7 @@ Use a DS or DS Lite with the N-Card in Slot-1 and an N-Card USB writer in Slot-2
 
 Eject the drive on the computer before pressing **START** on the DS to leave USB mode. The app requires a readable FAT volume and keeps raw NAND and recovery controls separate. Apache Thunder confirmed USB mounting and copying a file off the cart on hardware. USB writes have been tested in emulation.
 
-The standard build includes the checked-in `data/usb_mount.bin` payload. The companion build instructions show how to regenerate it from the pinned `nrio-usb-disk` source. The earlier fork release also includes the payload. [Fork release](https://github.com/nextcode4u/nrioTool/releases/tag/recovery-1.0) · [USB mount build instructions](https://github.com/nextcode4u/DLDI-REA-Decomp/tree/main/n-card/nrioTool#build) · [Pinned USB app source](https://github.com/ApacheThunder/nrio-usb-disk/tree/b9b781bf5deec5096cbc517432878430ac0e58c6) · [Slot-2 detection adapted from Asie’s code](https://github.com/ApacheThunder/R4iSDHC_Bootstrap/blob/main/arm9/include/common/nrio_detect.c) · [USB payload notices](USB-MOUNT-LICENSES.txt)
+The standard build includes the checked-in `data/usb_mount.bin` payload. The companion build instructions show how to regenerate it from the pinned `nrio-usb-disk` source. [USB mount build instructions](https://github.com/nextcode4u/DLDI-REA-Decomp/tree/main/n-card/recovery/nrioTool#build) · [Pinned USB app source](https://github.com/ApacheThunder/nrio-usb-disk/tree/b9b781bf5deec5096cbc517432878430ac0e58c6) · [Slot-2 detection adapted from Asie’s code](https://github.com/ApacheThunder/R4iSDHC_Bootstrap/blob/main/arm9/include/common/nrio_detect.c) · [USB payload notices](USB-MOUNT-LICENSES.txt)
 
 ## Build
 
