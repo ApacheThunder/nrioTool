@@ -5,9 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "nrio_card.h"
+#include "cart/nrio_card.h"
 #include "recovery_nand/recovery.h"
-#include "slot1-watch.h"
+#include "cart/slot1-watch.h"
 
 enum { RECORD_BYTES = 2048 + 64 };
 

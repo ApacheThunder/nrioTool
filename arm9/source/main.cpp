@@ -13,31 +13,31 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "ui.h"
-#include "nrio_card.h"
+#include "ui/ui.h"
+#include "cart/nrio_card.h"
 #include "my_sd.h"
 #include "nitrofs.h"
 #include "tonccpy.h"
 #include "read_card.h"
 #include "nds_card.h"
-#include "launch_engine.h"
-#include "srl-dump.h"
-#include "nand-dump.h"
-#include "slot2-usb.h"
-#include "slot1-watch.h"
-#include "udisk-setup.h"
-#include "file-browser.h"
+#include "cart/launch_engine.h"
+#include "dump-cart/srl-dump.h"
+#include "dump-cart/nand-dump.h"
+#include "cart/slot2-usb.h"
+#include "cart/slot1-watch.h"
+#include "udisk/menu/udisk-setup.h"
+#include "file-browser/file-browser.h"
 #include "udisk/update-file.h"
-#include "button-legend.h"
-#include "gm9-bundle.h"
-#include "cold-recovery.h"
+#include "ui/button-legend.h"
+#include "common/assets/gm9-bundle.h"
+#include "recovery/cold-recovery.h"
 #include "../../common/card-init-ipc.h"
 extern "C" {
-#include "file-transfer.h"
-#include "boot-report.h"
-#include "cart-probe.h"
-#include "rom-dump-ui.h"
-#include "region-recovery.h"
+#include "file-browser/file-transfer.h"
+#include "diagnostics/boot-report.h"
+#include "cart/cart-probe.h"
+#include "dump-cart/rom-dump-ui.h"
+#include "recovery/region-recovery.h"
 #include "recovery_nand/raw_nand.h"
 }
 extern "C" const u8 usb_mount_bin[] __attribute__((weak));
@@ -926,8 +926,8 @@ static void DoNandDump(const char *name, u32 address, u32 directSectors = 0, boo
 extern "C" void nrioTool_sd_recovery(int action, const char *root);
 extern "C" void nrioTool_export_recovery(const char *root);
 extern "C" bool nrioTool_c1_read_test(const char *root);
-#include "format-origin.h"
-#include "sector-zero.h"
+#include "udisk/menu/format-origin.h"
+#include "dldi-menu/sector-zero.h"
 
 static const char *RecoveryStorageRoot() {
 	if (wasDSi) return sdMounted ? "sd:/nrioFiles" : nullptr;

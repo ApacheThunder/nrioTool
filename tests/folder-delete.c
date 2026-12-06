@@ -1,4 +1,4 @@
-#include "folder-delete.h"
+#include "file-browser/folder-delete.h"
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>

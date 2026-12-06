@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "button-legend.h"
+#include "ui/button-legend.h"
 #include "nand-health.h"
 #include "recovery_nand/raw_nand.h"
 #include "recovery_nand/recovery.h"

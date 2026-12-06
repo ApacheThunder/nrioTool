@@ -5,7 +5,7 @@
 #include <string.h>
 #include <zlib.h>
 
-#include "nrio_card.h"
+#include "cart/nrio_card.h"
 #include "read_card.h"
 #include "recovery_nand/raw_nand.h"
 

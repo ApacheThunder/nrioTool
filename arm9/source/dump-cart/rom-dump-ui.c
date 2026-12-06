@@ -9,7 +9,7 @@
 #include <unistd.h>
 #include <zlib.h>
 
-#include "nrio_card.h"
+#include "cart/nrio_card.h"
 #include "read_card.h"
 
 static bool confirm(void)

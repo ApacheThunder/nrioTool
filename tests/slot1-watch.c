@@ -1,5 +1,5 @@
-/* cc -std=c11 -Wall -Wextra -Werror -Itests/mocks/slot1 tests/slot1-watch.c arm9/source/slot1-watch.c -o /tmp/slot1-watch && /tmp/slot1-watch */
-#include "../arm9/source/slot1-watch.h"
+/* cc -std=c11 -Wall -Wextra -Werror -Itests/mocks/slot1 tests/slot1-watch.c arm9/source/cart/slot1-watch.c -o /tmp/slot1-watch && /tmp/slot1-watch */
+#include "../arm9/source/cart/slot1-watch.h"
 #include <assert.h>
 
 /* Linked against the real monitor with a mock SCFG and IRQ API. */

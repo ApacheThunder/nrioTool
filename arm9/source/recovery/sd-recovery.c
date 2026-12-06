@@ -9,17 +9,17 @@
 
 #include <nds.h>
 
-#include "slot1-watch.h"
+#include "cart/slot1-watch.h"
 #include "region-recovery.h"
-#include "boot-report.h"
-#include "button-legend.h"
-#include "fireline-layout.h"
+#include "diagnostics/boot-report.h"
+#include "ui/button-legend.h"
+#include "diagnostics/fireline-layout.h"
 #include "boot-spare.h"
-#include "c1-diagnostics.h"
-#include "cart-probe.h"
+#include "diagnostics/c1-diagnostics.h"
+#include "cart/cart-probe.h"
 #include "cold-recovery.h"
 #include "block0-backup-check.h"
-#include "rom-dump-ui.h"
+#include "dump-cart/rom-dump-ui.h"
 #include "recovery_nand/raw_nand.h"
 
 enum { SECTOR = 512, PAGE = 2048, SPARE = 64, MAP_BLOCK = 0x4000, BACKUP_LIMIT = 1000 };

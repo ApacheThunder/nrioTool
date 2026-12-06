@@ -2,11 +2,11 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "cart-dldi.h"
-#include "region-recovery.h"
+#include "cart/cart-dldi.h"
+#include "recovery/region-recovery.h"
 #include "sector-zero.h"
-#include "udisk-setup-io.h"
-#include "udisk-setup.h"
+#include "udisk/menu/udisk-setup-io.h"
+#include "udisk/menu/udisk-setup.h"
 
 struct cart_sector0 {
     const char *root;

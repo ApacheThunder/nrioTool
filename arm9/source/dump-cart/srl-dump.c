@@ -1,6 +1,6 @@
 #include "srl-dump.h"
-#include "cart-probe.h"
-#include "udisk-upgrade-check.h"
+#include "cart/cart-probe.h"
+#include "udisk/menu/udisk-upgrade-check.h"
 
 #include <string.h>
 

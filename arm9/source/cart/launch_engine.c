@@ -22,7 +22,7 @@
 #include "load_bin.h"
 #include "launch_engine.h"
 #include "read_card.h"
-#include "../../bootloader/source/ram-launch.h"
+#include "../../../bootloader/source/ram-launch.h"
 
 #define LCDC_BANK_D (u16*)0x06860000
 

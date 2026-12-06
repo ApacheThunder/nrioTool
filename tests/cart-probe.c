@@ -2,8 +2,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "cart-probe.h"
-#include "nrio_card.h"
+#include "cart/cart-probe.h"
+#include "cart/nrio_card.h"
 
 static uint32_t ids[4];
 static bool accepts[4], stable, readable, foreign_cart, retry_allowed, change_geometry;

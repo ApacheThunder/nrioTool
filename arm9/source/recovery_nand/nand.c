@@ -1,5 +1,5 @@
 #include "raw_nand.h"
-#include "../slot1-watch.h"
+#include "../cart/slot1-watch.h"
 
 #ifndef REG_ROMCTRL
 // Register spellings used by the libnds shipped with devkitARM r20.

@@ -6,7 +6,7 @@ extern "C" {
 #endif
 
 #include "recovery_nand/recovery.h"
-#include "fireline-layout.h"
+#include "diagnostics/fireline-layout.h"
 
 #define NRIO_SRL_MAP_BLOCK 0x4000u
 #define NRIO_SRL_MAP_ENTRIES (NRIO_RAW_TABLE_BYTES / 4)

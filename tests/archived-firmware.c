@@ -2,11 +2,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "udisk-upgrade-check.h"
-#include "srl-dump.h"
-#include "archive-safe-mode.h"
-#include "boot-identity.h"
-#include "region-recovery.h"
+#include "udisk/menu/udisk-upgrade-check.h"
+#include "dump-cart/srl-dump.h"
+#include "recovery/archive-safe-mode.h"
+#include "diagnostics/boot-identity.h"
+#include "recovery/region-recovery.h"
 
 enum { SECTOR = 512, NAND_BYTES = 0x300000, FIRST = 0x80000 };
 static uint8_t nand[NAND_BYTES];

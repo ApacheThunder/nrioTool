@@ -1,5 +1,5 @@
-/* cc -std=c11 -Wall -Wextra -Werror -Iarm9/source tests/nand-dump.c arm9/source/nand-dump.c -o /tmp/nand-dump && /tmp/nand-dump */
-#include "nand-dump.h"
+/* cc -std=c11 -Wall -Wextra -Werror -Iarm9/source tests/nand-dump.c arm9/source/dump-cart/nand-dump.c -o /tmp/nand-dump && /tmp/nand-dump */
+#include "dump-cart/nand-dump.h"
 
 #include <assert.h>
 #include <stddef.h>

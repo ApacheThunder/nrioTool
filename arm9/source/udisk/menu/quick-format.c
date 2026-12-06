@@ -4,8 +4,8 @@
 #include <sys/stat.h>
 
 #include "recovery_nand/raw_nand.h"
-#include "region-recovery.h"
-#include "srl-dump.h"
+#include "recovery/region-recovery.h"
+#include "dump-cart/srl-dump.h"
 #include "udisk-setup.h"
 #include "udisk-upgrade-check.h"
 #include "udisk/format-native.h"

@@ -16,7 +16,7 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include "../slot1-watch.h"
+#include "../cart/slot1-watch.h"
 #include "read_card.h"
 
 #include <nds.h>

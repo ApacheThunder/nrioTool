@@ -1,4 +1,4 @@
-#include "../arm9/source/nand-capacity-probe.h"
+#include "../arm9/source/diagnostics/nand-capacity-probe.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>

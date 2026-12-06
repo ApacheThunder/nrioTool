@@ -4,8 +4,8 @@
 
 #include "file-transfer.h"
 #include "name-editor.h"
-#include "slot1-watch.h"
-#include "ui.h"
+#include "cart/slot1-watch.h"
+#include "ui/ui.h"
 
 enum { KEY_TOP = 60, KEY_STEP = 24, KEY_HEIGHT = 22, KEY_ROWS = 5, VIEW = 28 };
 enum edit_key { EDIT_SPACE = 256, EDIT_ERASE, EDIT_CASE, EDIT_SYMBOLS, EDIT_SAVE, EDIT_CANCEL };

@@ -13,8 +13,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 "${HOST_CC:-cc}" -std=c11 -Wall -Wextra -Werror -O2 -ffunction-sections -fdata-sections \
     -Iarm9/source -Itests/mocks/archive tests/archived-firmware.c \
-    arm9/source/archive-safe-mode.c arm9/source/boot-identity.c arm9/source/udisk-upgrade-check.c arm9/source/srl-dump.c \
-    arm9/source/fireline-layout.c arm9/source/region-recovery.c arm9/source/recovery_nand/restore.c \
+    arm9/source/recovery/archive-safe-mode.c arm9/source/diagnostics/boot-identity.c arm9/source/udisk/menu/udisk-upgrade-check.c arm9/source/dump-cart/srl-dump.c \
+    arm9/source/diagnostics/fireline-layout.c arm9/source/recovery/region-recovery.c arm9/source/recovery_nand/restore.c \
     -Wl,--gc-sections -o "$tmp/check"
 
 "$tmp/check" identity

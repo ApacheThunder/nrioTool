@@ -1,7 +1,7 @@
 #ifndef NRIO_BOOT_REPORT_H
 #define NRIO_BOOT_REPORT_H
 
-#include "region-recovery.h"
+#include "recovery/region-recovery.h"
 
 enum nrio_report_action {
     NRIO_REPORT_BACK, NRIO_REPORT_BACKUP, NRIO_REPORT_RETRY, NRIO_REPORT_SAVE_FAILED,

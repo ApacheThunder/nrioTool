@@ -2,7 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "cart-rom.h"
+#include "dump-cart/cart-rom.h"
 
 static void put32(uint8_t *where, uint32_t value)
 {

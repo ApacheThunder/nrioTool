@@ -8,13 +8,13 @@
 #include <sys/stat.h>
 #include <zlib.h>
 
-#include "slot1-watch.h"
-#include "cart-dldi.h"
-#include "launch-check.h"
-#include "region-recovery.h"
-#include "bundle-assets.h"
+#include "cart/slot1-watch.h"
+#include "cart/cart-dldi.h"
+#include "cart/launch-check.h"
+#include "recovery/region-recovery.h"
+#include "common/assets/bundle-assets.h"
 #include "recovery_nand/raw_nand.h"
-#include "srl-dump.h"
+#include "dump-cart/srl-dump.h"
 #include "udisk-setup.h"
 #include "xulu-install.h"
 #include "udisk-setup-io.h"

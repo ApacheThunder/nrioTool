@@ -1,7 +1,7 @@
 #include <nds.h>
 #include <stdio.h>
 
-#include "button-legend.h"
+#include "ui/button-legend.h"
 #include "nand-capacity-probe.h"
 #include "recovery_nand/raw_nand.h"
 #include "recovery_nand/recovery.h"

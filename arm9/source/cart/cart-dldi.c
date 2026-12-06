@@ -1,12 +1,12 @@
 #include <nds.h>
 #include <fat.h>
 
-#include "../nrio-driver/dldi/iointerface.h"
-#include "../nrio-driver/ftl/mapping.h"
+#include "../../nrio-driver/dldi/iointerface.h"
+#include "../../nrio-driver/ftl/mapping.h"
 #include "cart-dldi.h"
 #include "cart-probe.h"
 #include "slot1-watch.h"
-#include "udisk-setup.h"
+#include "udisk/menu/udisk-setup.h"
 
 static bool opened;
 static bool writable;

@@ -16,8 +16,12 @@ include $(DEVKITARM)/ds_rules
 # all directories are relative to this makefile
 #---------------------------------------------------------------------------------
 BUILD    := build
-SOURCES  := source source/common source/recovery_nand source/udisk
-INCLUDES := include source/common
+FEATURE_SOURCES := source source/file-browser source/dump-cart source/diagnostics \
+                   source/recovery source/dldi-menu source/udisk/menu \
+                   source/cart source/common/assets source/ui
+CORE_SOURCES := source/common source/recovery_nand source/udisk
+SOURCES  := $(FEATURE_SOURCES) $(CORE_SOURCES)
+INCLUDES := include source source/common
 DATA     := ../data
 GRAPHICS := graphics
 
@@ -59,9 +63,12 @@ export VPATH := $(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
 
 export DEPSDIR := $(CURDIR)/$(BUILD)
 
-CFILES   := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
-CPPFILES := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
-SFILES   := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
+# Preserve the original link order after moving the former top-level sources.
+source_files = $(foreach dir,$(1),$(notdir $(wildcard $(dir)/*.$(2))))
+ordered_sources = $(sort $(call source_files,$(FEATURE_SOURCES),$(1))) $(call source_files,$(CORE_SOURCES),$(1))
+CFILES   := $(call ordered_sources,c)
+CPPFILES := $(call ordered_sources,cpp)
+SFILES   := $(call ordered_sources,s)
 BMPFILES := $(foreach dir,$(GRAPHICS),$(notdir $(wildcard $(dir)/*.bmp)))
 BINFILES := $(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
 

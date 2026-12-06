@@ -1,5 +1,5 @@
 /* Pass the archived os.nds as argv[1], or test rejection cases without it. */
-#include "../arm9/source/fireline-layout.h"
+#include "../arm9/source/diagnostics/fireline-layout.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>

@@ -10,18 +10,18 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
-#include "button-legend.h"
-#include "cart-dldi.h"
-#include "cart-rom.h"
-#include "launch-check.h"
+#include "ui/button-legend.h"
+#include "cart/cart-dldi.h"
+#include "dump-cart/cart-rom.h"
+#include "cart/launch-check.h"
 #include "file-browser.h"
 #include "file-transfer.h"
 #include "folder-copy.h"
 #include "folder-delete.h"
 #include "name-editor.h"
-#include "udisk-setup.h"
-#include "ui.h"
-#include "slot1-watch.h"
+#include "udisk/menu/udisk-setup.h"
+#include "ui/ui.h"
+#include "cart/slot1-watch.h"
 
 enum { PATH_BYTES = 1024, LIST_ROWS = 6, MAX_ENTRIES = 2048 };
 struct volume { const char *root, *label; };

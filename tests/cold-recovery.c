@@ -2,8 +2,8 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "cold-recovery.h"
-#include "nrio_card.h"
+#include "recovery/cold-recovery.h"
+#include "cart/nrio_card.h"
 #include "recovery_nand/recovery.h"
 
 enum { DIRECT, STOCK, BAD_ID, SPARE_CHANGED, REMOVED };

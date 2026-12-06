@@ -8,9 +8,9 @@
 
 #include "region-recovery.h"
 #include "udisk/updater.h"
-#include "udisk-upgrade-check.h"
-#include "bundle-assets.h"
-#include "boot-identity.h"
+#include "udisk/menu/udisk-upgrade-check.h"
+#include "common/assets/bundle-assets.h"
+#include "diagnostics/boot-identity.h"
 
 enum { SECTOR = 512, PAGE = 2048, SPARE = 64, MAP_BYTES = 0x4000,
        SAFE_LIMIT = 0x40000, UDISK_BYTES = 0xc0000 };

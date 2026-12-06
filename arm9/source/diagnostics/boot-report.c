@@ -1,4 +1,4 @@
-#include "archive-safe-mode.h"
+#include "recovery/archive-safe-mode.h"
 #include <nds.h>
 #include <errno.h>
 #include <limits.h>
@@ -10,23 +10,23 @@
 #include <sys/statvfs.h>
 
 #include "boot-report.h"
-#include "slot1-watch.h"
+#include "cart/slot1-watch.h"
 #include "fireline-layout.h"
-#include "boot-spare.h"
+#include "recovery/boot-spare.h"
 #include "boot-identity.h"
-#include "srl-dump.h"
-#include "cart-probe.h"
-#include "nrio_card.h"
-#include "bundle-assets.h"
-#include "button-legend.h"
+#include "dump-cart/srl-dump.h"
+#include "cart/cart-probe.h"
+#include "cart/nrio_card.h"
+#include "common/assets/bundle-assets.h"
+#include "ui/button-legend.h"
 #include "nand-health.h"
 #include "nand-capacity-probe.h"
 #include "recovery_nand/raw_nand.h"
-#include "region-recovery.h"
-#include "udisk-setup.h"
-#include "udisk-setup-io.h"
-#include "udisk-upgrade-check.h"
-#include "xulu-install.h"
+#include "recovery/region-recovery.h"
+#include "udisk/menu/udisk-setup.h"
+#include "udisk/menu/udisk-setup-io.h"
+#include "udisk/menu/udisk-upgrade-check.h"
+#include "udisk/menu/xulu-install.h"
 
 enum { PAGE_COUNT = 7, REPORT_LINES = 20, VISIBLE_LINES = 13, LINE_BYTES = 32, SECTOR = 512 };
 struct report_page { char line[REPORT_LINES][LINE_BYTES]; unsigned count; };

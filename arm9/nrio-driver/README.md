@@ -4,6 +4,6 @@ This is the portable C NRIO filesystem driver from [DLDI REA Decomp at `a72ea45`
 
 The driver snapshot needs no external checkout. It omits the standalone DLDI binary header and division shim because devkitARM supplies the runtime. Driver code is built into `*.itcm.o` objects so the standard ARM9 linker puts it in ITCM. State lives in zero-initialized DTCM via `DTCM_BSS`. The linker checks that at least 4 KiB remains below the system stack pointer. Only ARM9 accesses this workspace.
 
-The adapter in `../source/cart-dldi.c` owns the single driver instance. It blocks I/O after a detected cart removal, and a diagnostic mount cannot write. Shutdown invalidates the live map without touching NAND. Startup rebuilds the map on the next mount.
+The adapter in `../source/cart/cart-dldi.c` owns the single driver instance. It blocks I/O after a detected cart removal, and a diagnostic mount cannot write. Shutdown invalidates the live map without touching NAND. Startup rebuilds the map on the next mount.
 
 The earlier linked-driver benchmark showed its clearest improvement on 512-byte sequential writes. That result does not measure nrioTool's file browser or USB throughput.
