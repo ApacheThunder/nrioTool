@@ -555,9 +555,10 @@ const char *nrioTool_prepare_xmenu_via_udisk(uint32_t *cluster)
             error = "Could not reopen raw NAND.";
         } else {
             if (!nrio_recovery_read(NRIO_UDISK_MAP_START / SECTOR_SIZE,
-                                    XMENU_MAP_PAGE / SECTOR_SIZE, work->map) ||
-                memcmp(work->map, work->expected, XMENU_MAP_PAGE))
-                error = "Existing XMenu map differs.\nBoot cart from DSi Menu once,\nthen retry here.";
+                                    XMENU_MAP_PAGE / SECTOR_SIZE, work->map))
+                error = "Could not read XMenu ROM map.";
+            else if (memcmp(work->map, work->expected, XMENU_MAP_PAGE))
+                error = "ROM map differs from xmenu.dat.\nSee Compare XMenu map in\nAdvanced diagnostics.";
             nrio_recovery_shutdown();
         }
     }

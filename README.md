@@ -73,9 +73,9 @@ This does not change the hidden XuluMenu NAND installer.
 mode. Launch nrioTool from DSi SD with the N-Card inserted. The option
 initializes Slot-1 on both CPUs, checks the existing ROM map, and starts
 XMenu without rebuilding that map or installing firmware. The menu file
-does not have to match the bundled XMenu. If the map
-check fails, boot the cart once from the DSi System Menu, then retry in
-nrioTool. Move any `autorun1.nds`, `autorun2.nds`, or `autorun3.nds` aside
+does not have to match the bundled XMenu. If the map check fails, use
+**Utility Menu → Advanced diagnostics → Compare XMenu map** to see what
+differs. Move any `autorun1.nds`, `autorun2.nds`, or `autorun3.nds` aside
 if it takes priority. Back out if uDisk shows a format prompt.
 
 **Advanced diagnostics → Dump uDisk map area** remains available for a
