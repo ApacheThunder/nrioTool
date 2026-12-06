@@ -52,6 +52,56 @@ static const char *display(const char *name, unsigned width)
     return text;
 }
 
+enum { MARQUEE_GAP = 4 };
+struct marquee {
+    const char *text;
+    unsigned x, y, width;
+    bool queued;
+};
+
+static void draw_marquee(const struct marquee *line, size_t length, size_t offset)
+{
+    char window[30];
+    for (unsigned i = 0; i < line->width; ++i) {
+        size_t pos = offset + i;
+        if (pos >= length + MARQUEE_GAP) pos -= length + MARQUEE_GAP;
+        const unsigned char c = pos < length ? line->text[pos] : ' ';
+        window[i] = c >= 32 && c < 127 ? c : '?';
+    }
+    window[line->width] = '\0';
+    WorkspaceAt(line->x, line->y);
+    if (line->queued) BottomConsoleQueuedColor(true);
+    fputs(window, stdout);
+    if (line->queued) BottomConsoleQueuedColor(false);
+}
+
+/* Main-list navigation can repeat. Confirmations still require a fresh press. */
+static uint32_t list_input(const struct marquee *line)
+{
+    // VBlank ticks keep the text motion independent of input and FAT I/O.
+    // Only repaint the active text cells, leaving the row and toolbar still.
+    enum { START_PAUSE = 48, END_PAUSE = 36, STEP = 9 };
+    const size_t length = line->text ? strlen(line->text) : 0;
+    size_t offset = 0;
+    unsigned next = START_PAUSE;
+    unsigned frames = 0;
+    unsigned direction = 0;
+    for (;;) {
+        swiWaitForVBlank();
+        if (nrio_slot1_changed()) return KEY_B;
+        scanKeys();
+        const unsigned held = keysHeld() & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT);
+        if (keysDown()) return keysDown();
+        if (held != direction) { direction = held; frames = 0; }
+        if (held && ++frames >= 15) return held;
+        if (length > line->width && --next == 0) {
+            if (++offset == length + MARQUEE_GAP) offset = 0;
+            draw_marquee(line, length, offset);
+            next = !offset ? START_PAUSE : offset == length - line->width ? END_PAUSE : STEP;
+        }
+    }
+}
+
 static bool path_join(char dest[PATH_BYTES], const char *dir, const char *name)
 {
     size_t n = strlen(dir);
@@ -62,6 +112,7 @@ static bool path_join(char dest[PATH_BYTES], const char *dir, const char *name)
 
 static void message(const char *s)
 {
+    BrowserHelp("File Browser", "A / B    Back", NULL, NULL, NULL, NULL);
     consoleClear();
     printf("%s\n\n", s);
     nrio_button_legend("A/B Back", NULL);
@@ -70,6 +121,7 @@ static void message(const char *s)
 
 static bool confirm(const char *question, const char *name)
 {
+    BrowserHelp("Confirm action", "A        Confirm", "B        Cancel", NULL, NULL, NULL);
     consoleClear();
     printf("%s\n%s\n\n", question, display(name, 31));
     nrio_button_legend("A Confirm   B Cancel", NULL);
@@ -225,6 +277,8 @@ static bool check_continue(void *unused)
 
 static void check_rom_file(const char *path, const struct volume *volume)
 {
+    BrowserHelp("Check ROM launch", "A        Scan file", "B        Back / cancel", NULL,
+                "Selected file", basename_of(path));
     enum { HEADER_SIZE = 512 };
     FILE *f = fopen(path, "rb");
     struct stat st;
@@ -335,6 +389,8 @@ static enum action item_menu(const struct entry *item, const struct clipboard *c
     }
     enum { ACTION_TOP = 48, ACTION_HEIGHT = 16 };
     enum action result = CANCEL;
+    BrowserHelp("File actions", "Up/Down  Move   A  Select", "B        Back",
+                "Or tap an action.", item ? "Selected item" : NULL, item ? item->name : NULL);
     for (;;) {
         WorkspaceBegin();
         WorkspaceAt(8, 16);
@@ -349,7 +405,6 @@ static enum action item_menu(const struct entry *item, const struct clipboard *c
             WorkspaceAt(16, y);
             fputs(actions[i].label, stdout);
         }
-        WorkspaceFooter("Tap action or Up/Down + A");
         unsigned key = input();
         if (key & KEY_B) break;
         if (key & KEY_A) { result = actions[selected].value; break; }
@@ -379,6 +434,9 @@ static bool progress(void *context, bool verify, uint64_t done, uint64_t total)
 {
     struct transfer_status *p = context;
     unsigned percent = total ? (unsigned)(done * 100 / total) : 100;
+    if (!done || (unsigned)verify != p->phase)
+        BrowserHelp(verify ? "Verifying files" : "Copying files", "Hold B to stop the batch",
+                    NULL, NULL, "Current file", p->name);
     if (!done || percent != p->last || (unsigned)verify != p->phase) {
         p->last = percent;
         p->phase = verify;
@@ -404,6 +462,7 @@ static void show_path(const char *path)
 static bool confirm_paste(const char *dir, const struct clipboard *clip, const struct volume *volumes,
                           unsigned count, const char *dest_label)
 {
+    BrowserHelp("Paste preview", "A        Paste", "B        Cancel", NULL, NULL, NULL);
     uint64_t total = 0;
     bool all_sizes = true, one_folder = true;
     const char *first = clip->paths[0];
@@ -449,6 +508,7 @@ static bool confirm_paste(const char *dir, const struct clipboard *clip, const s
 enum conflict { STOP, SKIP, KEEP_BOTH, REPLACE };
 static enum conflict conflict_menu(const char *name, bool replace_ok)
 {
+    BrowserHelp("File conflict", "Up/Down  Move   A  Select", "B        Stop batch", NULL, NULL, NULL);
     unsigned pos = 0, count = replace_ok ? 3 : 2;
     static const char *const labels[] = {"Skip", "Keep both", "Replace"};
     for (;;) {
@@ -486,6 +546,8 @@ static bool unique_path(char dest[PATH_BYTES], const char *dir, const char *name
 
 static void transfer_summary(const char *summary, char done[][32], unsigned count)
 {
+    BrowserHelp("Transfer results", "A / B    Back", count ? "X        Toggle file list" : NULL,
+                count ? "Up/Down  Scroll file list" : NULL, NULL, NULL);
     bool show_files = false;
     unsigned first = 0;
     for (;;) {
@@ -597,6 +659,7 @@ static bool paste_folder(const char *dir, const char *label, struct clipboard *c
         return false;
     }
     struct nrio_folder_stats stats;
+    BrowserHelp("Scanning folder", "B        Cancel", NULL, NULL, "Selected folder", name);
     consoleClear();
     puts("Scanning folder...\n");
     nrio_button_legend("B Cancel", NULL);
@@ -606,6 +669,7 @@ static bool paste_folder(const char *dir, const char *label, struct clipboard *c
         if (result != NRIO_FOLDER_CANCELLED) message("Could not scan the folder.");
         return false;
     }
+    BrowserHelp("Paste preview", "A        Paste", "B        Cancel", NULL, NULL, NULL);
     consoleClear();
     printf("Copy folder\n%s\n\n%u files, ", display(name, 31), stats.files);
     print_size(stats.bytes);
@@ -693,6 +757,7 @@ static void parent(char *dir)
 
 static const char *try_mount_cart(void)
 {
+    BrowserHelp("File Browser", "Checking N-Card filesystem", NULL, NULL, NULL, NULL);
     consoleClear();
     puts("Checking N-Card filesystem...");
     switch (nrioTool_check_cart_filesystem()) {
@@ -701,6 +766,24 @@ static const char *try_mount_cart(void)
         default: break;
     }
     return nrioTool_mount_setup_cart() ? NULL : "N-Card FAT mount failed.";
+}
+
+enum { BROWSE_TOOLBAR_Y = 164, BROWSE_TOOLBAR_H = 26 };
+enum browser_button { BROWSE_UP, BROWSE_ACTIONS, BROWSE_NEW_PASTE, BROWSE_EXIT };
+static const struct { unsigned x, w; } toolbar[] = {
+    [BROWSE_UP] = {8, 48}, [BROWSE_ACTIONS] = {60, 72},
+    [BROWSE_NEW_PASTE] = {136, 60}, [BROWSE_EXIT] = {200, 48},
+};
+
+static void toolbar_button(enum browser_button id, const char *label, bool focus)
+{
+    WorkspaceButton(toolbar[id].x, BROWSE_TOOLBAR_Y, toolbar[id].w, BROWSE_TOOLBAR_H, label, focus);
+}
+
+static bool toolbar_hit(enum browser_button id, unsigned x, unsigned y)
+{
+    return y >= BROWSE_TOOLBAR_Y && y < BROWSE_TOOLBAR_Y + BROWSE_TOOLBAR_H &&
+           x >= toolbar[id].x && x < toolbar[id].x + toolbar[id].w;
 }
 
 static void browse(struct volume *volumes, unsigned count, const char *cart_problem,
@@ -739,6 +822,22 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
         const unsigned tab_width = 240 / tabs;
         const unsigned list_width = list.size > LIST_ROWS ? 216 : 240;
         const bool paste_available = queued && opened;
+        const bool at_root = !strcmp(dir, volumes[vol].root);
+        const struct entry *current = list.size ? &list.items[selected] : NULL;
+        char navigation[30];
+        snprintf(navigation, sizeof(navigation), "%s%s%s",
+                 cart_problem ? "L/R Retry  " : tabs > 1 ? "L/R Drive  " : "",
+                 at_root ? "B Exit" : "B Up",
+                 opened ? "  START New" : "");
+        BrowserHelp("File Browser",
+                    "D-pad Move / page   Y Exit",
+                    current ? (current->dir ? "A Open      X Actions" : "A Details   X Actions")
+                            : clip.count ? "X Actions" : NULL,
+                    navigation,
+                    current && !current->dir && !queued ? "SELECT Mark / unmark file" :
+                    paste_available ? "Tap Paste to use clipboard" :
+                    current ? (current->dir ? "Selected folder" : "Selected file") : "Current path",
+                    current ? current->name : dir);
         WorkspaceBegin();
         for (unsigned i = 0; i < tabs; ++i)
             WorkspaceButton(8 + i * tab_width, 14, tab_width - (i + 1 < tabs ? 4 : 0), 20,
@@ -746,8 +845,14 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
 
         WorkspaceRect(8, 37, 240, 14, WORK_INPUT);
         WorkspaceAt(16, 40);
-        size_t path_len = strlen(dir);
-        if (path_len > 29) {
+        const size_t path_len = strlen(dir);
+        const unsigned name_width = list_width == 240 ? 26 : 23;
+        const bool long_selection = current && strlen(current->name) > name_width;
+        struct marquee line = {0};
+        if (path_len > 29 && !long_selection) {
+            line = (struct marquee){dir, 16, 40, 29, false};
+            fputs(display(dir, 29), stdout);
+        } else if (path_len > 29) {
             putchar('<');
             fputs(display(dir + path_len - 28, 28), stdout);
         } else fputs(display(dir, 29), stdout);
@@ -762,7 +867,9 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
                 bool marked = clip.count && path_join(path, dir, entry->name) && find_pick(&clip, path) >= 0;
                 printf("%c ", marked ? '*' : entry->dir ? '/' : ' ');
                 if (queued && marked) BottomConsoleQueuedColor(true);
-                fputs(display(entry->name, list_width == 240 ? 26 : 23), stdout);
+                fputs(display(entry->name, name_width), stdout);
+                if (n == selected && long_selection)
+                    line = (struct marquee){entry->name, 32, y, name_width, queued && marked};
                 if (queued && marked) BottomConsoleQueuedColor(false);
             } else if (!i) fputs(opened ? "Empty folder" : "Could not open folder", stdout);
         }
@@ -778,21 +885,18 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
                 printf("%s %s", verb, display(basename_of(clip.paths[0]), 24));
             } else printf("%u files %s", clip.count, clip.mode == CUTTING ? "queued to move" : queued ? "queued to copy" : "marked");
             if (queued) BottomConsoleQueuedColor(false);
-        } else if (cart_problem) fputs("N-Card offline. L/R Retry", stdout);
+        } else if (cart_problem) fputs("N-Card offline", stdout);
         else if (list.incomplete) fputs("Listing limited", stdout);
         else if (list.size || space_ok) {
             if (list.size) printf("%u/%u", selected + 1, list.size);
             if (space_ok) { if (list.size) fputs("  |  ", stdout); print_size(free); fputs(" free", stdout); }
         }
-        WorkspaceButton(8, 162, 46, 18, "B Up", false);
-        WorkspaceButton(56, 162, 78, 18, paste_available ? "Paste..." : "X Actions", paste_available);
-        if (opened) WorkspaceButton(136, 162, 56, 18, "ST New", false);
-        WorkspaceButton(194, 162, 54, 18, "Y Exit", false);
-        const char *controls = paste_available ? "A Open  L/R Drive  X Actions" : "A Open  L/R Drive  SEL Mark";
-        WorkspaceAt(((32 - strlen(controls)) / 2) * 8, 184);
-        fputs(controls, stdout);
+        if (!at_root) toolbar_button(BROWSE_UP, "Up", false);
+        if (current || clip.count) toolbar_button(BROWSE_ACTIONS, "Actions", false);
+        if (opened) toolbar_button(BROWSE_NEW_PASTE, paste_available ? "Paste" : "New", paste_available);
+        toolbar_button(BROWSE_EXIT, "Exit", false);
 
-        unsigned key = input();
+        unsigned key = list_input(&line);
         unsigned target = tabs;
         bool touch_paste = false;
         if (key & KEY_TOUCH) {
@@ -814,15 +918,13 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
                 if (start && y >= 54 && y < 94) key = KEY_LEFT;
                 if (start + LIST_ROWS < list.size && y >= 105 && y < 145) key = KEY_RIGHT;
             }
-            if (y >= 162 && y < 180) {
-                if (x >= 8 && x < 54) key = KEY_B;
-                if (x >= 56 && x < 134) {
-                    if (paste_available) touch_paste = true;
-                    else key = KEY_X;
-                }
-                if (x >= 136 && x < 192) key = KEY_START;
-                if (x >= 194 && x < 248) key = KEY_Y;
+            if (!at_root && toolbar_hit(BROWSE_UP, x, y)) key = KEY_B;
+            if ((current || clip.count) && toolbar_hit(BROWSE_ACTIONS, x, y)) key = KEY_X;
+            if (opened && toolbar_hit(BROWSE_NEW_PASTE, x, y)) {
+                if (paste_available) touch_paste = true;
+                else key = KEY_START;
             }
+            if (toolbar_hit(BROWSE_EXIT, x, y)) key = KEY_Y;
         }
         if (nrio_slot1_changed() || (key & KEY_Y)) break;
         if (touch_paste) {
@@ -948,6 +1050,7 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
 void nrio_file_browser(bool sd, bool slot2, bool slot1_fat)
 {
     SelectBotConsole();
+    BrowserHelpBegin();
     struct volume volumes[3];
     unsigned count = 0;
     bool mounted_here = false;
@@ -963,4 +1066,5 @@ void nrio_file_browser(bool sd, bool slot2, bool slot1_fat)
     if (count) browse(volumes, count, cart_problem, &mounted_here);
     else message(cart_problem ? cart_problem : "No mounted storage.");
     if (mounted_here) nrioTool_unmount_setup_cart();
+    BrowserHelpEnd();
 }

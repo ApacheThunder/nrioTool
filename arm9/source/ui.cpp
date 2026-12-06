@@ -19,6 +19,10 @@ static int bgSub;
 static bool workspaceActive;
 static u8 menuShadow[256];
 static bool menuShadowReady;
+static bool topDebug;
+static bool browserHelpActive, browserPreviousDebug;
+static u16 browserTopMap[32 * 32];
+static int browserTopX, browserTopY;
 
 bool TopSelected = false;
 
@@ -157,6 +161,7 @@ void PrintToTop(const char* Message, int data, bool clearScreen) {
 }
 
 void LoadTopScreen(bool showDebug) {
+	topDebug = showDebug;
 	if (showDebug) {
 		dmaCopy(topScreenDebugBitmap, bgGetGfxPtr(bg), topScreenDebugBitmapLen);
 		dmaCopy(topScreenDebugPal, BG_PALETTE, topScreenDebugPalLen);
@@ -165,6 +170,48 @@ void LoadTopScreen(bool showDebug) {
 		dmaCopy(topScreenPal, BG_PALETTE, topScreenPalLen);
 	}
 	BG_PALETTE[255] = RGB15(31,31,31);
+}
+
+void BrowserHelpBegin() {
+	if (browserHelpActive) return;
+	browserHelpActive = true;
+	browserPreviousDebug = topDebug;
+	browserTopX = tpConsole.cursorX;
+	browserTopY = tpConsole.cursorY;
+	memcpy(browserTopMap, tpConsole.fontBgMap, sizeof(browserTopMap));
+	LoadTopScreen(true);
+}
+
+void BrowserHelp(const char *title, const char *first, const char *second, const char *third,
+                 const char *detail, const char *name) {
+	if (!browserHelpActive) return;
+	SelectTopConsole();
+	consoleClear();
+	printf("%.29s\n\n", title);
+	if (first) printf("%.29s\n\n", first);
+	if (second) printf("%.29s\n\n", second);
+	if (third) printf("%.29s\n\n", third);
+	if (detail) printf("\n%.29s\n", detail);
+	// Wrap at 29 columns so the console never wraps underneath us.
+	// Replace unprintable bytes just as the bottom file listing does.
+	for (unsigned i = 0; name && name[i] && i < 116; ++i) {
+		if (i && i % 29 == 0) putchar('\n');
+		const unsigned char c = name[i];
+		putchar(i == 115 && name[i + 1] ? '~' : c >= 32 && c < 127 ? c : '?');
+	}
+	SelectBotConsole();
+}
+
+void BrowserHelpEnd() {
+	if (!browserHelpActive) return;
+	browserHelpActive = false;
+	LoadTopScreen(browserPreviousDebug);
+	// Map entries must be written as halfwords in VRAM.
+	volatile u16 *map = tpConsole.fontBgMap;
+	for (unsigned i = 0; i < 32 * 32; ++i) map[i] = browserTopMap[i];
+	tpConsole.cursorX = browserTopX;
+	tpConsole.cursorY = browserTopY;
+	SelectBotConsole();
 }
 
 void BootSplashInit() {

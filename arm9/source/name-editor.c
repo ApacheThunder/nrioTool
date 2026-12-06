@@ -69,6 +69,9 @@ static void draw_editor(const char *title, const char *name, unsigned len, unsig
                         unsigned offset, unsigned row, unsigned col, bool symbol,
                         bool upper, const char *hint)
 {
+    BrowserHelp(title, "D-pad Select  A Type  X Del", "L/R Cursor    Y Shift",
+                "SEL Sym  START Save  B Back", hint ? hint :
+                symbol ? "Symbols" : upper ? "Uppercase" : "Lowercase", NULL);
     WorkspaceBegin();
     WorkspaceAt(8, 24);
     printf("%.15s", title);
@@ -99,13 +102,6 @@ static void draw_editor(const char *title, const char *name, unsigned len, unsig
                 WorkspaceRect(key.x + 6, y + KEY_HEIGHT - 4, key.w - 12, 2, WORK_ACCENT);
         }
     }
-    WorkspaceAt(8, 184);
-    if (hint) {
-        BottomConsoleQueuedColor(true);
-        fputs(hint, stdout);
-        BottomConsoleQueuedColor(false);
-    }
-    else printf("%s  L/R Cursor  X Del  B Back", symbol ? "SYM" : upper ? "ABC" : "abc");
 }
 
 bool nrio_edit_name(const char *title, char name[256])

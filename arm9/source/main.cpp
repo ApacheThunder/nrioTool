@@ -1621,8 +1621,6 @@ int main(int argc, char **argv) {
             case MenuAction::FileBrowser:
                 nrio_file_browser(wasDSi && sdMounted, !wasDSi && fatMounted && GetSlot2Storage(),
                                   !wasDSi && fatMounted && !GetSlot2Storage());
-                if (WarningPosted) LoadTopScreen(true);
-                else LoadTopScreen(false);
                 break;
 			case MenuAction::Utility:
 				RunUtilityMenu();
