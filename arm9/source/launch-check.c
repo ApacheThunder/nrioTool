@@ -18,7 +18,7 @@ static bool bpb(const uint8_t *b)
 
 static bool fat_partition(uint8_t type)
 {
-    return type == 4 || type == 6 || type == 0xe || type == 0xb || type == 0xc;
+    return type == 1 || type == 4 || type == 6 || type == 0xe || type == 0xb || type == 0xc;
 }
 
 enum nrio_launch_chain_result nrio_walk_launch_chain(nrio_launch_read read,
@@ -53,12 +53,16 @@ enum nrio_launch_chain_result nrio_walk_launch_chain(nrio_launch_read read,
     if (data >= total || (uint64_t)base + total > UINT32_MAX ||
         (partition_sectors && total > partition_sectors) || !fatlen) return NRIO_LAUNCH_CHAIN_LAYOUT;
     const uint32_t clusters = (total - data) / spc;
-    if (spc < 32 || clusters < 4085 || clusters >= 0x0ffffff5) return NRIO_LAUNCH_CHAIN_LAYOUT;
-    const unsigned width = clusters < 65525 ? 2 : 4;
-    if ((width == 2 && (!fat16 || !entries)) || (width == 4 && (fat16 || entries)) ||
-        (uint64_t)fatlen * 512 < (uint64_t)(clusters + 2) * width) return NRIO_LAUNCH_CHAIN_LAYOUT;
+    if (spc < NRIO_LAUNCH_CHUNK / 512 || !clusters || clusters >= 0x0ffffff5)
+        return NRIO_LAUNCH_CHAIN_LAYOUT;
+    // The number of data clusters determines the FAT type, not its label.
+    const unsigned bits = clusters < 4085 ? 12 : clusters < 65525 ? 16 : 32;
+    const uint32_t reserved_cluster = bits == 12 ? 0xff0 : bits == 16 ? 0xfff0 : 0x0ffffff0;
+    const uint32_t fat_bytes = ((clusters + 2) * (uint64_t)bits + 7) / 8;
+    if ((bits != 32 && (!fat16 || !entries)) || (bits == 32 && (fat16 || entries)) ||
+        (uint64_t)fatlen * 512 < fat_bytes) return NRIO_LAUNCH_CHAIN_LAYOUT;
     unsigned active = 0;
-    if (width == 4 && (buf[40] & 0x80)) {
+    if (bits == 32 && (buf[40] & 0x80)) {
         active = buf[40] & 0xf;
         if (active >= fats) return NRIO_LAUNCH_CHAIN_LAYOUT;
     }
@@ -69,23 +73,35 @@ enum nrio_launch_chain_result nrio_walk_launch_chain(nrio_launch_read read,
     for (uint32_t i = 0; i < needed; ++i) {
         if (more && !more(context)) return NRIO_LAUNCH_CHAIN_CANCELLED;
         if (cluster < 2 || cluster - 2 >= clusters ||
-            cluster >= (width == 2 ? 0xfff0u : 0x0ffffff0u)) return NRIO_LAUNCH_CHAIN_INVALID;
+            cluster >= reserved_cluster) return NRIO_LAUNCH_CHAIN_INVALID;
         const uint32_t sector = base + (uint32_t)data + (cluster - 2) * spc;
         if (!i) out->first_sector = sector;
         if (!i || sector != out->last_sector + spc) ++out->runs;
         out->last_sector = sector;
         if (visit && !visit(context, sector, spc)) return NRIO_LAUNCH_CHAIN_INVALID;
-        const uint32_t offset = cluster * width;
+        const uint32_t offset = bits == 12 ? cluster + cluster / 2 : cluster * (bits / 8);
         const uint32_t at = base + reserved + active * fatlen + offset / 512;
         if (cached != at) {
             if (!read(context, at, buf)) return NRIO_LAUNCH_CHAIN_IO;
             cached = at;
         }
-        cluster = le(buf + offset % 512, width);
-        if (width == 4) cluster &= 0x0fffffff;
+        if (bits == 12) {
+            // Two 12-bit entries share three bytes. An entry may span two sectors.
+            const unsigned index = offset % 512;
+            uint32_t value = buf[index];
+            if (index == 511) {
+                if (!read(context, at + 1, buf)) return NRIO_LAUNCH_CHAIN_IO;
+                cached = at + 1;
+            }
+            value |= (uint32_t)buf[(index + 1) % 512] << 8;
+            cluster = (value >> ((cluster & 1) ? 4 : 0)) & 0xfff;
+        } else {
+            cluster = le(buf + offset % 512, bits / 8);
+            if (bits == 32) cluster &= 0x0fffffff;
+        }
     }
     /* A chain must exit at the expected length. A cycle cannot reach EOC. */
-    return cluster >= (width == 2 ? 0xfff8u : 0x0ffffff8u)
+    return cluster >= reserved_cluster + 8
            ? NRIO_LAUNCH_CHAIN_OK : NRIO_LAUNCH_CHAIN_INVALID;
 }
 

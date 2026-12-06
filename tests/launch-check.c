@@ -46,7 +46,86 @@ static bool visit(void *context, uint32_t lba, uint32_t sectors) {
     f->visited_lba[f->visited++]=lba;
     return !f->reject_visit;
 }
-int main(void) {
+struct fat12_fixture {
+    uint8_t boot[512], fat[6 * 512];
+    unsigned reserved, fat_sectors, total_sectors;
+    bool partition, fail_boundary;
+};
+
+static bool read_fat12(void *context, uint32_t sector, uint8_t b[512]) {
+    struct fat12_fixture *f = context;
+    const uint32_t base = f->partition ? 32 : 0;
+    if (!sector && base) {
+        memset(b, 0, 512);
+        b[510] = 0x55; b[511] = 0xaa;
+        b[446+4] = 1;
+        put(b+446+8, base, 4);
+        put(b+446+12, f->total_sectors, 4);
+        return true;
+    }
+    if (sector == base) {
+        memcpy(b, f->boot, 512);
+        return true;
+    }
+    const uint32_t fat_start = base + f->reserved;
+    assert(sector >= fat_start && sector - fat_start < f->fat_sectors);
+    const uint32_t index = sector - fat_start;
+    if (f->fail_boundary && index == 1) return false;
+    assert(index < sizeof(f->fat) / 512);
+    memcpy(b, f->fat + index * 512, 512);
+    return true;
+}
+
+static void put_fat12(struct fat12_fixture *f, unsigned cluster, unsigned value) {
+    unsigned shift = (cluster & 1) * 4;
+    uint8_t *p = f->fat + cluster + cluster / 2;
+    unsigned pair = p[0] | (p[1] << 8);
+    put(p, (pair & ~(0xfff << shift)) | (value << shift), 2);
+}
+
+static void check_fat12(const char *boot_sector) {
+    struct fat12_fixture f = {0};
+    struct nrio_launch_chain chain;
+    // BPB fields from the NSMB capture, with synthetic FAT data.
+    f.boot[0] = 0xeb; f.boot[13] = 128; f.boot[16] = 2;
+    f.boot[510] = 0x55; f.boot[511] = 0xaa;
+    put(f.boot + 11, 512, 2);
+    put(f.boot + 14, 116, 2);
+    put(f.boot + 17, 2048, 2);
+    put(f.boot + 22, 6, 2);
+    put(f.boot + 32, 234112, 4);
+    if (boot_sector) {
+        FILE *fp = fopen(boot_sector, "rb");
+        assert(fp && fread(f.boot, 1, 512, fp) == 512 && fgetc(fp) == EOF);
+        fclose(fp);
+    }
+    f.reserved = f.boot[14] | (f.boot[15] << 8);
+    f.fat_sectors = f.boot[22] | (f.boot[23] << 8);
+    f.total_sectors = (uint32_t)f.boot[32] | ((uint32_t)f.boot[33] << 8) |
+                      ((uint32_t)f.boot[34] << 16) | ((uint32_t)f.boot[35] << 24);
+    const unsigned root_entries = f.boot[17] | (f.boot[18] << 8);
+    const unsigned data_start = f.reserved + f.boot[16] * f.fat_sectors + (root_entries + 15) / 16;
+    // Odd entry 341 straddles sectors; 342 is even on the next sector.
+    put_fat12(&f, 340, 0xff7);
+    put_fat12(&f, 341, 342);
+    put_fat12(&f, 342, 7);
+    put_fat12(&f, 7, 0xfff);
+    for (unsigned i = 0; i < 2; ++i) {
+        f.partition = i != 0;
+        assert(nrio_check_launch_chain(read_fat12,NULL,&f,341,0x20001,&chain)==NRIO_LAUNCH_CHAIN_OK);
+        assert(chain.runs == 2 && chain.first_sector == i*32+data_start+339*128 &&
+               chain.last_sector == i*32+data_start+5*128);
+    }
+    f.fail_boundary = true;
+    assert(nrio_check_launch_chain(read_fat12,NULL,&f,341,0x20001,&chain)==NRIO_LAUNCH_CHAIN_IO);
+    f.fail_boundary = false;
+    assert(nrio_check_launch_chain(read_fat12,NULL,&f,340,1,&chain)==NRIO_LAUNCH_CHAIN_INVALID);
+    assert(nrio_check_launch_chain(read_fat12,NULL,&f,341,1,&chain)==NRIO_LAUNCH_CHAIN_INVALID);
+    f.boot[13] = 16;
+    assert(nrio_check_launch_chain(read_fat12,NULL,&f,341,1,&chain)==NRIO_LAUNCH_CHAIN_LAYOUT);
+}
+
+int main(int argc, char **argv) {
     struct fake f={0};
     struct nrio_launch_chain chain;
     for (int i=0; i<3; i++) {
@@ -69,5 +148,6 @@ int main(void) {
     assert(nrio_check_launch_chain(read,proceed,&f,2,0x4001,&chain)==NRIO_LAUNCH_CHAIN_IO);
     f.fail=false; f.cancel=true;
     assert(nrio_check_launch_chain(read,proceed,&f,2,0x4001,&chain)==NRIO_LAUNCH_CHAIN_CANCELLED);
-    puts("FAT ROM-chain checks passed");
+    check_fat12(argc > 1 ? argv[1] : NULL);
+    puts("FAT12/16/32 ROM-chain checks passed");
 }
