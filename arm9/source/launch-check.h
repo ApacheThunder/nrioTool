@@ -14,6 +14,10 @@ struct nrio_launch_chain {
 };
 typedef bool (*nrio_launch_read)(void *, uint32_t sector, uint8_t bytes[512]);
 typedef bool (*nrio_launch_continue)(void *);
+typedef bool (*nrio_launch_visit)(void *, uint32_t first_sector, uint32_t cluster_sectors);
+enum nrio_launch_chain_result nrio_walk_launch_chain(nrio_launch_read, nrio_launch_continue,
+    nrio_launch_visit, void *context, uint32_t first_cluster, uint32_t file_bytes,
+    struct nrio_launch_chain *);
 enum nrio_launch_chain_result nrio_check_launch_chain(nrio_launch_read, nrio_launch_continue,
     void *context, uint32_t first_cluster, uint32_t file_bytes, struct nrio_launch_chain *);
 #endif

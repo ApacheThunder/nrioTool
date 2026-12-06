@@ -69,6 +69,17 @@ Menu does. Use the System Menu for normal cart boot. When it loads a recognized 
 N-Card, it sends uDisk 1.45's initial save pair without writing a B7 map.
 This does not change the hidden XuluMenu NAND installer.
 
+**Main Menu → Boot XMenu** opens stock `xmenu.dat` from nrioTool in DSi
+mode. Launch nrioTool from DSi SD with the N-Card inserted. The option
+initializes Slot-1 on both CPUs, checks the existing ROM map, and starts
+XMenu without rebuilding that map or installing firmware. If the map
+check fails, boot the cart once from the DSi System Menu, then retry in
+nrioTool. Move any `autorun1.nds`, `autorun2.nds`, or `autorun3.nds` aside
+if it takes priority. Back out if uDisk shows a format prompt.
+
+**Advanced diagnostics → Dump uDisk map area** remains available for a
+read-only capture of NAND `0x200000–0x2FFFFF`.
+
 **Main Menu → Dump Cart Data → Dump cartridge ROM** saves the Slot-1 ROM view to a new
 `nrioFiles/cart-rom-NNN.nds` on DSi SD or separate writable Slot-2
 storage. This is different from the 22-sector raw `stage1.bin` below.

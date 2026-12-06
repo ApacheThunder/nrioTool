@@ -21,8 +21,8 @@ static bool fat_partition(uint8_t type)
     return type == 4 || type == 6 || type == 0xe || type == 0xb || type == 0xc;
 }
 
-enum nrio_launch_chain_result nrio_check_launch_chain(nrio_launch_read read,
-    nrio_launch_continue more, void *context, uint32_t cluster, uint32_t bytes,
+enum nrio_launch_chain_result nrio_walk_launch_chain(nrio_launch_read read,
+    nrio_launch_continue more, nrio_launch_visit visit, void *context, uint32_t cluster, uint32_t bytes,
     struct nrio_launch_chain *out)
 {
     uint8_t buf[512];
@@ -74,6 +74,7 @@ enum nrio_launch_chain_result nrio_check_launch_chain(nrio_launch_read read,
         if (!i) out->first_sector = sector;
         if (!i || sector != out->last_sector + spc) ++out->runs;
         out->last_sector = sector;
+        if (visit && !visit(context, sector, spc)) return NRIO_LAUNCH_CHAIN_INVALID;
         const uint32_t offset = cluster * width;
         const uint32_t at = base + reserved + active * fatlen + offset / 512;
         if (cached != at) {
@@ -86,4 +87,11 @@ enum nrio_launch_chain_result nrio_check_launch_chain(nrio_launch_read read,
     /* A chain must exit at the expected length. A cycle cannot reach EOC. */
     return cluster >= (width == 2 ? 0xfff8u : 0x0ffffff8u)
            ? NRIO_LAUNCH_CHAIN_OK : NRIO_LAUNCH_CHAIN_INVALID;
+}
+
+enum nrio_launch_chain_result nrio_check_launch_chain(nrio_launch_read read,
+    nrio_launch_continue more, void *context, uint32_t cluster, uint32_t bytes,
+    struct nrio_launch_chain *out)
+{
+    return nrio_walk_launch_chain(read, more, NULL, context, cluster, bytes, out);
 }

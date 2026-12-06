@@ -6,6 +6,7 @@
 /* Internal block translation and allocation shared by the FTL modules. */
 int nrio_init_nand_geometry(u32 block_size, u16 blocks, u32 data_base, u32 mode);
 void nrio_load_zone(void);
+bool nrio_lookup_mapped_sector(u32 sector, u32 *address);
 void nrio_load_physical_block_table(void);
 void nrio_clear_block_map(void);
 u8 nrio_classify_physical_block(u8 block);

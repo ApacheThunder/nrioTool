@@ -31,11 +31,14 @@
 #include "button-legend.h"
 #include "gm9-bundle.h"
 #include "cold-recovery.h"
+#include "../../common/card-init-ipc.h"
 extern "C" {
 #include "file-transfer.h"
 #include "boot-report.h"
 #include "cart-probe.h"
 #include "rom-dump-ui.h"
+#include "region-recovery.h"
+#include "recovery_nand/raw_nand.h"
 }
 extern "C" const u8 usb_mount_bin[] __attribute__((weak));
 extern "C" const u8 usb_mount_bin_end[] __attribute__((weak));
@@ -342,6 +345,91 @@ void DoCartBoot() {
 	ErrorState = true;
 }
 
+// Match the two-CPU startup sequence before handing off to stock XMenu.
+static const char *InitSlotForXMenuBoot() {
+    if (!isDSiMode() || !SCFGUnlocked || !nrio_slot1_allowed())
+        return "Need DSi SD and a present cart.";
+
+    nrioTool_unmount_setup_cart();
+    nrio_recovery_shutdown();
+
+    disableSlot1();
+    DoWait(25);
+    if (!nrio_slot1_allowed()) return "Cart removed during reset.";
+    enableSlot1();
+    DoWait(15);
+    if (!nrio_slot1_allowed()) return "Cart removed during reset.";
+
+    while (fifoCheckValue32(NRIO_CARD_INIT_CHANNEL))
+        fifoGetValue32(NRIO_CARD_INIT_CHANNEL);
+    sysSetCardOwner(BUS_OWNER_ARM7);
+    if (!fifoSendValue32(NRIO_CARD_INIT_CHANNEL, NRIO_CARD_INIT_REQUEST)) {
+        sysSetCardOwner(BUS_OWNER_ARM9);
+        return "Could not request ARM7 init.";
+    }
+
+    u32 status = UINT32_MAX;
+    for (unsigned frame = 0; frame < 300; ++frame) {
+        if (fifoCheckValue32(NRIO_CARD_INIT_CHANNEL)) {
+            status = fifoGetValue32(NRIO_CARD_INIT_CHANNEL);
+            break;
+        }
+        swiWaitForVBlank();
+    }
+    sysSetCardOwner(BUS_OWNER_ARM9);
+    if (status == UINT32_MAX) return "ARM7 did not reply. Reboot.";
+    if (!nrio_slot1_allowed()) return "Cart removed during ARM7 init.";
+    if (status == NRIO_CARD_INIT_BAD_HEADER) return "ARM7 rejected the cart header.";
+    if (status == NRIO_CARD_INIT_WRONG_OWNER) return "ARM7 did not own Slot-1.";
+    if (status != NRIO_CARD_INIT_OK) return "ARM7 cart transfer failed.";
+
+    // Skip a second power cycle after ARM7. Run the regular ARM9 and
+    // NAND setup before the caller verifies the existing B7 map.
+    if (CardInit(true, true) != 0) return "ARM7 passed, ARM9 init failed.";
+    return nullptr;
+}
+
+static void DoBootXMenu() {
+    SelectBotConsole();
+    consoleClear();
+    puts("Boot XMenu\n\n"
+         "Launches stock xmenu.dat.\n"
+         "Reuses the cart's ROM map.\n"
+         "Does not install firmware.\n\n"
+         "A Launch   B Back");
+    for (;;) {
+        swiWaitForVBlank();
+        if (!nrio_slot1_allowed()) return;
+        scanKeys();
+        if (keysDown() & KEY_B) return;
+        if (keysDown() & KEY_A) break;
+    }
+
+    consoleClear();
+    puts("Checking cart and XMenu map...");
+    swiWaitForVBlank();
+    uint32_t cluster;
+    const char *error = InitSlotForXMenuBoot();
+    if (!error) error = nrioTool_prepare_xmenu_via_udisk(&cluster);
+    if (error) {
+        consoleClear();
+        puts(error);
+        puts("\nNo NAND changes made.\n\nA or B Back");
+        do { swiWaitForVBlank(); scanKeys(); } while (!(keysDown() & (KEY_A | KEY_B)));
+        return;
+    }
+    if (!nrio_slot1_allowed()) return;
+    // Do not carry the menu confirmation into the stock runtime.
+    do { swiWaitForVBlank(); scanKeys(); } while (keysHeld());
+    if (!nrio_slot1_allowed()) return;
+    consoleClear();
+    puts("Starting XMenu...");
+    swiWaitForVBlank();
+    SetSCFG();
+    runLaunchEngine(-1, cluster, false);
+    ErrorState = true;
+}
+
 void DoGM9iBoot() {
 	consoleClear();
 	const char* filename = "sd:/nrioFiles/GM9Nrio.nds";
@@ -526,11 +614,13 @@ static void NandDumpError(const char *detail, const char *line2 = nullptr) {
 	} while (!(keysDown() & (KEY_A | KEY_B)));
 }
 
+enum class NandDumpMode { Quick, Full, UdiskMap };
+
 struct NandDumpSession {
 	FILE *file;
 	u32 sectors;
 	u32 progressInterval;
-	bool full;
+	const char *progressTitle;
 };
 
 static bool NandDumpContinue(u32 done, void *context) {
@@ -541,45 +631,51 @@ static bool NandDumpContinue(u32 done, void *context) {
 		char progress[32];
 		snprintf(progress, sizeof(progress), "%lu / %lu sectors",
 		         (unsigned long)done, (unsigned long)session.sectors);
-		DrawNandDumpScreen(session.full ? "Dumping full NAND" : "Dumping quick NAND sample",
+		DrawNandDumpScreen(session.progressTitle,
 		                   progress, nullptr, nullptr, "B Cancel");
 	}
 	return true;
 }
 
-static void DoTestDump(bool full) {
+static void DoTestDump(NandDumpMode mode) {
+	const bool full = mode == NandDumpMode::Full;
+	const bool map = mode == NandDumpMode::UdiskMap;
+	const bool sdOnly = full || map;
 	if (!nrio_slot1_allowed()) return;
 	if ((wasDSi && !sdMounted) || (!wasDSi && !fatMounted)) MountFATDevices(wasDSi);
-	if (full && (!wasDSi || !sdMounted)) {
-		NandDumpError("Full dump needs DSi SD.");
+	if (sdOnly && (!wasDSi || !sdMounted)) {
+		NandDumpError("This dump needs DSi SD.");
 		return;
 	}
-	if (!full && ((wasDSi && !sdMounted) || (!wasDSi && !fatMounted))) {
+	if (!sdOnly && ((wasDSi && !sdMounted) || (!wasDSi && !fatMounted))) {
 		NandDumpError(wasDSi ? "Could not mount the DSi SD." : "Could not mount storage.");
 		return;
 	}
 
-	DrawNandDumpScreen("Test NAND dump", "Probing raw NAND...");
+	DrawNandDumpScreen("Raw NAND dump", "Probing raw NAND...");
 	nrio_raw_info info;
 	if (!nrio_srl_open(&info)) {
 		NandDumpError("Could not probe Slot-1 NAND.");
 		return;
 	}
-	const u32 sectors = full ? info.sectors : NRIO_TEST_DUMP_SECTORS;
-	if (info.sectors < sectors) {
+	const u32 firstSector = map ? NRIO_UDISK_MAP_START / NRIO_DUMP_SECTOR_BYTES : 0;
+	const u32 sectors = map ? NRIO_UDISK_MAP_SIZE / NRIO_DUMP_SECTOR_BYTES :
+	                    full ? info.sectors : NRIO_TEST_DUMP_SECTORS;
+	if (info.sectors < firstSector || info.sectors - firstSector < sectors) {
 		nrio_recovery_shutdown();
 		NandDumpError("NAND smaller than dump range.");
 		return;
 	}
 
-	const char *path = full ? "sd:/nrioFiles/nrio-full.bin" :
+	const char *path = map ? "sd:/nrioFiles/udisk-map.bin" : full ? "sd:/nrioFiles/nrio-full.bin" :
 		sdMounted ? "sd:/nrioFiles/nrio_data.bin" : "fat:/nrioFiles/nrio_data.bin";
-	const char *partial = full ? "sd:/nrioFiles/nrio-full.part" : path;
-	if (full) {
+	const char *partial = map ? "sd:/nrioFiles/udisk-map.part" : full ? "sd:/nrioFiles/nrio-full.part" : path;
+	if (sdOnly) {
 		struct statvfs space;
 		if (access(path, F_OK) == 0 || access(partial, F_OK) == 0) {
 			nrio_recovery_shutdown();
-			NandDumpError("Move nrio-full.bin or .part", "before dumping again.");
+			NandDumpError(map ? "Move udisk-map.bin or .part" : "Move nrio-full.bin or .part",
+			              "before dumping again.");
 			return;
 		}
 		if (statvfs("sd:/", &space) != 0 ||
@@ -594,8 +690,8 @@ static void DoTestDump(bool full) {
 	snprintf(id, sizeof(id), "NAND ID %08lX", (unsigned long)info.nand_id);
 	snprintf(size, sizeof(size), "%lu sectors (%lu KiB)",
 	         (unsigned long)sectors, (unsigned long)(sectors / 2));
-	DrawNandDumpScreen(full ? "Full NAND dump (main data)" : "Quick NAND dump", id, size,
-	                   full ? "Save nrio-full.bin to SD." : "Replaces nrio_data.bin.",
+	DrawNandDumpScreen(map ? "uDisk map area (read-only)" : full ? "Full NAND dump (main data)" : "Quick NAND dump", id, size,
+	                   map ? "Save udisk-map.bin to SD." : full ? "Save nrio-full.bin to SD." : "Replaces nrio_data.bin.",
 	                   "A Continue  B Back");
 	for (;;) {
 		swiWaitForVBlank();
@@ -615,7 +711,8 @@ static void DoTestDump(bool full) {
 		NandDumpError("Could not create dump file.");
 		return;
 	}
-	NandDumpSession session{dest, sectors, full ? 2048u : 64u, full};
+	NandDumpSession session{dest, sectors, full ? 2048u : 64u,
+	    map ? "Dumping uDisk map area" : full ? "Dumping full NAND" : "Dumping quick NAND sample"};
 	const nrio_dump_ops ops{
 		NandDumpContinue,
 		[](u32 lba, u32 count, void *data, void *) {
@@ -630,28 +727,29 @@ static void DoTestDump(bool full) {
 	};
 	u32 done;
 	// Keep the existing single-sector read/write cadence for a same-cart quick dump.
-	const auto result = nrio_stream_nand_dump(sectors, full ? chunkSectors : 1, buffer, &ops, &done);
+	const auto result = nrio_stream_nand_dump(firstSector, sectors, sdOnly ? chunkSectors : 1, buffer, &ops, &done);
 	const bool closed = fclose(dest) == 0;
 	nrio_recovery_shutdown();
 	const bool changed = !nrio_slot1_allowed();
 	const bool finished = result == NRIO_DUMP_OK && closed && !changed;
-	const bool published = finished && (!full || rename(partial, path) == 0);
+	const bool published = finished && (!sdOnly || rename(partial, path) == 0);
 	char copied[32], readFailure[32];
 	snprintf(copied, sizeof(copied), "%lu / %lu sectors",
 	         (unsigned long)done, (unsigned long)sectors);
 	const char *title = "NAND dump stopped";
 	const char *detail;
-	const char *file = full ? "Check nrio-full.part on SD." : "nrio_data.bin may be partial.";
+	const char *file = map ? "Check udisk-map.part on SD." :
+	                   full ? "Check nrio-full.part on SD." : "nrio_data.bin may be partial.";
 	if (published) {
 		title = "NAND dump complete";
-		detail = full ? "Saved nrio-full.bin to SD." : "Saved nrio_data.bin.";
+		detail = map ? "Saved udisk-map.bin to SD." : full ? "Saved nrio-full.bin to SD." : "Saved nrio_data.bin.";
 		file = nullptr;
 	} else if (changed) {
 		detail = "Cart removed or changed.";
 	} else if (!closed || result == NRIO_DUMP_SAVE_FAILED) {
 		detail = "Could not save the dump.";
 	} else if (result == NRIO_DUMP_READ_FAILED) {
-		snprintf(readFailure, sizeof(readFailure), "Read failed near LBA %lX.", (unsigned long)done);
+		snprintf(readFailure, sizeof(readFailure), "Read failed near LBA %lX.", (unsigned long)(firstSector + done));
 		detail = readFailure;
 	} else if (!finished) {
 		detail = "Dump cancelled.";
@@ -991,8 +1089,8 @@ static void RunColdRecovery() {
 enum class MenuAction {
 	Back, CartChanged,
 	Utility, Dldi, FileBrowser,
-	DumpMain, DumpStage2, DumpUdisk, DumpFireline, DumpBanner, DumpCartRom, Dumps, QuickNandDump, FullNandDump,
-	BootCart, BootGm9, Usb, Diagnostics,
+	DumpMain, DumpStage2, DumpUdisk, DumpFireline, DumpBanner, DumpCartRom, Dumps, QuickNandDump, FullNandDump, UdiskMapDump,
+	BootCart, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
 	CheckCart, ColdRecovery, ExportRecovery, CompareC1, SaveBlock0, Advanced, BuildUpdate,
 	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, ReplaceSafeMode, RepairUdisk, UdiskSetup, QuickFormat, FullFormat,
 	InstallUdisk, InstallCustomUdisk, InstallXulu, SetupStockMenu, CopyXMenu, RemoveUpdater, InstallAutoboot, RemoveAutoboot,
@@ -1203,14 +1301,30 @@ static void RunDldiMenu();
 
 static void RunDiagnosticsMenu(const char *startupRecoveryRoot) {
 	const char *root = startupRecoveryRoot ? startupRecoveryRoot : RecoveryStorageRoot();
+	const bool dsiTests = wasDSi && !startupRecoveryRoot && nrio_slot1_allowed();
 	const MenuItem items[] = {
 		{MenuAction::CompareC1, "Compare C1 NAND reads", root != nullptr},
+		{MenuAction::CompareXMenuMap, "Compare XMenu map", dsiTests},
+		{MenuAction::UdiskMapDump, "Dump uDisk map area", dsiTests && sdMounted},
+
 	};
 	while (!ErrorState) {
 		switch (PickAction("Advanced diagnostics", items)) {
 			case MenuAction::CompareC1:
 				if (root && !nrioTool_c1_read_test(root)) ErrorState = true;
 				break;
+			case MenuAction::CompareXMenuMap:
+				SelectBotConsole();
+				consoleClear();
+				puts("Compare XMenu map (read-only)\n");
+				nrioTool_compare_xmenu_map();
+				puts("\nA or B Back");
+				do {
+					swiWaitForVBlank();
+					scanKeys();
+				} while (nrio_slot1_allowed() && !(keysDown() & (KEY_A | KEY_B)));
+				break;
+			case MenuAction::UdiskMapDump: DoTestDump(NandDumpMode::UdiskMap); break;
 			default: return;
 		}
 	}
@@ -1365,8 +1479,8 @@ static void RunDumpMenu() {
 			case MenuAction::DumpBanner:
 				DoNandDump("banner.bin", NRIO_RAW_BANNER_OFFSET, NRIO_RAW_BANNER_BYTES / SECTOR_SIZE, /*padBanner=*/true);
 				break;
-			case MenuAction::QuickNandDump: DoTestDump(false); break;
-			case MenuAction::FullNandDump: DoTestDump(true); break;
+			case MenuAction::QuickNandDump: DoTestDump(NandDumpMode::Quick); break;
+			case MenuAction::FullNandDump: DoTestDump(NandDumpMode::Full); break;
 			default: return;
 		}
 	}
@@ -1377,6 +1491,9 @@ static MenuAction MainMenu() {
 		{MenuAction::Utility, "Utility Menu"},
 		{MenuAction::Dumps, "Dump Cart Data", !nrio_cart_probe_is_foreign()},
 		{MenuAction::FileBrowser, "File Browser"},
+		{MenuAction::BootXMenu, "Boot XMenu",
+		    wasDSi && SCFGUnlocked && sdMounted && rawNandAvailable &&
+		    nrio_slot1_allowed() && !nrio_cart_probe_is_foreign()},
 	};
 	return PickAction("Main Menu", items, true);
 }
@@ -1514,6 +1631,7 @@ int main(int argc, char **argv) {
 				else LoadTopScreen(false);
 				break;
 			case MenuAction::Dumps: RunDumpMenu(); break;
+			case MenuAction::BootXMenu: DoBootXMenu(); break;
 			default: ErrorState = true; break;
 		}
 		swiWaitForVBlank();

@@ -19,7 +19,7 @@ struct nrio_dump_ops {
 };
 
 /* The caller provides enough space for chunk_sectors sectors. */
-enum nrio_dump_result nrio_stream_nand_dump(uint32_t sectors, uint32_t chunk_sectors,
+enum nrio_dump_result nrio_stream_nand_dump(uint32_t first_sector, uint32_t sectors, uint32_t chunk_sectors,
     void *buffer, const struct nrio_dump_ops *ops, uint32_t *done);
 
 #ifdef __cplusplus

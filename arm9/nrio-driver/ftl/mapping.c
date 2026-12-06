@@ -292,3 +292,27 @@ new_block:
     nrio_select_physical_page(nrio_pending_physical_block, nrio_page_in_current_block);
     goto load_spare;
 }
+
+/* Resolve only already allocated data. Never flush an interrupted write or
+ * choose a free block here. The normal reader can handle those cases. */
+bool nrio_lookup_mapped_sector(u32 sector, u32 *address)
+{
+    if (!address || sector >= nrio_sector_capacity) return false;
+    sector += nrio_sector_base;
+    const u32 page = sector >> 2;
+    const u32 block = page >> nrio_sectors_per_block_shift;
+    const u16 zone = nrio_zone_for_block(block);
+    if (zone != nrio_current_zone) {
+        nrio_current_zone = zone;
+        nrio_load_zone();
+        if (!nrio_sector_capacity) return false;
+    }
+    const u8 logical = nrio_block_in_zone(block, zone);
+    if (logical == nrio_pending_logical_block) return false;
+    const u8 physical = nrio_logical_block_map[logical];
+    if (physical >= 64) return false;
+    const u32 physical_page = nrio_physical_block_table[physical] * nrio_pages_per_block +
+                              (page & nrio_page_in_block_mask);
+    *address = nrio_nand_data_base + ((physical_page * 4 + (sector & 3)) << 9);
+    return true;
+}

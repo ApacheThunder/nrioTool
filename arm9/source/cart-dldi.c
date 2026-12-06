@@ -2,6 +2,7 @@
 #include <fat.h>
 
 #include "../nrio-driver/dldi/iointerface.h"
+#include "../nrio-driver/ftl/mapping.h"
 #include "cart-dldi.h"
 #include "cart-probe.h"
 #include "slot1-watch.h"
@@ -108,4 +109,9 @@ void nrioTool_unmount_setup_cart(void)
     mounted = false;
     writable = false;
     opened = false;
+}
+
+bool nrioTool_lookup_cart_sector(uint32_t sector, uint32_t *address)
+{
+    return can_access() && mounted && !writable && nrio_lookup_mapped_sector(sector, address);
 }

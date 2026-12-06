@@ -4,7 +4,9 @@
 #include "launch-check.h"
 
 struct fake {
-    bool partition, fat32, fail, cycle, cancel, bad_chain;
+    bool partition, fat32, fail, cycle, cancel, bad_chain, reject_visit;
+    unsigned visited;
+    uint32_t visited_lba[2];
 };
 static void put(uint8_t *p, uint32_t v, unsigned n) {
     for(unsigned i=0;i<n;i++) p[i]=v>>(i*8);
@@ -38,6 +40,12 @@ static bool read(void *context, uint32_t sector, uint8_t b[512]) {
     return true;
 }
 static bool proceed(void *context) { return !((struct fake *)context)->cancel; }
+static bool visit(void *context, uint32_t lba, uint32_t sectors) {
+    struct fake *f=context;
+    assert(sectors==32 && f->visited<2);
+    f->visited_lba[f->visited++]=lba;
+    return !f->reject_visit;
+}
 int main(void) {
     struct fake f={0};
     struct nrio_launch_chain chain;
@@ -45,7 +53,14 @@ int main(void) {
         f.partition=i!=0; f.fat32=i==2;
         assert(nrio_check_launch_chain(read,proceed,&f,2,0x4001,&chain)==NRIO_LAUNCH_CHAIN_OK);
         assert(chain.runs==2 && chain.last_sector-chain.first_sector==5*32);
+        f.visited=0;
+        assert(nrio_walk_launch_chain(read,proceed,visit,&f,2,0x4001,&chain)==NRIO_LAUNCH_CHAIN_OK);
+        assert(f.visited==2 && f.visited_lba[0]==chain.first_sector &&
+               f.visited_lba[1]==chain.last_sector);
     }
+    f.reject_visit=true; f.visited=0;
+    assert(nrio_walk_launch_chain(read,proceed,visit,&f,2,0x4001,&chain)==NRIO_LAUNCH_CHAIN_INVALID);
+    assert(f.visited==1);
     f.cycle=true;
     assert(nrio_check_launch_chain(read,proceed,&f,2,0x4001,&chain)==NRIO_LAUNCH_CHAIN_INVALID);
     f.cycle=false; f.bad_chain=true;
