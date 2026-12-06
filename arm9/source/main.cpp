@@ -393,7 +393,7 @@ static void DoBootXMenu() {
     SelectBotConsole();
     consoleClear();
     puts("Boot XMenu\n\n"
-         "Launches stock xmenu.dat.\n"
+         "Launches the cart's xmenu.dat.\n"
          "Reuses the cart's ROM map.\n"
          "Does not install firmware.\n\n"
          "A Launch   B Back");

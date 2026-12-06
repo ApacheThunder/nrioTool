@@ -535,23 +535,18 @@ const char *nrioTool_prepare_xmenu_via_udisk(uint32_t *cluster)
             break;
         }
     }
-    if (!error && (stat("cart:/xmenu.dat", &st) || !S_ISREG(st.st_mode) ||
-                   st.st_size < SECTOR_SIZE))
+    if (!error && (stat("cart:/xmenu.dat", &st) || !S_ISREG(st.st_mode)))
         error = "Need XMenu as cart:/xmenu.dat.";
+    if (!error && (st.st_size < SECTOR_SIZE || st.st_size > 0x200000))
+        error = "XMenu file size is out of range.";
     struct xmenu_compare_workspace *work = NULL;
     if (!error) {
-        struct nrio_file_id id;
-        size_t stock_bytes;
-        uint32_t stock_crc;
-        if (!nrio_asset_info(NRIO_ASSET_XMENU, &stock_bytes, &stock_crc) ||
-            !nrio_file_identify("cart:/xmenu.dat", 0x200000, &id) ||
-            id.bytes != stock_bytes ||
-            id.crc != stock_crc) {
-            error = "Need stock xmenu.dat.";
-        } else if (!(work = calloc(1, sizeof(*work)))) {
+        // Menu variants can differ from our bundled copy. Validate the live
+        // file's FAT chain against the existing B7 map instead of its CRC.
+        if (!(work = calloc(1, sizeof(*work)))) {
             error = "Not enough memory.";
         } else {
-            error = xmenu_build_fat_map(id.bytes, work->expected);
+            error = xmenu_build_fat_map((size_t)st.st_size, work->expected);
         }
     }
     nrioTool_unmount_setup_cart();
