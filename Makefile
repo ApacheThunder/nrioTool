@@ -62,7 +62,8 @@ bootloader: data bundle
 	$(MAKE) -C bootloader LOADBIN=$(TOPDIR)/data/load.bin
 
 #---------------------------------------------------------------------------------
-arm7/$(TARGET).elf:
+arm7/$(TARGET).elf: arm7/Makefile $(wildcard arm7/source/* arm7/include/*) common/card-init-ipc.h \
+		$(addprefix arm9/source/common/,encryption.c encryption.h key1.h key2.h tonccpy.c tonccpy.h)
 	$(MAKE) -C arm7
 
 #---------------------------------------------------------------------------------

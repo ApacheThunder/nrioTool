@@ -2,6 +2,9 @@
 #include <nds/bios.h>
 #include <string.h>
 #include "my_sdmmc.h"
+#include "../../common/card-init-ipc.h"
+
+extern u32 nrio_card_init_arm7(void);
 
 #define SD_IRQ_STATUS (*(vu32*)0x400481C)
 
@@ -71,6 +74,12 @@ int main() {
 	setPowerButtonCB(powerButtonCB);
 	// Keep the ARM7 mostly idle
 	while (!exitflag) {
+        if (fifoCheckValue32(NRIO_CARD_INIT_CHANNEL) &&
+            fifoGetValue32(NRIO_CARD_INIT_CHANNEL) == NRIO_CARD_INIT_REQUEST) {
+            const u32 status = (REG_EXMEMSTAT & ARM7_OWNS_CARD) ?
+                               nrio_card_init_arm7() : NRIO_CARD_INIT_WRONG_OWNER;
+            fifoSendValue32(NRIO_CARD_INIT_CHANNEL, status);
+        }
 		if (0 == (REG_KEYINPUT & (KEY_SELECT | KEY_START | KEY_L | KEY_R))) { exitflag = true; }
 		if (UnlockedSCFG) {
 			if(*(u16*)(0x4004700) != 0)fifoSendValue32(FIFO_USER_04, SD_IRQ_STATUS);
