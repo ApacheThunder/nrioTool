@@ -14,7 +14,9 @@ bool nrio_file_identify(const char *path, size_t limit, struct nrio_file_id *id)
     FILE *file = fopen(path, "rb");
     if (!file) return false;
 
-    uint8_t buffer[2048];
+    // Called synchronously on ARM9, including from Check Cart. Keep the
+    // checksum buffer off the stack while FAT calls into the NAND driver.
+    static uint8_t buffer[2048] __attribute__((aligned(4)));
     uint32_t crc = UINT32_MAX;
     size_t remaining = (size_t)st.st_size;
     bool ok = true;

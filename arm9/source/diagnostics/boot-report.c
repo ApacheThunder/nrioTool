@@ -83,7 +83,11 @@ static bool blank_ff(const uint8_t *p, size_t count)
 static enum early_state check_early(unsigned pages, uint32_t *card_type,
                                     struct nrio_gao_identity *gao, bool *has_gao)
 {
-    uint8_t main[PAGE_SIZE], retry[PAGE_SIZE], spare[SPARE_SIZE];
+    // Check Cart runs synchronously on ARM9. Keep full NAND pages off the
+    // stack, which shares DTCM with the linked driver workspace.
+    static uint8_t main[PAGE_SIZE] __attribute__((aligned(4)));
+    static uint8_t retry[PAGE_SIZE] __attribute__((aligned(4)));
+    static uint8_t spare[SPARE_SIZE] __attribute__((aligned(4)));
     if (!nrio_recovery_read(0, PAGE_SIZE / SECTOR, main) ||
         !nrio_recovery_read(0, PAGE_SIZE / SECTOR, retry)) return NO_READ;
     if (memcmp(main, retry, sizeof(main))) return UNSTABLE_MAIN;

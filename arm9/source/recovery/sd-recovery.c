@@ -620,7 +620,9 @@ static void check_cart(const char *root)
             int index = choose_backup(root, "Check block-0 backup");
             if (index < 0) goto done;
             uint32_t length;
-            uint8_t anchors[2][SECTOR];
+            // Do not reserve this backup scratch space on the stack while
+            // Check Cart is building its report.
+            static uint8_t anchors[2][SECTOR] __attribute__((aligned(4)));
             static const char *const summary[] = {
                 "CRCs and cart anchors match.", "Invalid backup.info.",
                 "CRCs pass. Cart anchors differ.", "Bad file size or read failed.",
