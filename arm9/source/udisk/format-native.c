@@ -18,9 +18,9 @@ struct format_work {
     uint8_t bitmap[UDISK_FTL_BAD_BITMAP_BYTES];
     uint8_t table[UDISK_FTL_TABLE_BYTES];
     uint8_t fat_work[UDISK_FORMAT_WORKSPACE_BYTES];
-    uint8_t fat[FAT_PREFIX_BYTES];
     uint8_t page[RECORD], verify[RECORD];
-    uint32_t used_sectors;
+    uint32_t used_sectors, fat_capacity;
+    uint8_t fat[];
 };
 
 static bool erased(const uint8_t *bytes, size_t count)
@@ -59,7 +59,7 @@ static void build_record(uint8_t record[RECORD], const uint8_t *data, size_t byt
 static bool stage_fat_write(void *opaque, uint32_t lba, uint32_t count, const uint8_t *data)
 {
     struct format_work *w = opaque;
-    if (lba >= FAT_PREFIX_BYTES / SECTOR || count > FAT_PREFIX_BYTES / SECTOR - lba) return false;
+    if (lba >= w->fat_capacity || count > w->fat_capacity - lba) return false;
     memcpy(w->fat + lba * SECTOR, data, count * SECTOR);
     if (w->used_sectors < lba + count) w->used_sectors = lba + count;
     return true;
@@ -239,7 +239,7 @@ static enum block_result stress_block(const struct udisk_native_format_io *io,
 }
 
 static bool format(const struct udisk_native_format_io *io, uint32_t chip_sectors,
-                   uint32_t erase_pages, struct udisk_native_format_report *r, bool full)
+                   uint32_t erase_pages, struct udisk_native_format_report *r, bool full, uint32_t *aligned_data_lba)
 {
     if (!r) return false;
     *r = (struct udisk_native_format_report){.stage = UDISK_FORMAT_CHECK};
@@ -255,9 +255,24 @@ static bool format(const struct udisk_native_format_io *io, uint32_t chip_sector
     const uint32_t blocks = (chip_sectors - base / SECTOR) / block_sectors;
     if (blocks < BLOCKS_PER_ZONE || blocks >= UDISK_FTL_TABLE_BYTES / 2) return false;
 
-    struct format_work *w = malloc(sizeof(*w));
+    const uint32_t fat_capacity = aligned_data_lba ? UDISK_ALIGNED_32K_MAX_PREFIX_SECTORS :
+                                               FAT_PREFIX_BYTES / SECTOR;
+    struct format_work *w = malloc(sizeof(*w) + fat_capacity * SECTOR);
     if (!w) return false;
     bool ok = false;
+    w->fat_capacity = fat_capacity;
+    if (aligned_data_lba) {
+        /* Check every possible post-scan volume size before the first erase.
+           Bad blocks can only reduce the count of complete zones. */
+        uint8_t boot[SECTOR];
+        for (uint32_t zones = 1; zones <= blocks / BLOCKS_PER_ZONE; ++zones) {
+            uint32_t sectors = LOGICAL_PER_ZONE * (zones * block_sectors - erase_pages);
+            uint32_t data_lba;
+            if (!udisk_build_aligned_32k_boot_sector(sectors, boot, &data_lba) ||
+                data_lba > fat_capacity ||
+                (LOGICAL_PER_ZONE * erase_pages + data_lba) % 32) goto done;
+        }
+    }
 
     const struct format_metadata bitmap = {
         metadata.bad_block_begin, metadata.physical_table_begin, sizeof(w->bitmap), 0xaa, w->bitmap
@@ -308,9 +323,13 @@ static bool format(const struct udisk_native_format_io *io, uint32_t chip_sector
     if (!udisk_prepare_physical_table(base, erase_bytes, (uint16_t)blocks,
                                       w->bitmap, w->table, &r->sectors)) goto done;
     w->used_sectors = 0;
-    memset(w->fat, 0xff, sizeof(w->fat));
+    memset(w->fat, 0xff, w->fat_capacity * SECTOR);
     const struct udisk_format_io fat_io = {w, stage_fat_write};
-    if (!udisk_format_volume(&fat_io, r->sectors, w->fat_work)) goto done;
+    if (aligned_data_lba) {
+        if (!udisk_format_aligned_32k(&fat_io, r->sectors, w->fat_work, aligned_data_lba)) goto done;
+    } else if (!udisk_format_volume(&fat_io, r->sectors, w->fat_work)) {
+        goto done;
+    }
 
     /* Create the first logical blocks on clean physical blocks in each zone.
        nrio's standard reader discovers these from their first and last page
@@ -350,11 +369,18 @@ done:
 bool udisk_native_quick_format(const struct udisk_native_format_io *io, uint32_t chip_sectors,
                                uint32_t erase_pages, struct udisk_native_format_report *r)
 {
-    return format(io, chip_sectors, erase_pages, r, false);
+    return format(io, chip_sectors, erase_pages, r, false, NULL);
 }
 
 bool udisk_native_full_format(const struct udisk_native_format_io *io, uint32_t chip_sectors,
                               uint32_t erase_pages, struct udisk_native_format_report *r)
 {
-    return format(io, chip_sectors, erase_pages, r, true);
+    return format(io, chip_sectors, erase_pages, r, true, NULL);
+}
+
+bool udisk_native_aligned_32k_format(const struct udisk_native_format_io *io,
+                                    uint32_t chip_sectors, uint32_t erase_pages,
+                                    struct udisk_native_format_report *r, uint32_t *data_lba)
+{
+    return data_lba && format(io, chip_sectors, erase_pages, r, false, data_lba);
 }

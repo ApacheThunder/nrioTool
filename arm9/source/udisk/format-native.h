@@ -44,4 +44,8 @@ bool udisk_native_quick_format(const struct udisk_native_format_io *io, uint32_t
 bool udisk_native_full_format(const struct udisk_native_format_io *io, uint32_t chip_sectors,
                               uint32_t erase_pages, struct udisk_native_format_report *report);
 
+bool udisk_native_aligned_32k_format(const struct udisk_native_format_io *io,
+                                    uint32_t chip_sectors, uint32_t erase_pages,
+                                    struct udisk_native_format_report *report, uint32_t *data_lba);
+
 #endif

@@ -18,6 +18,7 @@ enum nrio_udisk_setup_action {
 
 void nrioTool_quick_format(const char *backup_root);
 void nrioTool_full_format(const char *backup_root);
+void nrioTool_test_32k_format(const char *backup_root);
 bool nrioTool_prepare_xulu_boot(uint32_t *cluster);
 enum { NRIO_UDISK_MAP_START = 0x200000, NRIO_UDISK_MAP_SIZE = 0x100000 };
 

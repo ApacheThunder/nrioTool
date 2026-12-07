@@ -1092,7 +1092,7 @@ enum class MenuAction {
 	DumpMain, DumpStage2, DumpUdisk, DumpFireline, DumpBanner, DumpCartRom, Dumps, QuickNandDump, FullNandDump, UdiskMapDump,
 	BootCart, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
 	CheckCart, ColdRecovery, ExportRecovery, CompareC1, SaveBlock0, Advanced, BuildUpdate,
-	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, ReplaceSafeMode, RepairUdisk, UdiskSetup, QuickFormat, FullFormat,
+	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, ReplaceSafeMode, RepairUdisk, UdiskSetup, QuickFormat, FullFormat, Format32kTest,
 	InstallUdisk, InstallCustomUdisk, InstallXulu, SetupStockMenu, CopyXMenu, RemoveUpdater, InstallAutoboot, RemoveAutoboot,
 	DumpFatSector, RestoreFatSector, DumpFatImage, FormatHelp,
 };
@@ -1228,6 +1228,7 @@ static void RunUdiskSetupMenu(const char *backupRoot) {
 	const MenuItem items[] = {
 		{MenuAction::QuickFormat, "Quick Format N-Card", canFormat},
 		{MenuAction::FullFormat, "Full Format N-Card", canFormat},
+		{MenuAction::Format32kTest, "Format 32 KiB (experimental)", canFormat},
 		{MenuAction::FormatHelp, "Format unavailable", !canFormat},
 		{MenuAction::InstallXulu, "XuluMenu NAND (recommended)"},
 		{MenuAction::InstallUdisk, "Install stock uDisk 1.45"},
@@ -1243,6 +1244,7 @@ static void RunUdiskSetupMenu(const char *backupRoot) {
 		switch (PickAction("uDisk setup", items)) {
 			case MenuAction::QuickFormat: nrioTool_quick_format(backupRoot); break;
 			case MenuAction::FullFormat: nrioTool_full_format(backupRoot); break;
+			case MenuAction::Format32kTest: nrioTool_test_32k_format(backupRoot); break;
 			case MenuAction::FormatHelp:
 				DoError("Format needs a separate launch.\n"
 				        "Mount DSi SD or use Slot-2.\n"

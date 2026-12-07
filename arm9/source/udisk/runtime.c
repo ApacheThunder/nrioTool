@@ -135,6 +135,69 @@ bool udisk_format_volume(const struct udisk_format_io *io, uint32_t sectors,
            io->write_sectors(io->context, 0, 1, boot_sector);
 }
 
+/* Size the FAT from the actual cluster count, not the text label.
+   Pad the reserved region so even cluster 2 starts on a B7 boundary. */
+bool udisk_build_aligned_32k_boot_sector(uint32_t sectors, uint8_t boot[512],
+                                        uint32_t *data_lba)
+{
+    enum { CLUSTER = 64, ALIGN = 32, ROOT_SECTORS = 32, MIN_RESERVED = 8 };
+    if (!boot || !data_lba || sectors > 0x400000) return false;
+    for (uint32_t fat_sectors = 1; fat_sectors <= 256; ++fat_sectors) {
+        uint32_t root_end = MIN_RESERVED + 2 * fat_sectors + ROOT_SECTORS;
+        uint32_t first = (root_end + ALIGN - 1) & ~(uint32_t)(ALIGN - 1);
+        if (first >= sectors) break;
+        uint32_t clusters = (sectors - first) / CLUSTER;
+        bool fat16 = clusters >= 4085;
+        uint32_t entries = clusters + 2;
+        uint32_t bytes = fat16 ? entries * 2 : (entries * 3 + 1) / 2;
+        if (!clusters || clusters >= 65525 || bytes > fat_sectors * 512) continue;
+        if (!udisk_build_volume_boot_sector(sectors, boot)) return false;
+        boot[13] = CLUSTER;
+        write_le(boot + 14, first - 2 * fat_sectors - ROOT_SECTORS, 2);
+        write_le(boot + 17, ROOT_SECTORS * (512 / 32), 2);
+        write_le(boot + 22, fat_sectors, 2);
+        boot[58] = fat16 ? '6' : '2';
+        *data_lba = first;
+        return true;
+    }
+    return false;
+}
+
+bool udisk_format_aligned_32k(const struct udisk_format_io *io, uint32_t sectors,
+                             uint8_t workspace[UDISK_FORMAT_WORKSPACE_BYTES],
+                             uint32_t *data_lba)
+{
+    enum { CHUNK_SECTORS = UDISK_FORMAT_WORKSPACE_BYTES / 512 };
+    uint8_t boot[512];
+    if (!io || !io->write_sectors || !workspace ||
+        !udisk_build_aligned_32k_boot_sector(sectors, boot, data_lba)) return false;
+
+    uint32_t reserved = boot[14] | (uint32_t)boot[15] << 8;
+    uint32_t fat_sectors = boot[22] | (uint32_t)boot[23] << 8;
+    uint32_t root = reserved + 2 * fat_sectors;
+    for (size_t i = 0; i < UDISK_FORMAT_WORKSPACE_BYTES; ++i) workspace[i] = 0;
+    for (uint32_t lba = 1; lba < *data_lba;) {
+        /* Stop chunks at each FAT and the root so they can be seeded. */
+        uint32_t end = lba < reserved ? reserved :
+                       lba < reserved + fat_sectors ? reserved + fat_sectors :
+                       lba < root ? root : *data_lba;
+        uint32_t count = end - lba;
+        if (count > CHUNK_SECTORS) count = CHUNK_SECTORS;
+        if (lba == reserved || lba == reserved + fat_sectors) {
+            workspace[0] = boot[21];
+            workspace[1] = workspace[2] = 0xff;
+            workspace[3] = boot[58] == '6' ? 0xff : 0;
+        } else if (lba == root) {
+            for (size_t i = 0; i < 11; ++i) workspace[i] = boot[43 + i];
+            workspace[11] = 0x08;
+        }
+        if (!io->write_sectors(io->context, lba, count, workspace)) return false;
+        for (size_t i = 0; i < 12; ++i) workspace[i] = 0;
+        lba += count;
+    }
+    return io->write_sectors(io->context, 0, 1, boot);
+}
+
 bool udisk_ftl_metadata_ranges(uint32_t data_base, uint32_t erase_bytes,
                                struct udisk_ftl_metadata *metadata)
 {

@@ -82,7 +82,7 @@ image or physical NAND block 0.
 
 ## Rebuild the filesystem
 
-Both format options **erase the cart’s files** and preserve the boot
+All format options **erase the cart’s files** and preserve the boot
 firmware. They do not fix an erased block 0. Copy readable files off the
 cart first if you want to keep them.
 
@@ -93,3 +93,16 @@ cart first if you want to keep them.
 
 Quick Format has been tested on physical carts. Full Format has host
 regression coverage and still needs hardware verification.
+
+### Experimental 32 KiB format
+
+**Format 32 KiB (experimental)** is a separate Quick Format option
+in **uDisk setup**. It uses 32 KiB clusters and aligns the filesystem
+data to 16 KiB boundaries for the cart’s ROM mapping. It also checks
+for a supported direct-boot layout where XuluMenu occupies the
+secondary table location. It does not change the standard Quick or
+Full Format defaults.
+
+Apache Thunder reported a successful hardware test. Compatibility
+across cart revisions and with stock uDisk is not established, so use
+standard Quick Format if you do not need 32 KiB clusters.
