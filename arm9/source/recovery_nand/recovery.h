@@ -101,12 +101,21 @@ bool nrio_recovery_install_sd_banner(void);
 bool nrio_recovery_prepare_block0_restore(const void *backup, uint32_t bytes);
 bool nrio_recovery_install_block0_restore(void);
 
-enum { NRIO_FORCE_MAIN = 1, NRIO_FORCE_SPARE = 2 };
-/* The image holds interleaved page records with the selected planes filled.
-   Read only the omitted plane, then erase/program/verify physical block 0. */
-bool nrio_recovery_force_block0(const void *image, uint32_t bytes, unsigned planes);
-bool force_restore_block0(uint32_t pages, uint8_t *records, const uint8_t *image,
-                          unsigned planes, struct nrio_raw_write_error *error);
+// Round the supplied main-data range out to whole physical erase blocks.
+static inline uint32_t nrio_force_restore_pages(uint32_t pages, uint32_t main_pages)
+{
+    if ((pages != 64 && pages != 128) ||
+        (main_pages != 0 && main_pages != 64 && main_pages != 128 && main_pages != 256))
+        return 0;
+    return main_pages ? ((main_pages + pages - 1) / pages) * pages : pages;
+}
+
+bool nrio_recovery_force_block0(uint8_t *records, uint32_t bytes,
+                                uint32_t main_pages, bool has_spare);
+bool force_restore_block0(uint32_t pages, uint8_t *records,
+                          uint32_t main_pages, bool has_spare,
+                          struct nrio_raw_write_error *error);
+
 enum nrio_main_marker_status {
     NRIO_MARKER_UNRECOGNIZED, NRIO_MARKER_ORIGINAL, NRIO_MARKER_PATCHED, NRIO_MARKER_READ_ERROR,
 };

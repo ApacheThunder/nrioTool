@@ -139,12 +139,15 @@ bool nrio_recovery_install_block0_restore(void)
     return install_block0_restore(geometry.pages_per_block, workspace, &write_error);
 }
 
-bool nrio_recovery_force_block0(const void *image, uint32_t bytes, unsigned planes)
+bool nrio_recovery_force_block0(uint8_t *records, uint32_t bytes,
+                                uint32_t main_pages, bool has_spare)
 {
-    if (!geometry.sectors || active_mode != NRIO_RAW_SD_FORCE_BLOCK0 || !workspace ||
-        !image || bytes != geometry.pages_per_block * PAGE_RECORD_SIZE ||
+    const uint32_t span = nrio_force_restore_pages(geometry.pages_per_block, main_pages);
+    if (!span || span > geometry.sectors / SECTORS_PER_PAGE || active_mode != NRIO_RAW_SD_FORCE_BLOCK0 ||
+        !records || bytes != span * PAGE_RECORD_SIZE || (!main_pages && !has_spare) ||
         write_error.stage != NRIO_RAW_WRITE_NONE) return false;
-    return force_restore_block0(geometry.pages_per_block, workspace, image, planes, &write_error);
+    return force_restore_block0(geometry.pages_per_block, records, main_pages, has_spare,
+                                &write_error);
 }
 
 enum nrio_main_marker_status nrio_recovery_probe_main_marker(void *records, uint32_t bytes)

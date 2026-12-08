@@ -1275,7 +1275,7 @@ static void RunAdvancedMenu(const char *startupRecoveryRoot) {
 		{MenuAction::UdiskSetup, "uDisk setup"},
 		{MenuAction::SaveBlock0, "Dump block 0"},
 		{MenuAction::RestoreBlock0, "Restore block 0"},
-		{MenuAction::ForceBlock0, "Force restore block 0"},
+		{MenuAction::ForceBlock0, "Force restore boot region"},
 		{MenuAction::RestoreArm7, "Restore banner ARM7"},
 		{MenuAction::PatchMainMarker, "Patch main ARM9 marker"},
 	};

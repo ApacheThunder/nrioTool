@@ -813,36 +813,38 @@ bool install_block0_restore(u32 pages, u8 *records, struct nrio_raw_write_error 
     return program_and_verify_block(0, pages, records, false, error);
 }
 
-bool force_restore_block0(u32 pages, u8 *records, const u8 *image,
-                          unsigned planes, struct nrio_raw_write_error *error)
+bool force_restore_block0(uint32_t pages, uint8_t *records,
+                          uint32_t main_pages, bool has_spare,
+                          struct nrio_raw_write_error *error)
 {
-    const unsigned both = NRIO_FORCE_MAIN | NRIO_FORCE_SPARE;
-    if ((pages != 64 && pages != 128) || !planes || (planes & ~both))
-        return fail_write(error, NRIO_RAW_WRITE_SAFE_MODE_PLAN, 0, 0);
+    uint32_t span = nrio_force_restore_pages(pages, main_pages);
+    if (!span || !records || (!main_pages && !has_spare))
+        return false;
 
-    // NAND erases main and spare together. A partial image is usable only
-    // if we can capture every byte of the plane that must be preserved.
-    for (u32 page = 0; page < pages; ++page) {
-        u8 *out = records + page * PAGE_RECORD_SIZE;
-        const u8 *in = image + page * PAGE_RECORD_SIZE;
-        if (planes & NRIO_FORCE_MAIN) {
-            for (u32 i = 0; i < PAGE_SIZE; ++i) out[i] = in[i];
-        } else {
+    // Stage every byte that must survive before issuing the first erase.
+    for (uint32_t page = 0; page < span; ++page) {
+        uint8_t *out = records + page * PAGE_RECORD_SIZE;
+        if (page >= main_pages) {
             if (!nand_load_page(page, false))
                 return fail_write(error, NRIO_RAW_WRITE_READ_BLOCK, page, 0);
-            for (u32 i = 0; i < SECTORS_PER_PAGE; ++i)
+            for (uint32_t i = 0; i < PAGE_SIZE / SECTOR_SIZE; ++i)
                 if (!nand_read_sector(i, out + i * SECTOR_SIZE))
                     return fail_write(error, NRIO_RAW_WRITE_READ_BLOCK, page, i);
         }
-        if (planes & NRIO_FORCE_SPARE) {
-            for (u32 i = PAGE_SIZE; i < PAGE_RECORD_SIZE; ++i) out[i] = in[i];
-        } else if (!nand_load_page(page, true) || !nand_read_spare(out + PAGE_SIZE)) {
-            return fail_write(error, NRIO_RAW_WRITE_READ_BLOCK, page, PAGE_SIZE);
+        if (!has_spare || page >= pages) {
+            if (!nand_load_page(page, true) || !nand_read_spare(out + PAGE_SIZE))
+                return fail_write(error, NRIO_RAW_WRITE_READ_BLOCK, page, PAGE_SIZE);
         }
     }
 
-    // Use the supplied spare bytes as-is. Never infer ECC or boot metadata.
-    return program_and_verify_block(0, pages, records, false, error);
+    // Commit the block containing the primary boot table last.
+    for (uint32_t end = span; end != 0; end -= pages) {
+        uint32_t start = end - pages;
+        if (!program_and_verify_block(start, pages, records + start * PAGE_RECORD_SIZE,
+                                      false, error))
+            return false;
+    }
+    return true;
 }
 
 /* Reproduce the verified DSGBA duplicate-marker removal. These are CRCs

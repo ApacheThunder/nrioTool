@@ -512,22 +512,16 @@ static void restore_saved_block0(const char *root, const struct nrio_raw_info *i
     }
 }
 
-// Return 0 for a missing optional plane, 1 for an exact image and -1
-// for any other error. Don't silently treat a failed read as missing.
-static int read_force_plane(const char *root, const char *name, uint32_t pages,
-                            unsigned offset, unsigned stride)
+// An absent plane means preserve it. An unreadable plane means stop.
+static bool open_force_plane(const char *root, const char *name, FILE **file, long *bytes)
 {
     char path[64];
     int length = snprintf(path, sizeof(path), "%s/force-block0/%s", root, name);
-    if (length < 0 || (size_t)length >= sizeof(path)) return -1;
-    FILE *file = fopen(path, "rb");
-    if (!file) return errno == ENOENT ? 0 : -1;
-    bool ok = true;
-    for (uint32_t i = 0; ok && i < pages; ++i)
-        ok = fread(restore_image + i * (PAGE + SPARE) + offset, 1, stride, file) == stride;
-    ok = ok && fgetc(file) == EOF && !ferror(file);
-    if (fclose(file)) ok = false;
-    return ok ? 1 : -1;
+    if (length < 0 || (size_t)length >= sizeof(path)) return false;
+    *file = fopen(path, "rb");
+    if (!*file) return errno == ENOENT;
+    return !fseek(*file, 0, SEEK_END) && (*bytes = ftell(*file)) > 0 &&
+           !fseek(*file, 0, SEEK_SET);
 }
 
 static void force_saved_block0(const char *root, const struct nrio_raw_info *info,
@@ -536,27 +530,66 @@ static void force_saved_block0(const char *root, const struct nrio_raw_info *inf
     if (!root) { puts("Need DSi SD or Slot-2 storage."); return; }
     const uint32_t pages = nrio_recovery_pages_per_block();
     if (pages != 64 && pages != 128) { puts("Unsupported erase geometry."); return; }
-    const int main = read_force_plane(root, "main.bin", pages, 0, PAGE);
-    const int spare = read_force_plane(root, "spare.bin", pages, PAGE, SPARE);
-    nrio_region_screen("Force restore block 0");
-    if (main < 0 || spare < 0) {
-        printf("Invalid image size or read.\n"
-               "main.bin: %lu bytes%s\nspare.bin: %lu bytes%s\nNo NAND changes made.\n",
-               (unsigned long)pages * PAGE, main < 0 ? " (bad)" : "",
-               (unsigned long)pages * SPARE, spare < 0 ? " (bad)" : "");
-        return;
+    FILE *main = NULL, *spare = NULL;
+    long main_bytes = 0, spare_bytes = 0;
+    uint8_t *records = NULL;
+    nrio_region_screen("Force restore boot region");
+    if (!open_force_plane(root, "main.bin", &main, &main_bytes) ||
+        !open_force_plane(root, "spare.bin", &spare, &spare_bytes)) {
+        puts("Could not open/read an image.\nNo NAND changes made.");
+        goto done;
     }
+    const uint32_t main_pages = main_bytes / PAGE;
+    const uint32_t span = nrio_force_restore_pages(pages, main_pages);
+    const bool has_spare = spare != NULL;
     if (!main && !spare) {
         puts("Put main.bin and/or spare.bin\nin nrioFiles/force-block0.\nNo NAND changes made.");
-        return;
+        goto done;
+    }
+    if (!span || (main && (!main_pages || main_bytes % PAGE)) ||
+        (spare && spare_bytes != (long)pages * SPARE) || span > info->sectors / (PAGE / SECTOR)) {
+        printf("Invalid image size.\nmain.bin: 128, 256 or 512 KiB\n"
+               "spare.bin: %lu bytes (block 0)\nNo NAND changes made.\n",
+               (unsigned long)pages * SPARE);
+        goto done;
     }
 
-    const unsigned planes = (main ? NRIO_FORCE_MAIN : 0) | (spare ? NRIO_FORCE_SPARE : 0);
-    printf("Replace: %s\nNAND %08lX, %lu pages\n", main && spare ? "main + spare" :
-           main ? "main only" : "spare only", (unsigned long)info->nand_id, (unsigned long)pages);
-    puts(main && spare ? "No current block data needed." : "Other data must be readable.");
+    records = malloc(span * (PAGE + SPARE));
+    if (!records) {
+        puts("Not enough memory to restore.\nNo NAND changes made.");
+        goto done;
+    }
+    bool read_ok = true;
+    for (uint32_t i = 0; i < span && read_ok; ++i) {
+        uint8_t *out = records + i * (PAGE + SPARE);
+        if (i < main_pages) read_ok = fread(out, 1, PAGE, main) == PAGE;
+        if (read_ok && has_spare && i < pages)
+            read_ok = fread(out + PAGE, 1, SPARE, spare) == SPARE;
+    }
+    if (main) {
+        if (fgetc(main) != EOF || ferror(main)) read_ok = false;
+        if (fclose(main)) read_ok = false;
+        main = NULL;
+    }
+    if (spare) {
+        if (fgetc(spare) != EOF || ferror(spare)) read_ok = false;
+        if (fclose(spare)) read_ok = false;
+        spare = NULL;
+    }
+    if (!read_ok) {
+        puts("Could not read complete images.\nNo NAND changes made.");
+        goto done;
+    }
+
+    printf("Replace: %s\n", main_pages && has_spare ? "main + spare" :
+           main_pages ? "main only" : "spare only");
+    if (main_pages) printf("Main: 000000-%06lX\n", (unsigned long)main_pages * PAGE - 1);
+    printf("Spare: %s\nErase blocks: %lu\n", has_spare ? "block 0 only" : "kept",
+           (unsigned long)(span / pages));
+    if (!has_spare || span > pages || main_pages < span)
+        puts("Other data must be readable.");
     puts("Image/cart match NOT checked.\nA wrong image can stop boot.");
-    if (!nrio_confirm_write()) return;
+    if (!nrio_confirm_write()) goto done;
 
     // Recheck only the hardware identity, not the contents or boot route.
     struct nrio_raw_info current;
@@ -564,19 +597,19 @@ static void force_saved_block0(const char *root, const struct nrio_raw_info *inf
         (session ? nrio_cold_recovery_open_force(session, &current, report) :
                    select_view(NRIO_RAW_SD_FORCE_BLOCK0, &current));
     if (!opened || current.nand_id != info->nand_id || current.sectors != info->sectors ||
-        nrio_recovery_pages_per_block() != pages ||
-        !nrio_recovery_bind_workspace(workspace, sizeof(workspace))) {
+        nrio_recovery_pages_per_block() != pages) {
         puts("Cart changed or no longer reads.\nNo NAND changes made.");
         nrio_cold_report_line(report, "Live NAND recheck failed.");
-        return;
+        goto done;
     }
 
-    nrio_cold_report_line(report, "Restore confirmed. Planes %u.", planes);
-    nrio_region_screen("Writing block 0");
+    nrio_cold_report_line(report, "Restore confirmed. Main pages %lu, spare %u, erase blocks %lu.",
+                          (unsigned long)main_pages, (unsigned)has_spare, (unsigned long)(span / pages));
+    nrio_region_screen("Writing boot region");
     puts("Erasing, writing and verifying.\nKeep the console powered on.");
-    if (nrio_recovery_force_block0(restore_image, pages * (PAGE + SPARE), planes)) {
-        puts("\nBlock 0 verified.\nRestart to test boot.");
-        nrio_cold_report_line(report, "Block 0 verified.");
+    if (nrio_recovery_force_block0(records, span * (PAGE + SPARE), main_pages, has_spare)) {
+        puts("\nRestore verified.\nRestart to test boot.");
+        nrio_cold_report_line(report, "Restore verified.");
     } else {
         struct nrio_raw_write_error error;
         nrio_recovery_get_write_error(&error);
@@ -591,6 +624,10 @@ static void force_saved_block0(const char *root, const struct nrio_raw_info *inf
             nrio_cold_report_line(report, "%s", detail);
         } else nrio_show_write_error();
     }
+done:
+    if (main) fclose(main);
+    if (spare) fclose(spare);
+    free(records);
 }
 
 void nrio_cold_restore_block0(const char *root, const struct nrio_cold_session *session,
