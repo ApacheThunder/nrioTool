@@ -17,6 +17,8 @@ Open **Utility Menu → Advanced NAND tools → uDisk setup**.
 | **XuluMenu NAND (recommended)** | Use XuluMenu as the hidden uDisk replacement on a supported layout. Put the normal `xulumenu.bin` in `nrioFiles` on independent storage. Don’t rename it to `xmenu.dat`. [XuluMenu 1.4.1 payload](https://github.com/ApacheThunder/XuluMenu/blob/7ceabcbc9331f84a8c4fcde38b6f60193405ee8a/XulumenuUpdator/NitroFS/xulumenu.bin) |
 | **Install custom uDisk** | Advanced option for a compatible compact, unpacked NRIO ROM up to 1 MiB. Put it at `nrioFiles/udisk-replacement.nds`. Read the confirmation to see whether it will use the secondary table or change the primary boot route on a verified direct-boot cart. |
 
+When replacing firmware through an existing secondary table, **Install custom uDisk** updates the ROM entries and keeps the rest of the table and its footer. The block backup and readback checks still apply.
+
 Stock install needs a recognized safe-mode route. If it says the cart
 boots firmware directly, [restore the compatible safe-mode route](safe-mode.md)
 first. On DSi, the stock updater also requires the recognized DSi

@@ -275,7 +275,8 @@ bool patch_udisk_block_snapshot(u32 page, u32 pages, u8 *records, const u8 *snap
     if ((pages != 64 && pages != 128) || page % pages || page > RUNTIME_END / PAGE_SIZE)
         return false;
     u32 address = page * PAGE_SIZE, erase_bytes = pages * PAGE_SIZE;
-    bool map = address == MAP && count == MAP_SIZE / SECTOR_SIZE;
+    bool map_prefix = address == MAP && count == 1;
+    bool map = address == MAP && (map_prefix || count == MAP_SIZE / SECTOR_SIZE);
     bool payload = address >= RUNTIME && address < RUNTIME_END &&
                    erase_bytes <= RUNTIME_END - address && count == erase_bytes / SECTOR_SIZE;
     if (!map && !payload) return false;
@@ -289,9 +290,12 @@ bool patch_udisk_block_snapshot(u32 page, u32 pages, u8 *records, const u8 *snap
         u8 *record = records + row * PAGE_RECORD_SIZE;
         const u8 *saved = snapshot + row * PAGE_RECORD_SIZE;
         if (!check_snapshot_page(page + row, record, saved, error)) return false;
-        if (row >= count / SECTORS_PER_PAGE) continue;
+        // A prefix-only map update still erases the whole NAND block.
+        if (map_prefix && row < 2 && record[PAGE_SIZE] != 0xff)
+            return fail_write(error, NRIO_RAW_WRITE_MARKER, page + row, record[PAGE_SIZE]);
 
-        for (u32 column = 0; column < SECTORS_PER_PAGE; ++column) {
+        for (u32 column = 0; column < SECTORS_PER_PAGE && row * SECTORS_PER_PAGE + column < count;
+             ++column) {
             const struct nrio_sector_patch *patch = patches + row * SECTORS_PER_PAGE + column;
             u8 *data = record + column * SECTOR_SIZE;
             u8 *spare = record + PAGE_SIZE + column * 16;

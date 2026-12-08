@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 enum { END = 0x140000, MAX_PAGES = END / PAGE_SIZE, STORAGE = MAX_PAGES * PAGE_RECORD_SIZE };
 static uint8_t flash[STORAGE], before[STORAGE], main_dump[END], workspace[NRIO_RAW_WORKSPACE_BYTES];
@@ -139,7 +140,7 @@ static unsigned next_region(const char *root)
 
 int main(int argc, char **argv)
 {
-    assert(argc == 6);
+    assert(argc == 6 || argc == 7);
     load_fixture(argv[5], blank_map, sizeof(blank_map));
     load_fixture(argv[4], stock, sizeof(stock));
     load_fixture(argv[1], main_dump, END);
@@ -245,6 +246,57 @@ int main(int argc, char **argv)
         assert(erases && erase_order[erases - 1] == 0 && flash[after_table] == 0x24);
         flash[after_table] = before[after_table];
         assert(!memcmp(flash, before, STORAGE));
+
+        if (argc == 7) {
+            reset(true, false);
+            assert(nrio_convert_direct_boot(argv[3], &info, snapshot_buffer, false));
+
+            // Model a board with a nonstandard tail and preserve both main
+            // and spare bytes when the full erase block is reconstructed.
+            const size_t map_start = 0x40000 / PAGE_SIZE * PAGE_RECORD_SIZE;
+            const size_t tail_start = 0x44000 / PAGE_SIZE * PAGE_RECORD_SIZE;
+            const size_t footer = 0x5f800 / PAGE_SIZE * PAGE_RECORD_SIZE + 0x7f8;
+            flash[map_start + 511] = 0x39;
+            flash[tail_start] = 0x52;
+            flash[tail_start + PAGE_SIZE + 12] = 0x8c;
+            flash[footer] = 2;
+            const uint32_t before_map_tail = nrio_update_crc32(UINT32_MAX,
+                flash + map_start + PAGE_RECORD_SIZE, pages * PAGE_RECORD_SIZE - PAGE_RECORD_SIZE);
+            char replacement[1024];
+            snprintf(replacement, sizeof(replacement), "%s/udisk-replacement.nds", argv[3]);
+            FILE *src = fopen(argv[6], "rb"), *dst = fopen(replacement, "wb");
+            assert(src && dst);
+            size_t n, replacement_size = 0;
+            while ((n = fread(sector, 1, sizeof(sector), src))) {
+                assert(fwrite(sector, 1, n, dst) == n);
+                replacement_size += n;
+            }
+            assert(!ferror(src) && !fclose(src) && !fclose(dst) && replacement_size == 0x79440);
+
+            erases = 0;
+            backup_ready = false;
+            const size_t marker = map_start + PAGE_RECORD_SIZE + PAGE_SIZE;
+            assert(flash[marker] == 0xff);
+            flash[marker] = 0;
+            nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+            assert(!backup_ready && !erases && flash[marker] == 0);
+            flash[marker] = 0xff;
+
+            allow_write = false;
+            nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+            assert(backup_ready && !erases); // Preflight reached confirmation.
+            allow_write = true;
+            nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+            assert(erases == (pages == 64 ? 5 : 3) && erase_order[erases - 1] == 0x40000);
+            assert(nrio_inspect_boot(0x40000, info.sectors).kind == NRIO_BOOT_COMPACT);
+            assert(word(flash + map_start + 32 * 4) == UINT32_MAX);
+            assert(word(flash + map_start + 48 * 4) == UINT32_MAX);
+            assert(flash[map_start + 511] == 0x39 && flash[footer] == 2);
+            assert(nrio_update_crc32(UINT32_MAX, flash + map_start + PAGE_RECORD_SIZE,
+                                     pages * PAGE_RECORD_SIZE - PAGE_RECORD_SIZE) == before_map_tail);
+            assert(unlink(replacement) == 0);
+        }
     }
     puts("Direct-boot conversion replay passed for both erase geometries.");
+    if (argc == 7) puts("Custom uDisk replace preserved the map tail for both erase geometries.");
 }

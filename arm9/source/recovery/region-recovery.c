@@ -1974,7 +1974,12 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
     uint32_t blocks = (chunks * UDISK_ALLOCATION_BYTES + block_sectors * SECTOR - 1) /
                       (block_sectors * SECTOR);
     uint32_t payload_sectors = blocks * block_sectors;
-    uint32_t map_sectors = (direct ? NRIO_RAW_TABLE_BYTES : UDISK_ALLOCATION_BYTES) / SECTOR;
+    // Up to 1 MiB of payload needs 64 entries plus the terminator. Keep
+    // the rest of an existing secondary table, including its footer.
+    _Static_assert((XULU_BYTES / MAP_BYTES + 1) * sizeof(uint32_t) <= SECTOR,
+                   "Custom uDisk entries and terminator must fit the first sector");
+    const uint32_t map_sectors = direct ? NRIO_RAW_TABLE_BYTES / SECTOR
+                               : seed_secondary ? UDISK_ALLOCATION_BYTES / SECTOR : 1;
     uint32_t end = UDISK_PAYLOAD_NAND_OFFSET + payload_sectors * SECTOR;
     if (!direct && !map_disjoint(NRIO_RAW_PRIMARY_TABLE, primary, info->sectors,
                                   UDISK_PAYLOAD_NAND_OFFSET, end)) {
@@ -2028,16 +2033,16 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
         puts("Secondary table area not blank.");
         goto done;
     }
-    if (!direct) {
-        /* Preserve unrelated data outside the boot table; reject unexpected
-           data that would be lost in the standard writer's map window. */
-        for (uint32_t i = NRIO_RAW_TABLE_BYTES; i < UDISK_ALLOCATION_BYTES; ++i) {
-            uint8_t tail = before[i];
-            if (tail != 0xff && tail != map[i]) {
-                puts("Secondary map tail differs.\nNo changes made.");
-                goto done;
-            }
-        }
+    if (!direct && !seed_secondary) {
+        // Replace the active entries and the first unused entry. The block
+        // rewrite preserves all other main/spare records from the snapshot.
+        const uint32_t per_allocation = UDISK_ALLOCATION_BYTES / MAP_BYTES;
+        const uint32_t old_entries = (old_chunks + per_allocation - 1) /
+                                     per_allocation * per_allocation;
+        const uint32_t new_entries = chunks * per_allocation;
+        const uint32_t entries = old_entries > new_entries ? old_entries : new_entries;
+        size_t changed_bytes = (entries + 1) * sizeof(uint32_t);
+        memcpy(map + changed_bytes, before + changed_bytes, SECTOR - changed_bytes);
     }
     patches = malloc((payload_sectors + map_sectors) * sizeof(*patches));
     if (!patches) goto done;
@@ -2050,7 +2055,7 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
     const char *warning = direct
         ? "No secondary table is available.\nPrimary 0x8000 will boot uDisk."
         : seed_secondary ? "Install missing uDisk table\nat secondary 0x40000."
-                         : "Secondary 0x40000 will boot\nthe supplied uDisk ROM.";
+                         : "Secondary 0x40000 will boot\nthe supplied uDisk ROM.\nOther map bytes are kept.";
     run_plan(root, info, snapshot, patches, payload_sectors + map_sectors, title,
              false, buffer, NULL, &input, warning, PLAN_WRITE);
 done:
