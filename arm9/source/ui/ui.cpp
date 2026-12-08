@@ -146,6 +146,42 @@ void MenuCanvasShade(unsigned x, unsigned y, unsigned w, unsigned h) {
 	}
 }
 
+static void MenuCanvasWriteRow(unsigned y, const char *text) {
+	unsigned len = 0;
+	while (len < 30 && text[len]) ++len;
+	const unsigned first = (32 - len) / 2;
+	volatile u16 *row = btConsole.fontBgMap + y / 8 * btConsole.consoleWidth;
+	for (unsigned col = 0; col < 32; ++col) {
+		const char c = col >= first && col - first < len ? text[col - first] : ' ';
+		row[col] = btConsole.fontCurPal | (u16)(c + btConsole.fontCharOffset - btConsole.font.asciiOffset);
+	}
+}
+
+static char pendingProgress[31];
+static unsigned progressY;
+static volatile bool progressQueued;
+
+void MenuProgressQueue(unsigned y, const char *text) {
+	if (y < MENU_CONSOLE_TOP * 8 || y >= 192) return;
+	const unsigned len = strnlen(text, sizeof(pendingProgress) - 1);
+	const int irq = enterCriticalSection();
+	memcpy(pendingProgress, text, len);
+	pendingProgress[len] = 0;
+	progressY = y;
+	progressQueued = true;
+	leaveCriticalSection(irq);
+}
+
+void MenuProgressCancel(void) {
+	progressQueued = false;
+}
+
+void MenuProgressVBlank(void) {
+	if (!progressQueued) return;
+	MenuCanvasWriteRow(progressY, pendingProgress);
+	progressQueued = false;
+}
+
 void consoleClearTop(bool KeepTopSelected) {
 	SelectTopConsole();
 	consoleClear();

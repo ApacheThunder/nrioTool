@@ -10,6 +10,7 @@
 #include "udisk-upgrade-check.h"
 #include "udisk/format-native.h"
 #include "udisk/runtime.h"
+#include "ui/ui.h"
 
 static const char *const stages[] = {
     [UDISK_FORMAT_CHECK] = "Preflight",
@@ -53,10 +54,12 @@ static void format_progress(void *context, enum udisk_native_format_stage stage,
                             uint32_t done, uint32_t total)
 {
     FILE *log = context;
-    consoleClear();
-    puts(stages[stage]);
-    if (total) printf("Block %lu of %lu\n", (unsigned long)done, (unsigned long)total);
-    if (stage != UDISK_FORMAT_COMPLETE) puts("\nDo not turn off the console.");
+    char count[31];
+    if (total) snprintf(count, sizeof(count), "%s %lu/%lu",
+                        stage == UDISK_FORMAT_TEST ? "Testing" : "Erasing",
+                        (unsigned long)done, (unsigned long)total);
+    else snprintf(count, sizeof(count), "%.30s", stages[stage]);
+    MenuProgressQueue(88, count);
     if (log) {
         fprintf(log, "%s %lu/%lu\n", stages[stage], (unsigned long)done, (unsigned long)total);
         fflush(log);
@@ -187,9 +190,16 @@ static void run_format(const char *root, bool full, bool aligned32)
     const struct udisk_native_format_io io = {log, read_page, erase_block, program_page, format_progress};
     struct udisk_native_format_report result;
     uint32_t data_lba = 0;
+    consoleClear();
+    WorkspaceAt(8, 40);
+    puts(full ? "Full Format in progress" : "Quick Format in progress");
+    WorkspaceAt(8, 136);
+    puts("Do not turn off the console.");
     bool ok = aligned32 ? udisk_native_aligned_32k_format(&io, info.sectors, plan.pages, &result, &data_lba)
               : full ? udisk_native_full_format(&io, info.sectors, plan.pages, &result)
                    : udisk_native_quick_format(&io, info.sectors, plan.pages, &result);
+    MenuProgressCancel();
+    consoleClear();
     const unsigned fat_bits = aligned32 && ok ? udisk_aligned_32k_fat_bits(result.sectors, data_lba) : 0;
     if (ok) {
         printf("FAT sectors %lu\nSkipped blocks %lu\n", (unsigned long)result.sectors,

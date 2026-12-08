@@ -589,20 +589,23 @@ void DoImageDump() {
 	}
 }
 
-// The 32-column console can wrap twice if a line fills the last column.
+static void PrintPickerLabel(const char *label, unsigned y, unsigned limit);
+
 static void DrawNandDumpScreen(const char *title, const char *detail,
                                const char *line2 = nullptr, const char *line3 = nullptr,
                                const char *buttons = nullptr) {
-	SelectBotConsole();
-	consoleClear();
-	printf("%.30s\n\n", title);
-	const char *lines[] = {detail, line2, line3};
-	for (const char *line : lines) {
-		if (line) printf("%.30s\n", line);
+	MenuCanvasBegin();
+	MenuCanvasShade(8, 12, 240, 18);
+	PrintPickerLabel(title, 16, 28);
+	if (detail || line2 || line3) {
+		MenuCanvasShade(8, 56, 240, 80);
+		const char *lines[] = {detail, line2, line3};
+		for (unsigned i = 0; i < 3; ++i)
+			if (lines[i]) PrintPickerLabel(lines[i], 72 + 16 * i, 30);
 	}
 	if (buttons) {
-		printf("\x1b[%d;0f", MENU_CONTROLS_ROW - BottomConsoleRow() - 2);
-		nrio_button_legend(buttons, nullptr);
+		MenuCanvasShade(8, 166, 240, 26);
+		PrintPickerLabel(buttons, 176, 28);
 	}
 }
 
@@ -620,7 +623,6 @@ struct NandDumpSession {
 	FILE *file;
 	u32 sectors;
 	u32 progressInterval;
-	const char *progressTitle;
 };
 
 static bool NandDumpContinue(u32 done, void *context) {
@@ -631,13 +633,14 @@ static bool NandDumpContinue(u32 done, void *context) {
 		char progress[32];
 		snprintf(progress, sizeof(progress), "%lu / %lu sectors",
 		         (unsigned long)done, (unsigned long)session.sectors);
-		DrawNandDumpScreen(session.progressTitle,
-		                   progress, nullptr, nullptr, "B Cancel");
+		MenuProgressQueue(88, progress);
 	}
 	return true;
 }
 
 static void DoTestDump(NandDumpMode mode) {
+	// Restore the art before returning to any menu, including on cancel.
+	struct RestoreCanvas { ~RestoreCanvas() { MenuCanvasEnd(); } } restoreCanvas;
 	const bool full = mode == NandDumpMode::Full;
 	const bool map = mode == NandDumpMode::UdiskMap;
 	const bool sdOnly = full || map;
@@ -711,8 +714,10 @@ static void DoTestDump(NandDumpMode mode) {
 		NandDumpError("Could not create dump file.");
 		return;
 	}
-	NandDumpSession session{dest, sectors, full ? 2048u : 64u,
-	    map ? "Dumping uDisk map area" : full ? "Dumping full NAND" : "Dumping quick NAND sample"};
+	DrawNandDumpScreen(map ? "Dumping uDisk map area" : full ? "Dumping full NAND" :
+	                   "Dumping quick NAND sample", "Reading NAND sectors...",
+	                   "Starting...", nullptr, "B Cancel");
+	NandDumpSession session{dest, sectors, full ? 2048u : 64u};
 	const nrio_dump_ops ops{
 		NandDumpContinue,
 		[](u32 lba, u32 count, void *data, void *) {
@@ -728,6 +733,7 @@ static void DoTestDump(NandDumpMode mode) {
 	u32 done;
 	// Keep the existing single-sector read/write cadence for a same-cart quick dump.
 	const auto result = nrio_stream_nand_dump(firstSector, sectors, sdOnly ? chunkSectors : 1, buffer, &ops, &done);
+	MenuProgressCancel();
 	const bool closed = fclose(dest) == 0;
 	nrio_recovery_shutdown();
 	const bool changed = !nrio_slot1_allowed();
@@ -1504,6 +1510,7 @@ static MenuAction MainMenu() {
 
 void vblankHandler (void) {
 	nrio_slot1_watch_vblank();
+	MenuProgressVBlank();
 	if (UpdateProgressText) {
 		if (TopSelected) {
 			SelectBotConsole();

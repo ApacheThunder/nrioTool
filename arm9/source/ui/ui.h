@@ -28,6 +28,10 @@ void BrowserHelpEnd(void);
 void MenuCanvasBegin(void);
 void MenuCanvasEnd(void);
 void MenuCanvasShade(unsigned x, unsigned y, unsigned w, unsigned h);
+/* Publish a centered status row on VBlank, without blocking I/O. */
+void MenuProgressQueue(unsigned y, const char *text);
+void MenuProgressCancel(void);
+void MenuProgressVBlank(void);
 void consoleClearTop(bool KeepTopSelected);
 
 void PrintToTop(const char* Message, int data, bool clearScreen);

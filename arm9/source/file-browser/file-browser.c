@@ -437,15 +437,23 @@ static bool progress(void *context, bool verify, uint64_t done, uint64_t total)
     if (!done || (unsigned)verify != p->phase)
         BrowserHelp(verify ? "Verifying files" : "Copying files", "Hold B to stop the batch",
                     NULL, NULL, "Current file", p->name);
+    if (!done || (unsigned)verify != p->phase) {
+        MenuProgressCancel();
+        consoleClear();
+        printf("File %u of %u  %s\n\n%s\n", p->file, p->count,
+               verify ? "Verifying" : "Copying", display(p->name, 30));
+        WorkspaceAt(8, 160);
+        nrio_button_legend("B Stop batch", NULL);
+    }
     if (!done || percent != p->last || (unsigned)verify != p->phase) {
         p->last = percent;
         p->phase = verify;
-        consoleClear();
-        printf("File %u of %u  %s\n\n%s\n\n%3u%% [", p->file, p->count,
-               verify ? "Verifying" : "Copying", display(p->name, 31), percent);
-        for (unsigned i = 0; i < 20; ++i) putchar(i < percent / 5 ? '#' : '.');
-        puts("]\n");
-        nrio_button_legend("B Stop batch", NULL);
+        char bar[28];
+        int n = snprintf(bar, sizeof(bar), "%3u%% [", percent);
+        for (unsigned i = 0; i < 20; ++i) bar[n++] = i < percent / 5 ? '#' : '.';
+        bar[n++] = ']';
+        bar[n] = 0;
+        MenuProgressQueue(88, bar);
     }
     scanKeys();
     return !(keysHeld() & KEY_B);
@@ -599,6 +607,7 @@ static bool paste(const struct volume *volumes, unsigned count, unsigned volume,
         if (!progress(&status, false, 0, 1)) { stopped = true; break; }
         enum nrio_file_result result = nrio_file_transfer(source, dest, clip->mode == CUTTING,
                                                          replace, progress, &status);
+        MenuProgressCancel();
         if (result == NRIO_FILE_CANCELLED) { stopped = true; break; }
         if (result == NRIO_FILE_OK || result == NRIO_FILE_SOURCE_KEPT || result == NRIO_FILE_OLD_KEPT) {
             if (result == NRIO_FILE_SOURCE_KEPT) {
@@ -621,6 +630,7 @@ static bool paste(const struct volume *volumes, unsigned count, unsigned volume,
             }
         }
     }
+    MenuProgressCancel();
     char summary[160];
     snprintf(summary, sizeof(summary),
              "%s\n\nCompleted: %u of %u\nSkipped:   %u\nFailed:    %u\nWarnings:  %u\nStill queued: %u",
@@ -691,6 +701,7 @@ static bool paste_folder(const char *dir, const char *label, struct clipboard *c
     struct transfer_status status = {0, stats.files, 0, 0, name};
     result = nrio_folder_copy(source, dest, &stats, folder_poll,
                               folder_next_file, folder_progress, &status);
+    MenuProgressCancel();
     if (result == NRIO_FOLDER_OVERLAP) {
         message("Can't copy a folder onto\nitself or into its own tree.");
         return false;
