@@ -41,6 +41,22 @@ before bypassing. To undo it, use a matching pre-bypass block-0 backup
 if it still describes the cart’s layout, or reinstall the compatible
 safe-mode ROM on a supported layout. [Block-0 restore instructions](recover-a-bricked-cart.md#restore-block-0-from-a-backup)
 
+## Repair unstable boot padding
+
+If preflight reports that the main bytes of page `0xF` changed between reads, try
+**Advanced NAND tools → Repair boot padding** before retrying the original
+operation. This works on the recognized DSGBA layout with a readable
+direct-boot or safe-mode route. It checks that the target spare bytes
+are blank on repeated reads, verifies the rest of block 0 against the
+original snapshot again after confirmation, and
+requires a verified backup on SD or Slot-2 storage before confirming.
+
+This erases and rewrites physical block 0, leaving only the main bytes at
+`0x7800–0x7FFF` erased. It does not clear the rest of the padding region
+or change the banner, boot tables, or spare bytes. All pages must pass
+readback, including the erased page. Use the regular recovery options if
+another page is unstable or the layout is not recognized.
+
 ## If the write check stops
 
 - **Safe area contains other data** means the tool could not verify a usable layout for the requested ROM. Don’t force it or intentionally brick the cart. Keep the report, exact message, and backup.

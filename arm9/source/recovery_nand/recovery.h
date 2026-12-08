@@ -12,6 +12,7 @@
 #define NRIO_RAW_TABLE_BYTES UINT32_C(0x4000)
 #define NRIO_RAW_SHARED_SPARE_BYTES UINT32_C(512)
 #define NRIO_RAW_PADDING_PAGE UINT32_C(0xE)
+#define NRIO_RAW_BOOT_TAIL_PAGE UINT32_C(0xF)
 
 struct nrio_raw_info {
     uint32_t sectors;
@@ -144,6 +145,9 @@ bool nrio_recovery_patch_udisk_snapshot(uint32_t lba, const void *snapshot,
 bool patch_udisk_block_snapshot(uint32_t page, uint32_t pages, uint8_t *records,
                                 const uint8_t *snapshot, const struct nrio_sector_patch *patches,
                                 uint32_t count, bool install, struct nrio_raw_write_error *error);
+bool nrio_recovery_repair_boot_tail(const void *snapshot, bool install, bool *needed);
+bool repair_boot_tail(uint32_t pages, uint8_t *records, const uint8_t *snapshot,
+                      bool install, bool *needed, struct nrio_raw_write_error *error);
 bool read_block_snapshot(uint32_t page, uint32_t pages, uint8_t *records,
                          struct nrio_raw_write_error *error);
 bool patch_block_snapshot(uint32_t page, uint32_t pages, uint8_t *records, const uint8_t *snapshot,

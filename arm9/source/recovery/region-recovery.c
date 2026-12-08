@@ -675,6 +675,18 @@ struct nrio_boot_rom nrio_inspect_primary_route(uint32_t sectors)
     return rom;
 }
 
+bool nrio_boot_tail_layout(const uint8_t *header, struct nrio_boot_rom boot)
+{
+    if (memcmp(header, "DSGBA PA", 8) || memcmp(header + 0xc, "DSGB", 4) ||
+        word(header + 0x20) != 0x4000 || word(header + 0x2c) != 0x4000 ||
+        word(header + 0x30) != 0x8800 || word(header + 0x3c) != 0x40 ||
+        word(header + 0x68) != 0x8038)
+        return false;
+    const bool safe = boot.kind == NRIO_BOOT_STOCK || boot.kind == NRIO_BOOT_PATCHED;
+    return safe ? boot.address == 0x20000 :
+                  boot.address == NRIO_RAW_SECONDARY_TABLE && recognized_map(boot);
+}
+
 static bool map_disjoint(uint32_t table, struct nrio_boot_rom rom, uint32_t sectors,
                          uint32_t lo, uint32_t hi)
 {

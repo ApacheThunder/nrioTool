@@ -27,6 +27,7 @@ that the failed FTP replacement had left on SD.
 
 - **The cart white-screened just after changing its banner.** Try [Restore banner ARM7](#recover-after-a-banner-write) if the report or history points to the old banner writer.
 - **Block 0 was damaged and you have a pre-fault backup from this cart.** Use [Restore block 0](#restore-block-0-from-a-backup).
+- **A read-only check reports unstable main bytes at page `0xF`.** Try [Repair boot padding](safe-mode.md#repair-unstable-boot-padding) before using a force restore.
 - **Block 0 is damaged and you have a raw image, but the normal restore cannot validate the cart.** Use [Force restore boot region](#force-restore-boot-region) only if you know the image is suitable.
 - **Safe mode starts but its next boot step fails, or the same cart boots on DS Lite but not on DSi.** Check the [safe-mode and uDisk routes](safe-mode.md) before restoring block 0 or formatting.
 - **The filesystem mounts but the menu is missing.** [Set up the menu files](update-and-format.md#fix-missing-menu-files). A boot-block restore won’t install them.

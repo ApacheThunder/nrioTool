@@ -25,6 +25,7 @@ struct nrio_boot_rom {
 
 struct nrio_boot_rom nrio_inspect_boot(uint32_t table, uint32_t sectors);
 struct nrio_boot_rom nrio_inspect_primary_route(uint32_t sectors);
+bool nrio_boot_tail_layout(const uint8_t *header, struct nrio_boot_rom boot);
 struct nrio_safe_mode_identity {
     uint32_t arm9_crc;
     uint16_t usb_pid, other_pid;

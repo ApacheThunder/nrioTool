@@ -233,6 +233,12 @@ bool nrio_recovery_read_snapshot(uint32_t lba, void *snapshot, uint32_t bytes)
            read_block_snapshot(lba / SECTORS_PER_PAGE, geometry.pages_per_block, snapshot, &write_error);
 }
 
+bool nrio_recovery_repair_boot_tail(const void *snapshot, bool install, bool *needed)
+{
+    return valid_block(0) && repair_boot_tail(geometry.pages_per_block, workspace,
+                                             snapshot, install, needed, &write_error);
+}
+
 bool nrio_recovery_patch_snapshot(uint32_t lba, const void *snapshot,
                                   const struct nrio_sector_patch *patches, uint32_t count,
                                   bool install, bool leave_padding_erased)

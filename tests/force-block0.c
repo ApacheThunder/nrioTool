@@ -85,10 +85,52 @@ static void check_restore(u32 main_pages, bool spare)
     }
 }
 
+static void check_boot_padding(void)
+{
+    const uint32_t tail = NRIO_RAW_BOOT_TAIL_PAGE * PAGE_RECORD_SIZE;
+    struct nrio_raw_write_error error = {0};
+    bool needed;
+    reset();
+    memset(flash + tail + PAGE_SIZE, 0xff, SPARE_SIZE);
+    memcpy(workspace, flash, sizeof(workspace));
+
+    // The dump and current read disagree on the target's main bytes.
+    flash[tail + 0x30] ^= 4;
+    static uint8_t staged[NRIO_RAW_WORKSPACE_BYTES];
+    assert(repair_boot_tail(pages, staged, workspace, false, &needed, &error));
+    assert(needed && !erases);
+    assert(repair_boot_tail(pages, staged, workspace, true, &needed, &error));
+    assert(needed && erases == 1 && erased_pages[0] == 0);
+    assert(!memcmp(flash, workspace, tail));
+    for (uint32_t i = 0; i < PAGE_RECORD_SIZE; ++i) assert(flash[tail + i] == 0xff);
+    assert(!memcmp(flash + tail + PAGE_RECORD_SIZE, workspace + tail + PAGE_RECORD_SIZE,
+                   sizeof(workspace) - tail - PAGE_RECORD_SIZE));
+
+    memcpy(workspace, flash, sizeof(workspace));
+    erases = 0;
+    assert(repair_boot_tail(pages, staged, workspace, true, &needed, &error));
+    assert(!needed && !erases);
+
+    flash[tail + PAGE_SIZE] = 0xfe;
+    assert(!repair_boot_tail(pages, staged, workspace, true, &needed, &error));
+    assert(error.stage == NRIO_RAW_WRITE_MARKER && error.page == NRIO_RAW_BOOT_TAIL_PAGE && !erases);
+    flash[tail + PAGE_SIZE] = 0xff;
+    flash[tail] = 0x42;
+    flash[(NRIO_RAW_BOOT_TAIL_PAGE-1) * PAGE_RECORD_SIZE] ^= 1;
+    assert(!repair_boot_tail(pages, staged, workspace, true, &needed, &error));
+    assert(error.stage == NRIO_RAW_WRITE_SNAPSHOT_READBACK && !erases);
+
+    flash[(NRIO_RAW_BOOT_TAIL_PAGE-1) * PAGE_RECORD_SIZE] ^= 1;
+    bad_readback = NRIO_RAW_BOOT_TAIL_PAGE;
+    assert(!repair_boot_tail(pages, staged, workspace, true, &needed, &error));
+    assert(error.stage == NRIO_RAW_WRITE_VERIFY_DATA && erases == 1);
+}
+
 int main(void)
 {
     for (size_t i = 0; i < sizeof(old); ++i) old[i] = 0x30 + (i % 61);
     for (pages = 64; pages <= 128; pages *= 2) {
+        check_boot_padding();
         check_restore(0, true);
         for (u32 count = 64; count <= 256; count *= 2) {
             check_restore(count, false);
@@ -111,5 +153,5 @@ int main(void)
         assert(erases == 1 && error.stage == NRIO_RAW_WRITE_VERIFY_DATA && error.page == 255);
         assert(!memcmp(flash, old, (256 - pages) * PAGE_RECORD_SIZE));
     }
-    puts("Force restore size, preservation, ordering and failure tests passed.");
+    puts("Force restore and boot padding preservation and failure tests passed.");
 }

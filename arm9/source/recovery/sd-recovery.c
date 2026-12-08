@@ -169,6 +169,55 @@ static bool save_snapshot_block0(const char *root, const struct nrio_raw_info *i
     return save_backup_impl(root, false, info, records);
 }
 
+static void repair_boot_padding(const char *root, const struct nrio_raw_info *info)
+{
+    nrio_region_screen("Repair boot padding");
+    if (!root) {
+        puts("Need DSi SD or Slot-2 storage.\nNo NAND changes made.");
+        return;
+    }
+    if (!nrio_recovery_read_snapshot(0, restore_image, info->workspace_bytes)) {
+        nrio_show_write_error();
+        return;
+    }
+    if (memcmp(restore_image, "gao", 4) ||
+        !nrio_boot_tail_layout(restore_image + 0x400, nrio_inspect_primary_route(info->sectors))) {
+        puts("Unrecognized boot layout.\nNo NAND changes made.");
+        return;
+    }
+    bool needed;
+    if (!nrio_recovery_repair_boot_tail(restore_image, false, &needed)) {
+        puts("Stopped before erase.");
+        nrio_show_write_error();
+        return;
+    }
+    if (!needed) {
+        puts("Page 0xF already reads as FF.\nNo NAND changes made.");
+        return;
+    }
+    if (!save_snapshot_block0(root, info, restore_image)) {
+        puts("Could not verify block-0 backup.\nNo NAND changes made.");
+        return;
+    }
+    puts("Erase main bytes 0x7800-0x7FFF.\nKeep all spare bytes and other\nmain bytes in block 0.");
+    if (!nrio_confirm_write()) return;
+    struct nrio_raw_info after;
+    const uint32_t pages = nrio_recovery_pages_per_block();
+    if (!select_view(NRIO_RAW_SD_REGION_INSTALL, &after) ||
+        after.nand_id != info->nand_id || after.sectors != info->sectors ||
+        nrio_recovery_pages_per_block() != pages ||
+        !nrio_recovery_bind_workspace(workspace, sizeof(workspace))) {
+        puts("Cart changed or reads failed.\nNo NAND changes made.");
+        return;
+    }
+    nrio_region_screen("Rewriting block 0");
+    puts("Do not turn off the console.");
+    if (nrio_recovery_repair_boot_tail(restore_image, true, &needed))
+        puts(needed ? "Block 0 verified.\nRetry the original operation." : "Page no longer needs repair.");
+    else
+        nrio_show_write_error();
+}
+
 static int next_backup(const bool available[BACKUP_LIMIT], int index, int direction)
 {
     for (unsigned i = 0; i < BACKUP_LIMIT; ++i) {
@@ -921,7 +970,7 @@ void nrioTool_sd_recovery(int action, const char *root)
     if (action == 2) mode = NRIO_RAW_MAIN_READ;
     if (action == 4 || action == 12) mode = NRIO_RAW_SD_BLOCK0_RESTORE;
     if (action == 13) mode = NRIO_RAW_SD_FORCE_BLOCK0;
-    if (action >= 6 && action <= 11) mode = NRIO_RAW_SD_REGION_INSTALL;
+    if ((action >= 6 && action <= 11) || action == 15) mode = NRIO_RAW_SD_REGION_INSTALL;
     if (!select_view(mode, &info)) {
         uint32_t id;
         enum nrio_cart_probe_state probe = nrio_cart_probe_result(&id);
@@ -939,6 +988,8 @@ void nrioTool_sd_recovery(int action, const char *root)
         puts("Could not reserve the erase buffer.");
     } else if (action == 13) {
         force_saved_block0(root, &info, NULL, NULL);
+    } else if (action == 15) {
+        repair_boot_padding(root, &info);
     } else if (action == 12) {
         patch_main_marker(root, &info);
     } else if (action == 11) {

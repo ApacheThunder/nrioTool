@@ -174,6 +174,36 @@ static bool check_snapshot_page(u32 page, u8 *record, const u8 *expected,
     return fail_write(error, NRIO_RAW_WRITE_SNAPSHOT_READBACK, page, mismatch);
 }
 
+/* Only the final padding page's main bytes may be unstable. Verify all
+   other records against the backup before erase, then verify everything,
+   including the erased page, after programming. */
+bool repair_boot_tail(uint32_t pages, uint8_t *records, const uint8_t *snapshot,
+                      bool install, bool *needed, struct nrio_raw_write_error *error)
+{
+    if (!needed || !records || !snapshot || records == snapshot || (pages != 64 && pages != 128))
+        return false;
+    *needed = false;
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        if (!read_block_snapshot(0, pages, records, error)) return false;
+        for (uint32_t page = 0; page < pages; ++page) {
+            uint8_t *live = records + page * PAGE_RECORD_SIZE;
+            const uint8_t *saved = snapshot + page * PAGE_RECORD_SIZE;
+            if (page == NRIO_RAW_BOOT_TAIL_PAGE) {
+                if (!erased_bytes(live + PAGE_SIZE, SPARE_SIZE) ||
+                    !erased_bytes(saved + PAGE_SIZE, SPARE_SIZE))
+                    return fail_write(error, NRIO_RAW_WRITE_MARKER, page, PAGE_SIZE);
+                *needed |= !erased_bytes(saved, PAGE_SIZE) || !erased_bytes(live, PAGE_SIZE);
+            } else if (!check_snapshot_page(page, live, saved, error)) {
+                return false;
+            }
+        }
+    }
+    if (!install || !*needed) return true;
+    uint8_t *tail = records + NRIO_RAW_BOOT_TAIL_PAGE * PAGE_RECORD_SIZE;
+    for (uint32_t i = 0; i < PAGE_SIZE; ++i) tail[i] = 0xff;
+    return program_and_verify_block(0, pages, records, false, error);
+}
+
 bool patch_block_snapshot(u32 page, u32 pages, u8 *records, const u8 *snapshot,
                           const struct nrio_sector_patch *patches, u32 count, bool install,
                           bool leave_padding_erased, struct nrio_raw_write_error *error)
