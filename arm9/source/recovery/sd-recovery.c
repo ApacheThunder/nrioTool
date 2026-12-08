@@ -279,19 +279,57 @@ enum backup_result {
     BACKUP_MAIN_CRC, BACKUP_SPARE_CRC, BACKUP_BOTH_CRC,
 };
 
+static bool read_backup_manifest(const char *root, int index, struct backup_info *info)
+{
+    char path[56];
+    snprintf(path, sizeof(path), "%s/block0-%03d/backup.info", root, index);
+    FILE *file = fopen(path, "rb");
+    if (!file) return false;
+    bool ok = fread(info, 1, sizeof(*info), file) == sizeof(*info) &&
+              fgetc(file) == EOF && !ferror(file);
+    if (fclose(file)) ok = false;
+    return ok && !memcmp(info->tag, backup_tag, sizeof(info->tag)) &&
+           (info->pages == 64 || info->pages == 128);
+}
+
+static const char *backup_route_label(uint32_t address)
+{
+    switch (address) {
+        case 0x20000: return "safe area";
+        case 0x40000: return "direct ROM area";
+        case 0x80000: return "firmware area";
+        case UINT32_MAX: return "erased";
+        default: return "other/unknown";
+    }
+}
+
+static void show_restore_identity(const struct nrio_raw_info *live, const struct backup_info *backup,
+                                  const uint8_t *records, bool has_main)
+{
+    uint8_t sector[SECTOR];
+    printf("Live  %08lX (%lu pages)\n", (unsigned long)live->nand_id,
+           (unsigned long)nrio_recovery_pages_per_block());
+    if (backup)
+        printf("Image %08lX (%lu pages)\n", (unsigned long)backup->nand_id, (unsigned long)backup->pages);
+    else if (has_main) puts("Image ID unknown (raw file).");
+    if (has_main) {
+        const uint32_t table_page = NRIO_RAW_PRIMARY_TABLE / PAGE;
+        uint32_t address = word(records + table_page * (PAGE + SPARE));
+        printf("Image map: %08lX\n%s\n", (unsigned long)address, backup_route_label(address));
+    }
+    if (nrio_recovery_read(NRIO_RAW_PRIMARY_TABLE / SECTOR, 1, sector))
+        printf("Live map:  %08lX\n", (unsigned long)word(sector));
+    else puts("Live map unreadable.");
+}
+
 static enum backup_result load_backup_image(const char *root, int index, const struct nrio_raw_info *live, uint32_t *bytes,
-                              uint8_t anchors[2][SECTOR])
+                              uint8_t anchors[2][SECTOR], struct backup_info *manifest)
 {
     char path[56];
     struct backup_info info;
-    snprintf(path, sizeof(path), "%s/block0-%03d/backup.info", root, index);
-    FILE *file = fopen(path, "rb");
-    if (!file) return BACKUP_MANIFEST_INVALID;
-    bool ok = fread(&info, 1, sizeof(info), file) == sizeof(info) &&
-        fgetc(file) == EOF && !ferror(file);
-    fclose(file);
-    if (!ok || memcmp(info.tag, backup_tag, sizeof(info.tag)) ||
-        (info.pages != 64 && info.pages != 128)) return BACKUP_MANIFEST_INVALID;
+    if (!read_backup_manifest(root, index, &info)) return BACKUP_MANIFEST_INVALID;
+    if (manifest) *manifest = info;
+    bool ok;
 
     snprintf(path, sizeof(path), "%s/block0-%03d/main.bin", root, index);
     FILE *main = fopen(path, "rb");
@@ -540,10 +578,19 @@ static void restore_saved_block0(const char *root, const struct nrio_raw_info *i
     if (index < 0) return;
     uint32_t bytes;
     uint8_t anchors[2][SECTOR];
-    if (load_backup_image(root, index, info, &bytes, anchors) != BACKUP_VALID) {
-        puts("Backup integrity or cart\nmatch check failed.");
+    struct backup_info manifest;
+    enum backup_result result = load_backup_image(root, index, info, &bytes, anchors, &manifest);
+    nrio_region_screen("Review block-0 restore");
+    if (result != BACKUP_MANIFEST_INVALID)
+        show_restore_identity(info, &manifest, restore_image,
+                              result == BACKUP_VALID || result == BACKUP_CART_MISMATCH);
+    if (result != BACKUP_VALID) {
+        puts(result == BACKUP_CART_MISMATCH ? "ID, geometry or anchors differ." :
+                                               "Backup integrity check failed.");
+        puts("No NAND changes made.");
         return;
     }
+    puts("Image CRCs and anchors match.");
     if (!nrio_recovery_prepare_block0_restore(restore_image, bytes)) {
         puts("Could not stage the restore.");
         nrio_show_write_error();
@@ -639,6 +686,7 @@ static void force_saved_block0(const char *root, const struct nrio_raw_info *inf
         goto done;
     }
 
+    show_restore_identity(info, NULL, records, main_pages != 0);
     printf("Replace: %s\n", main_pages && has_spare ? "main + spare" :
            main_pages ? "main only" : "spare only");
     if (main_pages) printf("Main: 000000-%06lX\n", (unsigned long)main_pages * PAGE - 1);
@@ -723,7 +771,7 @@ static void check_cart(const char *root)
                 "CRCs pass. Cart anchors differ.", "Bad file size or read failed.",
                 "Main CRC mismatch.", "Spare CRC mismatch.", "Both CRCs mismatch.",
             };
-            enum backup_result result = load_backup_image(root, index, &info, &length, anchors);
+            enum backup_result result = load_backup_image(root, index, &info, &length, anchors, NULL);
             consoleClear();
             printf("block0-%03d\n\n%s\n\nPress A to return.\n", index, summary[result]);
         }
@@ -744,7 +792,7 @@ static bool compare_reference(void *context, const struct nrio_raw_info *info, u
         uint8_t anchors[2][SECTOR];
         state->checked = true;
         state->id = info->nand_id;
-        state->valid = load_backup_image(state->root, state->index, info, &length, anchors) == BACKUP_VALID;
+        state->valid = load_backup_image(state->root, state->index, info, &length, anchors, NULL) == BACKUP_VALID;
     }
     if (!state->valid || state->id != info->nand_id || page >= nrio_recovery_pages_per_block()) return false;
     const uint8_t *saved = restore_image + page * (PAGE + SPARE);
@@ -787,7 +835,7 @@ static bool capture_spare_comparison(const char *directory, struct nrio_rom_spar
     uint32_t length;
     uint8_t anchors[2][SECTOR];
     if (!select_view(NRIO_RAW_MAIN_READ, &info) ||
-        load_backup_image(directory, 0, &info, &length, anchors) != BACKUP_VALID)
+        load_backup_image(directory, 0, &info, &length, anchors, NULL) != BACKUP_VALID)
         return false;
     uint8_t live[SPARE_SIZE];
     static uint8_t early[PAGE] __attribute__((aligned(4)));
