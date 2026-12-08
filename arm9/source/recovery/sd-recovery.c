@@ -908,6 +908,81 @@ static unsigned save_fireline_capture(const char *directory,
     return saved;
 }
 
+static bool copy_support_log(const char *root, const char *directory, uint32_t nand_id)
+{
+    // Search only conversion/region sessions for the current NAND type.
+    char source[72], selected[72] = {0};
+    time_t newest = 0;
+    DIR *folders = opendir(root);
+    if (!folders) return false;
+    struct dirent *entry;
+    while ((entry = readdir(folders))) {
+        if (strlen(entry->d_name) != 10 || strncmp(entry->d_name, "region-", 7)) continue;
+        snprintf(source, sizeof(source), "%s/%.10s/SESSION.TXT", root, entry->d_name);
+        struct stat st;
+        if (stat(source, &st) || !S_ISREG(st.st_mode) || st.st_mtime < newest ||
+            (st.st_mtime == newest && strcmp(source, selected) < 0)) continue;
+        FILE *file = fopen(source, "rb");
+        if (!file) continue;
+        char header[96];
+        unsigned long id;
+        bool same = fgets(header, sizeof(header), file) && fgets(header, sizeof(header), file) &&
+                    sscanf(header, "NAND ID %lx", &id) == 1 && id == nand_id;
+        fclose(file);
+        if (same) {
+            newest = st.st_mtime;
+            strcpy(selected, source);
+        }
+    }
+    closedir(folders);
+    if (!*selected) return false;
+    FILE *in = fopen(selected, "rb");
+    if (!in) return false;
+    char output[64];
+    snprintf(output, sizeof(output), "%s/SESSION.TXT", directory);
+    FILE *out = fopen(output, "wb");
+    bool ok = out != NULL;
+    size_t bytes;
+    char chunk[256];
+    while (ok && (bytes = fread(chunk, 1, sizeof(chunk), in)) != 0)
+        ok = fwrite(chunk, 1, bytes, out) == bytes;
+    if (ferror(in)) ok = false;
+    fclose(in);
+    if (out && fclose(out)) ok = false;
+    if (!ok) remove(output);
+    return ok;
+}
+
+void nrioTool_export_support(const char *root)
+{
+    nrio_region_screen("Export support reports");
+    char directory[40];
+    if (!root || !new_capture_directory(root, directory)) {
+        puts("Could not create report folder.");
+    } else {
+        struct nrio_raw_info info;
+        const bool detected = select_view(NRIO_RAW_MAIN_READ, &info);
+        const bool report = nrio_boot_report(directory, detected ? &info : NULL, true, NULL)
+                            != NRIO_REPORT_SAVE_FAILED;
+        nrio_recovery_shutdown();
+        const bool session = detected && copy_support_log(root, directory, info.nand_id);
+        char path[64];
+        snprintf(path, sizeof(path), "%s/BUILD.TXT", directory);
+        FILE *build = fopen(path, "w");
+        bool saved = build && fprintf(build, "nrioTool support export\n"
+                                      "ARM9 support module: %s %s\n"
+                                      "NAND ID: %08lX\n", __DATE__, __TIME__,
+                                      (unsigned long)(detected ? info.nand_id : 0)) >= 0;
+        if (build && fclose(build)) saved = false;
+        nrio_region_screen("Support reports");
+        printf("%s\nCheck Cart: %s\nLatest matching session: %s\nBuild info: %s\nNo raw dump or ROM included.\n",
+               directory, report ? "saved" : "failed", session ? "saved" : "not saved",
+               saved ? "saved" : "failed");
+    }
+    puts("\nA or B Back");
+    do { swiWaitForVBlank(); scanKeys(); } while (!(keysDown() & (KEY_A | KEY_B)));
+}
+
 void nrioTool_export_recovery(const char *root)
 {
     char directory[40], path[64];

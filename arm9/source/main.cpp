@@ -931,6 +931,7 @@ static void DoNandDump(const char *name, u32 address, u32 directSectors = 0, boo
 
 #include "recovery/recovery-ui.h"
 extern "C" void nrioTool_export_recovery(const char *root);
+extern "C" void nrioTool_export_support(const char *root);
 extern "C" bool nrioTool_c1_read_test(const char *root);
 #include "udisk/menu/format-origin.h"
 #include "dldi-menu/sector-zero.h"
@@ -1097,7 +1098,7 @@ enum class MenuAction {
 	Utility, Dldi, FileBrowser,
 	DumpMain, DumpStage2, DumpUdisk, DumpFireline, DumpBanner, DumpCartRom, Dumps, QuickNandDump, FullNandDump, UdiskMapDump,
 	BootCart, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
-	CheckCart, ColdRecovery, ExportRecovery, CompareC1, SaveBlock0, Advanced, BuildUpdate,
+	CheckCart, ColdRecovery, ExportRecovery, ExportSupport, CompareC1, SaveBlock0, Advanced, BuildUpdate,
 	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, RepairBootPadding, ReplaceSafeMode, ConvertDirectBoot, PreviewConversion, UndoConversion, RepairUdisk, UdiskSetup, QuickFormat, FullFormat, Format32kTest,
 	InstallUdisk, InstallCustomUdisk, InstallXulu, SetupStockMenu, CopyXMenu, RemoveUpdater, InstallAutoboot, RemoveAutoboot,
 	DumpFatSector, RestoreFatSector, DumpFatImage, FormatHelp,
@@ -1446,6 +1447,7 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 			{MenuAction::Dldi, "DLDI Menu", dsiToolsAvailable},
 			{MenuAction::CheckCart, "Check Cart"},
 			{MenuAction::ColdRecovery, "Recover unbootable cart", wasDSi && SCFGUnlocked && sdMounted},
+			{MenuAction::ExportSupport, "Export support reports", recoveryAvailable},
 			{MenuAction::ExportRecovery, "Export recovery bundle", recoveryAvailable && !foreign},
 			{MenuAction::Diagnostics, "Advanced diagnostics", !foreign && (recoveryAvailable || dsiToolsAvailable)},
 			{MenuAction::BootCart, "Open XuluMenu file browser", dsiToolsAvailable && nrio_slot1_allowed()},
@@ -1471,6 +1473,10 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 				break;
 			}
 			case MenuAction::ColdRecovery: RunColdRecovery(); break;
+			case MenuAction::ExportSupport:
+				if (const char *root = recoveryOnly ? startupRecoveryRoot : RecoveryStorageRoot())
+					nrioTool_export_support(root);
+				break;
 			case MenuAction::ExportRecovery:
 				if (const char *root = recoveryOnly ? startupRecoveryRoot : RecoveryStorageRoot()) {
 					LoadTopScreen(true);

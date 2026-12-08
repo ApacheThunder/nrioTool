@@ -2,6 +2,14 @@
 
 [Back to the nrioTool README](../README.md)
 
+## Share a report without dumping the cart
+
+**Utility Menu → Export support reports** saves a new
+`nrioFiles/capture-NNN/` folder with `CHECK-CART.TXT`, a build stamp
+and, when available, the latest region session log recorded for the
+same NAND ID. A matching NAND ID does not identify a unique cart. No
+ROM, block-0 image, or raw NAND data is included.
+
 ## Start with Check Cart
 
 1. Launch nrioTool from the DSi SD card in DSi mode, or use writable Slot-2 storage on a DS or DS Lite if you need backups or recovery writes. A Slot-2 N-Card USB writer is not the same thing as writable Slot-2 launch storage.
