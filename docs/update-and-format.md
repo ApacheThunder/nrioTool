@@ -103,6 +103,12 @@ for a supported direct-boot layout where XuluMenu occupies the
 secondary table location. It does not change the standard Quick or
 Full Format defaults.
 
+The formatter picks FAT12 or FAT16 from the final data-cluster count and
+reports the type on screen and in `UDISK-FORMAT.TXT`. FAT16 needs at least
+4,085 data clusters. The 128 MiB NSMB cart is too small for FAT16 at 32 KiB
+per cluster once the reserved NAND area is excluded. Larger volumes use
+FAT16 automatically when they meet that threshold.
+
 Apache Thunder reported a successful hardware test. Compatibility
 across cart revisions and with stock uDisk is not established, so use
 standard Quick Format if you do not need 32 KiB clusters.

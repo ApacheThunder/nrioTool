@@ -73,7 +73,7 @@ static bool direct_boot(enum nrio_boot_kind kind)
     return kind == NRIO_BOOT_UDISK || kind == NRIO_BOOT_XULU || kind == NRIO_BOOT_COMPACT;
 }
 
-static bool format_plan(const struct nrio_raw_info *info, bool aligned32,
+static bool format_plan(const struct nrio_raw_info *info,
                         struct format_plan *plan)
 {
     *plan = (struct format_plan){.pages = nrio_recovery_pages_per_block()};
@@ -124,7 +124,7 @@ static bool format_plan(const struct nrio_raw_info *info, bool aligned32,
             printf("%s boot map unsafe\nor unreadable.\n", i ? "Secondary" : "Primary");
             return false;
         }
-        if (aligned32 && !i && rom.kind == NRIO_BOOT_XULU &&
+        if (!i && rom.kind == NRIO_BOOT_XULU &&
             rom.address == NRIO_RAW_SECONDARY_TABLE) {
             /* On this direct-boot layout 0x40000 is the verified XuluMenu
              * header, not a separate map. All chunks in use were checked
@@ -147,7 +147,7 @@ static void run_format(const char *root, bool full, bool aligned32)
         goto done;
     }
     struct format_plan plan;
-    if (!format_plan(&info, aligned32, &plan)) {
+    if (!format_plan(&info, &plan)) {
         puts("No changes made.");
         goto done;
     }
@@ -157,8 +157,9 @@ static void run_format(const char *root, bool full, bool aligned32)
     puts("\nThis erases all cart files.\n"
          "Back up anything you need.\n"
          "Boot firmware is not updated.");
+    puts("Can create a missing filesystem.");
     if (full) puts("\nTests every usable block.\nThis can take a long time.\nKeep the console powered.");
-    if (aligned32) puts("\nStock uDisk boot untested.");
+    if (aligned32) puts("\nFAT12/16 picked by capacity.\nStock uDisk boot untested.");
     puts("\nL+R+A Format   B Back");
     if (!nrio_udisk_confirm()) {
         nrio_recovery_shutdown();
@@ -168,7 +169,7 @@ static void run_format(const char *root, bool full, bool aligned32)
     struct nrio_raw_info after;
     struct format_plan second;
     if (!nrio_srl_open(&after) || after.nand_id != info.nand_id || after.sectors != info.sectors ||
-        !format_plan(&after, aligned32, &second) || second.pages != plan.pages ||
+        !format_plan(&after, &second) || second.pages != plan.pages ||
         second.route[0] != plan.route[0] || second.route[1] != plan.route[1] ||
         second.kind[0] != plan.kind[0] || second.kind[1] != plan.kind[1]) {
         puts("Cart changed or read failed.\nNo changes made.");
@@ -189,13 +190,14 @@ static void run_format(const char *root, bool full, bool aligned32)
     bool ok = aligned32 ? udisk_native_aligned_32k_format(&io, info.sectors, plan.pages, &result, &data_lba)
               : full ? udisk_native_full_format(&io, info.sectors, plan.pages, &result)
                    : udisk_native_quick_format(&io, info.sectors, plan.pages, &result);
+    const unsigned fat_bits = aligned32 && ok ? udisk_aligned_32k_fat_bits(result.sectors, data_lba) : 0;
     if (ok) {
         printf("FAT sectors %lu\nSkipped blocks %lu\n", (unsigned long)result.sectors,
                (unsigned long)result.bad_blocks);
         if (full) printf("Tested blocks %lu\nNew failures %lu\n",
             (unsigned long)result.tested_blocks,
             (unsigned long)(result.bad_blocks - result.known_bad_blocks));
-        if (aligned32) printf("32 KiB clusters, data LBA %lX\n", (unsigned long)data_lba);
+        if (aligned32) printf("FAT%u, 32 KiB clusters\nData LBA %lX\n", fat_bits, (unsigned long)data_lba);
         puts("Set up stock XMenu next.");
     } else {
         consoleClear();
@@ -205,8 +207,8 @@ static void run_format(const char *root, bool full, bool aligned32)
     if (log) {
         fprintf(log, "Stage %u, page %08lX, map %08lX, %lu skipped blocks\n", (unsigned)result.stage,
                 (unsigned long)result.page, (unsigned long)result.map_address, (unsigned long)result.bad_blocks);
-        if (aligned32 && ok) fprintf(log, "64 sectors/cluster, data LBA %08lX\n",
-                                    (unsigned long)data_lba);
+        if (aligned32 && ok) fprintf(log, "FAT%u, 64 sectors/cluster, data LBA %08lX\n",
+                                    fat_bits, (unsigned long)data_lba);
         if (full) fprintf(log, "Tested %lu, previously marked %lu, bitmap %08lX\n",
                           (unsigned long)result.tested_blocks, (unsigned long)result.known_bad_blocks,
                           (unsigned long)result.bitmap_address);

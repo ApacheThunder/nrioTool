@@ -135,24 +135,36 @@ bool udisk_format_volume(const struct udisk_format_io *io, uint32_t sectors,
            io->write_sectors(io->context, 0, 1, boot_sector);
 }
 
+enum { ALIGNED_32K_CLUSTER_SECTORS = 64 };
+
+unsigned udisk_aligned_32k_fat_bits(uint32_t sectors, uint32_t data_lba)
+{
+    if (data_lba >= sectors) return 0;
+    const uint32_t clusters = (sectors - data_lba) / ALIGNED_32K_CLUSTER_SECTORS;
+    if (!clusters || clusters >= 65525) return 0;
+    return clusters < 4085 ? 12 : 16;
+}
+
 /* Size the FAT from the actual cluster count, not the text label.
    Pad the reserved region so even cluster 2 starts on a B7 boundary. */
 bool udisk_build_aligned_32k_boot_sector(uint32_t sectors, uint8_t boot[512],
                                         uint32_t *data_lba)
 {
-    enum { CLUSTER = 64, ALIGN = 32, ROOT_SECTORS = 32, MIN_RESERVED = 8 };
+    enum { ALIGN = 32, ROOT_SECTORS = 32, MIN_RESERVED = 8 };
     if (!boot || !data_lba || sectors > 0x400000) return false;
     for (uint32_t fat_sectors = 1; fat_sectors <= 256; ++fat_sectors) {
         uint32_t root_end = MIN_RESERVED + 2 * fat_sectors + ROOT_SECTORS;
         uint32_t first = (root_end + ALIGN - 1) & ~(uint32_t)(ALIGN - 1);
         if (first >= sectors) break;
-        uint32_t clusters = (sectors - first) / CLUSTER;
-        bool fat16 = clusters >= 4085;
+        uint32_t clusters = (sectors - first) / ALIGNED_32K_CLUSTER_SECTORS;
+        const unsigned bits = udisk_aligned_32k_fat_bits(sectors, first);
+        if (!bits) continue;
+        bool fat16 = bits == 16;
         uint32_t entries = clusters + 2;
         uint32_t bytes = fat16 ? entries * 2 : (entries * 3 + 1) / 2;
-        if (!clusters || clusters >= 65525 || bytes > fat_sectors * 512) continue;
+        if (bytes > fat_sectors * 512) continue;
         if (!udisk_build_volume_boot_sector(sectors, boot)) return false;
-        boot[13] = CLUSTER;
+        boot[13] = ALIGNED_32K_CLUSTER_SECTORS;
         write_le(boot + 14, first - 2 * fat_sectors - ROOT_SECTORS, 2);
         write_le(boot + 17, ROOT_SECTORS * (512 / 32), 2);
         write_le(boot + 22, fat_sectors, 2);
