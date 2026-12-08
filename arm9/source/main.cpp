@@ -929,7 +929,7 @@ static void DoNandDump(const char *name, u32 address, u32 directSectors = 0, boo
 	} while (!(keysDown() & (KEY_A | KEY_B)));
 }
 
-extern "C" void nrioTool_sd_recovery(int action, const char *root);
+#include "recovery/recovery-ui.h"
 extern "C" void nrioTool_export_recovery(const char *root);
 extern "C" bool nrioTool_c1_read_test(const char *root);
 #include "udisk/menu/format-origin.h"
@@ -1228,9 +1228,92 @@ static void RunRecoveryAction(int action, const char *startupRecoveryRoot) {
 
 static const char *launchPath;
 
+static bool CanFormatCart() {
+	return nrio_can_format(launchPath, wasDSi, sdMounted,
+	                       !wasDSi && GetSlot2Storage(), fatMounted);
+}
+
+static void OfferMenuFiles(const char *root) {
+	const MenuItem items[] = {
+		{MenuAction::SetupStockMenu, "Set up stock XMenu"},
+		{MenuAction::Back, "Keep files / exit"},
+	};
+	if (!nrio_slot1_changed() && PickAction("Menu files", items) == MenuAction::SetupStockMenu)
+		nrioTool_udisk_setup(NRIO_UDISK_STOCK_MENU, root);
+}
+
+static void RunGuidedSetup(const char *root, nrio_recovery_followup step) {
+	while (root && step != NRIO_FOLLOWUP_NONE && !nrio_slot1_changed()) {
+		switch (step) {
+			case NRIO_FOLLOWUP_PADDING: {
+				const MenuItem items[] = {
+					{MenuAction::RepairBootPadding, "Review padding repair"},
+					{MenuAction::Back, "Exit without writing"},
+				};
+				if (PickAction("Boot padding", items) == MenuAction::RepairBootPadding)
+					nrioTool_sd_recovery(15, root);
+				return;
+			}
+			case NRIO_FOLLOWUP_CONVERT: {
+				const MenuItem items[] = {
+					{MenuAction::ConvertDirectBoot, "Review cart conversion"},
+					{MenuAction::Back, "Exit without writing"},
+				};
+				step = PickAction("Direct-boot cart", items) == MenuAction::ConvertDirectBoot
+				     ? nrioTool_sd_recovery(14, root) : NRIO_FOLLOWUP_NONE;
+				break;
+			}
+			case NRIO_FOLLOWUP_FINALIZE: {
+				nrio_fat_check check;
+				const auto fs = nrioTool_check_report_filesystem(&check);
+				if (fs == NRIO_CART_FS_READY) {
+					const MenuItem items[] = {
+						{MenuAction::Back, "Keep the existing files"},
+						{MenuAction::SetupStockMenu, "Review stock XMenu setup"},
+					};
+					if (PickAction("FAT map found", items) == MenuAction::SetupStockMenu)
+						nrioTool_udisk_setup(NRIO_UDISK_STOCK_MENU, root);
+					return;
+				}
+				if (fs == NRIO_CART_FS_NO_MAP && !check.markers && !check.read_errors && !check.rejected) {
+					step = NRIO_FOLLOWUP_FORMAT;
+					break;
+				}
+				DoError("NAND map could not be verified.\n"
+				        "Files have not been changed.\nSee Check Cart before formatting.", false);
+				return;
+			}
+			case NRIO_FOLLOWUP_FORMAT: {
+				if (!CanFormatCart()) {
+					DoError("Quick Format needs a separate\nlaunch from DSi SD or Slot-2.", false);
+					return;
+				}
+				nrio_fat_check check;
+				if (nrioTool_check_report_filesystem(&check) != NRIO_CART_FS_NO_MAP ||
+				    check.markers || check.rejected || check.read_errors) {
+					DoError("No clean missing-map result.\n"
+					        "Go back to Check Cart.", false);
+					return;
+				}
+				const MenuItem items[] = {
+					{MenuAction::QuickFormat, "Review Quick Format"},
+					{MenuAction::Back, "Exit without formatting"},
+				};
+				if (PickAction("No FAT map found", items) == MenuAction::QuickFormat &&
+				    nrioTool_quick_format(root)) OfferMenuFiles(root);
+				return;
+			}
+			case NRIO_FOLLOWUP_MENU_FILES:
+				OfferMenuFiles(root);
+				return;
+			default:
+				return;
+		}
+	}
+}
+
 static void RunUdiskSetupMenu(const char *backupRoot) {
-	const bool canFormat = nrio_can_format(launchPath, wasDSi, sdMounted,
-	                                       !wasDSi && GetSlot2Storage(), fatMounted);
+	const bool canFormat = CanFormatCart();
 	const MenuItem items[] = {
 		{MenuAction::QuickFormat, "Quick Format N-Card", canFormat},
 		{MenuAction::FullFormat, "Full Format N-Card", canFormat},
@@ -1248,9 +1331,9 @@ static void RunUdiskSetupMenu(const char *backupRoot) {
 	};
 	for (;;) {
 		switch (PickAction("uDisk setup", items)) {
-			case MenuAction::QuickFormat: nrioTool_quick_format(backupRoot); break;
-			case MenuAction::FullFormat: nrioTool_full_format(backupRoot); break;
-			case MenuAction::Format32kTest: nrioTool_test_32k_format(backupRoot); break;
+			case MenuAction::QuickFormat: if (nrioTool_quick_format(backupRoot)) OfferMenuFiles(backupRoot); break;
+			case MenuAction::FullFormat: if (nrioTool_full_format(backupRoot)) OfferMenuFiles(backupRoot); break;
+			case MenuAction::Format32kTest: if (nrioTool_test_32k_format(backupRoot)) OfferMenuFiles(backupRoot); break;
 			case MenuAction::FormatHelp:
 				DoError("Format needs a separate launch.\n"
 				        "Mount DSi SD or use Slot-2.\n"
@@ -1296,7 +1379,11 @@ static void RunAdvancedMenu(const char *startupRecoveryRoot) {
 			case MenuAction::ReplaceSafeMode: RunRecoveryAction(6, startupRecoveryRoot); break;
 			case MenuAction::PreviewConversion: RunRecoveryAction(16, startupRecoveryRoot); break;
 			case MenuAction::UndoConversion: RunRecoveryAction(17, startupRecoveryRoot); break;
-			case MenuAction::ConvertDirectBoot: RunRecoveryAction(14, startupRecoveryRoot); break;
+			case MenuAction::ConvertDirectBoot:
+				if (const char *root = startupRecoveryRoot ? startupRecoveryRoot : RecoveryStorageRoot())
+					RunGuidedSetup(root, nrioTool_sd_recovery(14, root));
+				else DoError("Need DSi SD or Slot-2 storage.", false);
+				break;
 			case MenuAction::BypassSafeMode: RunRecoveryAction(9, startupRecoveryRoot); break;
 			case MenuAction::UdiskSetup: RunUdiskSetupMenu(startupRecoveryRoot ? startupRecoveryRoot : RecoveryStorageRoot()); break;
 			case MenuAction::SaveBlock0: RunRecoveryAction(2, startupRecoveryRoot); break;
@@ -1378,9 +1465,11 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 				RunDldiMenu();
 				if (!ErrorState) LoadTopScreen(WarningPosted || debugMode);
 				break;
-			case MenuAction::CheckCart:
-				nrioTool_sd_recovery(5, startupRecoveryRoot ? startupRecoveryRoot : RecoveryStorageRoot());
+			case MenuAction::CheckCart: {
+				const char *root = startupRecoveryRoot ? startupRecoveryRoot : RecoveryStorageRoot();
+				RunGuidedSetup(root, nrioTool_sd_recovery(5, root));
 				break;
+			}
 			case MenuAction::ColdRecovery: RunColdRecovery(); break;
 			case MenuAction::ExportRecovery:
 				if (const char *root = recoveryOnly ? startupRecoveryRoot : RecoveryStorageRoot()) {

@@ -29,6 +29,12 @@ worked, returned no ID, or returned an ID but could not read reliably.
 This does not bypass any restore checks, and the retry still needs a
 test on physically bricked hardware.
 
+On the Check Cart summary, **A Next** opens a suggested review screen
+when there is a clear next step. It can suggest boot padding repair,
+direct-boot conversion, Quick Format, or XMenu file setup. The report
+itself never writes to the cart. If reads failed or a FAT map was
+rejected, save the report instead of using a format to test it.
+
 ## Compare the final C1 command
 
 Use **Utility Menu → Advanced diagnostics → Compare C1 NAND reads** on a working cart from DSi

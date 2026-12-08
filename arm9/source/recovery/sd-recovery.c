@@ -11,6 +11,7 @@
 
 #include "cart/slot1-watch.h"
 #include "region-recovery.h"
+#include "recovery-ui.h"
 #include "diagnostics/boot-report.h"
 #include "ui/button-legend.h"
 #include "diagnostics/fireline-layout.h"
@@ -744,8 +745,9 @@ void nrio_cold_restore_block0(const char *root, const struct nrio_cold_session *
     nrio_recovery_shutdown();
 }
 
-static void check_cart(const char *root)
+static enum nrio_recovery_followup check_cart(const char *root)
 {
+    enum nrio_recovery_followup next = NRIO_FOLLOWUP_NONE;
     struct nrio_raw_info info;
     uint32_t id;
     enum nrio_report_action action;
@@ -754,7 +756,7 @@ static void check_cart(const char *root)
         puts("Check Cart\n\nProbing Slot-1 NAND...");
         const bool detected = select_view(NRIO_RAW_MAIN_READ, &info);
         id = detected ? info.nand_id : 0;
-        action = nrio_boot_report(root, detected ? &info : NULL, false);
+        action = nrio_boot_report(root, detected ? &info : NULL, false, &next);
     } while (action == NRIO_REPORT_RETRY);
     if (action == NRIO_REPORT_BACKUP) {
         if (!select_view(NRIO_RAW_MAIN_READ, &info) || info.nand_id != id) {
@@ -779,6 +781,7 @@ static void check_cart(const char *root)
     }
 done:
     nrio_recovery_shutdown();
+    return action == NRIO_REPORT_NEXT ? next : NRIO_FOLLOWUP_NONE;
 }
 
 struct reference_state { const char *root; int index; uint32_t id; bool checked, valid; };
@@ -927,7 +930,7 @@ void nrioTool_export_recovery(const char *root)
     if (still_detected)
         nrio_fireline_inspect(capture_read_sector, NULL, info.sectors, &fireline);
     const unsigned saved_maps = save_fireline_capture(directory, &fireline);
-    const bool saved_report = nrio_boot_report(directory, still_detected ? &info : NULL, true)
+    const bool saved_report = nrio_boot_report(directory, still_detected ? &info : NULL, true, NULL)
                               != NRIO_REPORT_SAVE_FAILED;
     nrio_recovery_shutdown();
     consoleClear();
@@ -1014,14 +1017,12 @@ done:
     do { swiWaitForVBlank(); scanKeys(); } while (!(keysDown() & (KEY_A | KEY_B)));
 }
 
-void nrioTool_sd_recovery(int action, const char *root)
+enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
 {
     struct nrio_raw_info info;
     consoleClear();
-    if (action == 5) {
-        check_cart(root);
-        return;
-    }
+    if (action == 5) return check_cart(root);
+    enum nrio_recovery_followup next = NRIO_FOLLOWUP_NONE;
     enum nrio_raw_mode mode = (action == 1 || action == 3)
         ? NRIO_RAW_SD_BANNER_INSTALL : NRIO_RAW_SAFE_MODE_INSTALL;
     if (action == 2) mode = NRIO_RAW_MAIN_READ;
@@ -1045,8 +1046,10 @@ void nrioTool_sd_recovery(int action, const char *root)
         puts("Could not reserve the erase buffer.");
     } else if (action == 13) {
         force_saved_block0(root, &info, NULL, NULL);
-    } else if (action == 14 || action == 16) {
-        nrio_convert_direct_boot(root, &info, restore_image, action == 16);
+    } else if (action == 14) {
+        if (nrio_convert_direct_boot(root, &info, restore_image, false)) next = NRIO_FOLLOWUP_FINALIZE;
+    } else if (action == 16) {
+        nrio_convert_direct_boot(root, &info, restore_image, true);
     } else if (action == 17) {
         int index = choose_capture(root, "Restore saved conversion", true);
         if (index >= 0) nrio_restore_conversion(root, (unsigned)index, &info, restore_image);
@@ -1072,9 +1075,12 @@ void nrioTool_sd_recovery(int action, const char *root)
         install_safe_mode(root, &info);
     }
     nrio_recovery_shutdown();
-    puts("\nPress A to return.");
-    do {
+    puts(next == NRIO_FOLLOWUP_NONE ? "\nA or B Back" : "\nA Setup options  B Back");
+    for (;;) {
         swiWaitForVBlank();
+        if (nrio_slot1_changed()) return NRIO_FOLLOWUP_NONE;
         scanKeys();
-    } while (!(keysDown() & KEY_A));
+        if (keysDown() & KEY_B) return NRIO_FOLLOWUP_NONE;
+        if (keysDown() & KEY_A) return next;
+    }
 }

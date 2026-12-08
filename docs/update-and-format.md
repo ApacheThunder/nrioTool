@@ -82,6 +82,17 @@ image or physical NAND block 0.
 
 ## Rebuild the filesystem
 
+After a verified direct-boot conversion, **A** opens setup options. If
+nrioTool finds an existing FAT map, it offers to keep the files. It only
+offers Quick Format in this guided flow when it found no map and had no
+map read errors or rejected markers. Formatting and XMenu file setup each
+still ask for their own confirmation.
+
+Quick Format can create a filesystem even if FAT and its NAND map are
+missing. Launch nrioTool from independent storage. A fresh direct-boot
+cart still needs a supported boot layout first. If it boots straight into
+a game, see [Convert a direct-boot cart](safe-mode.md#convert-a-direct-boot-cart).
+
 All format options **erase the cart’s files** and preserve the boot
 firmware. They do not fix an erased block 0. Copy readable files off the
 cart first if you want to keep them.

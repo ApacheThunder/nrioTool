@@ -2,9 +2,10 @@
 #define NRIO_BOOT_REPORT_H
 
 #include "recovery/region-recovery.h"
+#include "recovery/recovery-ui.h"
 
 enum nrio_report_action {
-    NRIO_REPORT_BACK, NRIO_REPORT_BACKUP, NRIO_REPORT_RETRY, NRIO_REPORT_SAVE_FAILED,
+    NRIO_REPORT_BACK, NRIO_REPORT_BACKUP, NRIO_REPORT_RETRY, NRIO_REPORT_SAVE_FAILED, NRIO_REPORT_NEXT,
 };
 
 /* A later direct-boot route (e.g. at 0x80000) does not overlap the table.
@@ -28,5 +29,6 @@ static inline bool nrio_report_primary_occupies_secondary(struct nrio_boot_rom r
 
 void nrio_forget_rom_probe(void);
 void nrio_note_rom_probe(uint32_t status);
-enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw_info *info, bool save_only);
+enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw_info *info, bool save_only,
+                                         enum nrio_recovery_followup *next);
 #endif

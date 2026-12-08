@@ -140,9 +140,10 @@ static bool format_plan(const struct nrio_raw_info *info,
     return true;
 }
 
-static void run_format(const char *root, bool full, bool aligned32)
+static bool run_format(const char *root, bool full, bool aligned32)
 {
     struct nrio_raw_info info;
+    bool ok = false;
     consoleClear();
     puts("Checking N-Card for format...");
     if (!nrio_srl_open(&info)) {
@@ -166,7 +167,7 @@ static void run_format(const char *root, bool full, bool aligned32)
     puts("\nL+R+A Format   B Back");
     if (!nrio_udisk_confirm()) {
         nrio_recovery_shutdown();
-        return;
+        return false;
     }
     /* Re-probe after confirmation to catch a removed or changed cart. */
     struct nrio_raw_info after;
@@ -195,7 +196,7 @@ static void run_format(const char *root, bool full, bool aligned32)
     puts(full ? "Full Format in progress" : "Quick Format in progress");
     WorkspaceAt(8, 136);
     puts("Do not turn off the console.");
-    bool ok = aligned32 ? udisk_native_aligned_32k_format(&io, info.sectors, plan.pages, &result, &data_lba)
+    ok = aligned32 ? udisk_native_aligned_32k_format(&io, info.sectors, plan.pages, &result, &data_lba)
               : full ? udisk_native_full_format(&io, info.sectors, plan.pages, &result)
                    : udisk_native_quick_format(&io, info.sectors, plan.pages, &result);
     MenuProgressCancel();
@@ -227,9 +228,10 @@ static void run_format(const char *root, bool full, bool aligned32)
 done:
     nrio_recovery_shutdown();
     nrio_udisk_wait_back();
+    return ok;
 }
 
 
-void nrioTool_quick_format(const char *root) { run_format(root, false, false); }
-void nrioTool_full_format(const char *root) { run_format(root, true, false); }
-void nrioTool_test_32k_format(const char *root) { run_format(root, false, true); }
+bool nrioTool_quick_format(const char *root) { return run_format(root, false, false); }
+bool nrioTool_full_format(const char *root) { return run_format(root, true, false); }
+bool nrioTool_test_32k_format(const char *root) { return run_format(root, false, true); }

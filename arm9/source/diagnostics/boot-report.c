@@ -10,6 +10,7 @@
 #include <sys/statvfs.h>
 
 #include "boot-report.h"
+#include "check-cart-next.h"
 #include "cart/slot1-watch.h"
 #include "fireline-layout.h"
 #include "recovery/boot-spare.h"
@@ -220,8 +221,22 @@ static void print_fingerprint(struct report_page *page, uint32_t sectors,
     }
 }
 
+static bool boot_tail_changed(struct nrio_boot_rom primary, bool has_gao)
+{
+    static uint8_t a[PAGE_SIZE], b[PAGE_SIZE], spare[SPARE_SIZE];
+    const unsigned lba = NRIO_RAW_BOOT_TAIL_PAGE * SECTORS_PER_PAGE;
+    if (!has_gao || !nrio_recovery_read(2, 1, a) || !nrio_boot_tail_layout(a, primary))
+        return false;
+    if (!nrio_recovery_read(lba, SECTORS_PER_PAGE, a) ||
+        !nand_load_page(NRIO_RAW_BOOT_TAIL_PAGE, true) || !nand_read_spare(spare) ||
+        !blank_ff(spare, sizeof(spare)) || !nrio_recovery_read(lba, SECTORS_PER_PAGE, b) ||
+        !nand_load_page(NRIO_RAW_BOOT_TAIL_PAGE, true) || !nand_read_spare(spare))
+        return false;
+    return blank_ff(spare, sizeof(spare)) && memcmp(a, b, sizeof(a));
+}
+
 static enum nrio_report_action show_report(const struct report_page *pages, bool backup_available,
-                                            bool scan_available, const char *root)
+                                            bool scan_available, const char *root, bool has_next)
 {
     unsigned selected = 0, offset = 0;
     for (;;) {
@@ -233,7 +248,8 @@ static enum nrio_report_action show_report(const struct report_page *pages, bool
             puts(i + offset < p->count ? p->line[i + offset] : "");
         // Leave one blank row above the box and one at the bottom of the screen.
         putchar('\n');
-        nrio_button_legend_centered("L Help  R Retry  A/B Back",
+        nrio_button_legend_centered(!selected && has_next ? "A Next  B Back  L Help  R Retry" :
+                                "L Help  R Retry  A/B Back",
                                 max_offset ? "Up/Dn Scroll Left/Right Pg" : "Left/Right Page",
                                 backup_available ? "X Backup  Y Scan  SEL 4GiB" :
                                 scan_available ? "Y Scan  SEL 4GiB" : "SEL 4GiB probe");
@@ -242,7 +258,8 @@ static enum nrio_report_action show_report(const struct report_page *pages, bool
             if (nrio_slot1_changed()) return NRIO_REPORT_BACK;
             scanKeys();
             unsigned key = keysDown();
-            if (key & (KEY_A | KEY_B)) return NRIO_REPORT_BACK;
+            if (key & KEY_B) return NRIO_REPORT_BACK;
+            if (key & KEY_A) return !selected && has_next ? NRIO_REPORT_NEXT : NRIO_REPORT_BACK;
             if (key & KEY_R) return NRIO_REPORT_RETRY;
             if (key & KEY_L) { selected = PAGE_COUNT - 1; offset = 0; break; }
             if (backup_available && (key & KEY_X)) return NRIO_REPORT_BACKUP;
@@ -256,8 +273,10 @@ static enum nrio_report_action show_report(const struct report_page *pages, bool
     }
 }
 
-enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw_info *info, bool save_only)
+enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw_info *info, bool save_only,
+                                       enum nrio_recovery_followup *next)
 {
+    if (next) *next = NRIO_FOLLOWUP_NONE;
     /* This UI runs synchronously, including when called by recovery export.
        Keep its page buffer off the small shared DTCM stack. */
     static struct report_page pages[PAGE_COUNT];
@@ -338,7 +357,7 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
         line(survivors, "NAND unavailable.");
         const bool saved = write_report(root, pages);
         if (save_only) return saved ? NRIO_REPORT_BACK : NRIO_REPORT_SAVE_FAILED;
-        return show_report(pages, false, false, root);
+        return show_report(pages, false, false, root, false);
     }
 
     uint32_t erase_pages = nrio_recovery_pages_per_block();
@@ -472,6 +491,9 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
     }
     line(survivors, "Match does not approve write.");
 
+    const bool unstable_tail = early == KNOWN_HEADER && boot_tail_changed(first, has_gao);
+    if (unstable_tail) line(nand, "Page 0xF main reads differ.");
+
     enum fat_state fat;
     struct nrio_fat_check map;
     line(files, "Driver: NRIO C (read only)");
@@ -573,6 +595,24 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
         if (menu == MISSING) line(summary, "See uDisk setup for menu files.");
     }
     line(summary, "");
+    const enum nrio_recovery_followup suggested = nrio_check_cart_next((struct nrio_check_cart_findings){
+        .independent_storage = root != NULL, .known_header = early == KNOWN_HEADER,
+        .unstable_tail = unstable_tail,
+        .no_map_cleanly = fat == MISSING_MAP && !map.markers && !map.read_errors && !map.rejected,
+        .direct_game = first.kind == NRIO_BOOT_DIRECT_DS && first.address == NRIO_RAW_SECONDARY_TABLE,
+        .known_firmware = udisk == NRIO_UDISK_LAYOUT_STOCK_145 || second.kind == NRIO_BOOT_XULU ||
+                          first.kind == NRIO_BOOT_XULU,
+        .fat_mounted = fat == MOUNTED, .menu_files_missing = menu == MISSING || dsystem_missing,
+        .autorun = autorun_name != NULL,
+    });
+    switch (suggested) {
+        case NRIO_FOLLOWUP_PADDING: line(summary, "Next: Repair boot padding."); break;
+        case NRIO_FOLLOWUP_CONVERT: line(summary, "Next: Review cart conversion."); break;
+        case NRIO_FOLLOWUP_FORMAT: line(summary, "Next: Review Quick Format."); break;
+        case NRIO_FOLLOWUP_MENU_FILES: line(summary, "Next: Review XMenu file setup."); break;
+        default: break;
+    }
+    if (next) *next = suggested;
     line(summary, "A boot test is still needed.");
 
     if (early == ERASED) {
@@ -614,5 +654,5 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
     }
     const bool saved = write_report(root, pages);
     if (save_only) return saved ? NRIO_REPORT_BACK : NRIO_REPORT_SAVE_FAILED;
-    return show_report(pages, root != NULL, true, root);
+    return show_report(pages, root != NULL, true, root, next && suggested != NRIO_FOLLOWUP_NONE);
 }
