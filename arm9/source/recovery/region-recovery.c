@@ -316,6 +316,17 @@ static void report_region_write_error(void)
     region_report("%s", message);
 }
 
+static void report_boot_tail_hint(void)
+{
+    struct nrio_raw_write_error error;
+    nrio_recovery_get_write_error(&error);
+    if (error.stage == NRIO_RAW_WRITE_SNAPSHOT_READBACK &&
+        error.page == NRIO_RAW_BOOT_TAIL_PAGE && NRIO_RAW_SNAPSHOT_OFFSET(error.detail) < PAGE) {
+        region_report("No NAND changes made.\n"
+                      "Try Repair boot padding in\nAdvanced NAND tools.\n");
+    }
+}
+
 enum { XULU_CHUNKS = 8, XULU_BYTES = XULU_CHUNKS * UDISK_ALLOCATION_BYTES,
        TAGGED_CHUNK = UDISK_ALLOCATION_BYTES / SECTOR * UDISK_PACKED_SECTOR_BYTES };
 
@@ -361,7 +372,7 @@ static bool load_bios_block(uint32_t lba, uint32_t sectors, uint8_t *buffer,
                             const struct hidden_payload *xulu)
 {
     const uint32_t address = lba * SECTOR;
-    if (address == UDISK_SECONDARY_MAP_NAND_OFFSET) return true;
+    if (address < UDISK_PAYLOAD_NAND_OFFSET) return true;
     if (address < UDISK_PAYLOAD_NAND_OFFSET || !buffer ||
         sectors * SECTOR % UDISK_ALLOCATION_BYTES) return false;
     uint32_t chunk = (address - UDISK_PAYLOAD_NAND_OFFSET) / UDISK_ALLOCATION_BYTES;
@@ -403,33 +414,38 @@ static bool validate_saved_region(FILE *backup, const struct nrio_raw_info *info
     return fgetc(backup) == EOF && !ferror(backup) && fseek(backup, start, SEEK_SET) == 0;
 }
 
+enum region_plan_mode { PLAN_WRITE, PLAN_PREVIEW };
+
 /* Spool the complete physical block snapshots before authorizing any erase. */
-static void run_plan(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot,
+static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot,
                      const struct nrio_sector_patch *patches, uint32_t count,
                      const char *title, bool allow_padding, uint8_t *bios_data,
                      const struct verified_source *source, const struct hidden_payload *xulu,
-                     const char *warning)
+                     const char *warning, enum region_plan_mode mode)
 {
     if (!count) {
         region_report("%s\n", "The mapped bytes already match.");
-        return;
+        return false;
     }
     uint32_t block_sectors = nrio_recovery_pages_per_block() * PAGE / SECTOR;
     const bool bios = bios_data != NULL;
+    const bool preview = mode == PLAN_PREVIEW;
     uint32_t ram_crc[7];
     char directory[48] = {0}, path[72] = {0}, temporary[72] = {0};
     FILE *backup = NULL, *log = NULL;
-    if (root) {
+    bool success = false, write_attempted = false;
+    uint32_t verified_blocks = 0, active_lba = 0;
+    if (root && !preview) {
         if (!make_backup_dir(root, directory)) {
             region_report("%s\n", "Could not create backup folder.");
-            return;
+            return false;
         }
         snprintf(path, sizeof(path), "%s/blocks.bin", directory);
         snprintf(temporary, sizeof(temporary), "%s/blocks.part", directory);
         backup = fopen(temporary, "wb");
         if (!backup) {
             region_report("%s\n", "Could not open backup file.");
-            return;
+            return false;
         }
 
         char log_path[72];
@@ -443,7 +459,7 @@ static void run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
         uint32_t lba = patches[i].lba / block_sectors * block_sectors;
         i = batch_limit(patches, count, i, lba, block_sectors);
     }
-    if (!root && (!bios || expected_blocks > sizeof(ram_crc) / sizeof(*ram_crc))) return;
+    if (!root && !preview && (!bios || expected_blocks > sizeof(ram_crc) / sizeof(*ram_crc))) return false;
     if (backup && (fwrite(signature, sizeof(signature), 1, backup) != 1 ||
         fwrite(&expected_blocks, sizeof(expected_blocks), 1, backup) != 1)) {
         region_report("%s\n", "Could not write backup header.");
@@ -464,7 +480,7 @@ static void run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
             report_region_write_error();
             goto done;
         }
-        const bool preflight = bios && lba
+        const bool preflight = bios && lba >= UDISK_SECONDARY_MAP_NAND_OFFSET / SECTOR
             ? nrio_recovery_patch_udisk_snapshot(lba, snapshot, patches + i, end - i, false)
             : nrio_recovery_patch_snapshot(lba, snapshot, patches + i, end - i, false, false);
         if (!preflight) {
@@ -472,6 +488,7 @@ static void run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
                 !nrio_recovery_patch_snapshot(lba, snapshot, patches + i, end - i, false, true)) {
                 region_report("%s\n", "Stopped during read-only check.");
                 report_region_write_error();
+                report_boot_tail_hint();
                 goto done;
             }
             if (!nrio_confirm_padding_erase()) {
@@ -486,7 +503,7 @@ static void run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
 
         uint32_t header[] = {lba, info->nand_id, info->workspace_bytes,
                              nrio_update_crc32(UINT32_MAX, snapshot, info->workspace_bytes)};
-        if (!backup) ram_crc[block_count] = header[3];
+        if (!backup && !preview) ram_crc[block_count] = header[3];
         if (backup && (fwrite(header, sizeof(header), 1, backup) != 1 ||
             fwrite(snapshot, info->workspace_bytes, 1, backup) != 1)) {
             region_report("%s\n", "Could not save block backup.");
@@ -507,11 +524,27 @@ static void run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
         }
         temporary[0] = '\0';
     }
+    if (preview) {
+        nrio_region_screen("Conversion preview");
+        region_report("Current boot ROM at 0x040000.\n"
+                      "Primary map: 008000-017FFF\n"
+                      "Safe mode:   020000-03FFFF\n"
+                      "Second map:  040000-05FFFF\n"
+                      "Stock uDisk: 080000-13FFFF\n"
+                      "%lu erase block(s).\n"
+                      "All checks passed. No writes.\n", (unsigned long)block_count);
+        if (warning) region_report("%s\n", warning);
+        success = true;
+        goto done;
+    }
     nrio_region_screen(title);
     if (root) region_report("Saved %lu block(s) to\n%s\n", (unsigned long)block_count, directory);
     else region_report("%s\n", "No separate backup storage.\nOnly in-memory checks.\nKeep power on during update.");
     if (leave_padding_erased) puts("Page 0xE will be left erased.");
-    if (warning) region_report("%s\n", warning);
+    if (warning) {
+        region_report("%s\n", warning);
+        if (log) fprintf(log, "%s\n", warning);
+    }
     if (log) fflush(log);
     if (!nrio_confirm_write()) {
         nrio_region_screen("Write cancelled");
@@ -548,6 +581,7 @@ static void run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
     for (uint32_t i = 0; i < count; ++current_block) {
         uint32_t lba = patches[i].lba / block_sectors * block_sectors;
         uint32_t end = batch_limit(patches, count, i, lba, block_sectors);
+        active_lba = lba;
         bool matching;
         if (backup) {
             matching = read_saved_block(backup, info, lba, snapshot);
@@ -566,15 +600,25 @@ static void run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
         puts("Checking, writing, verifying.\nDo not turn off the console.");
         if (log) fprintf(log, "Checking and writing block 0x%08lX.\n",
                          (unsigned long)lba * SECTOR);
-        const bool verified = bios && lba
+        const bool verified = bios && lba >= UDISK_SECONDARY_MAP_NAND_OFFSET / SECTOR
             ? nrio_recovery_patch_udisk_snapshot(lba, snapshot, patches + i, end - i, true)
             : nrio_recovery_patch_snapshot(lba, snapshot, patches + i, end - i, true,
                                            !lba && leave_padding_erased);
         if (!verified) {
+            struct nrio_raw_write_error error;
+            nrio_recovery_get_write_error(&error);
+            write_attempted |= error.stage == NRIO_RAW_WRITE_ERASE ||
+                               error.stage == NRIO_RAW_WRITE_PROGRAM ||
+                               error.stage == NRIO_RAW_WRITE_VERIFY_READ ||
+                               error.stage == NRIO_RAW_WRITE_VERIFY_DATA;
             nrio_region_screen("Write stopped");
             report_region_write_error();
             goto done;
         }
+        // A verified block might already match. Once processing passed the
+        // write call, don't claim that NAND is unchanged on a later failure.
+        ++verified_blocks;
+        write_attempted = true;
         if (log) {
             fprintf(log, "Block 0x%08lX verified.\n", (unsigned long)lba * SECTOR);
             fflush(log);
@@ -587,7 +631,21 @@ static void run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
         : "All rewritten blocks verified.";
     region_report("%s\n", result);
     if (log) fprintf(log, "%s\n", result);
+    success = true;
 done:
+    if (!success) {
+        const char *state = write_attempted ? "NAND may be partly updated." : "No NAND changes made.";
+        region_report("%s\n", state);
+        if (write_attempted) region_report("Blocks verified: %lu/%lu\n",
+                                           (unsigned long)verified_blocks, (unsigned long)expected_blocks);
+        if (log) region_report("Report: %s/\nSESSION.TXT\n", directory);
+        if (log) {
+            fprintf(log, "%s\nBlocks verified: %lu/%lu. Last attempted block: 0x%08lX.\n",
+                    state, (unsigned long)verified_blocks, (unsigned long)expected_blocks,
+                    (unsigned long)active_lba * SECTOR);
+            if (!*temporary) fprintf(log, "Verified backup file: %s\n", path);
+        }
+    }
     if (log) {
         struct nrio_raw_write_error error;
         nrio_recovery_get_write_error(&error);
@@ -595,11 +653,15 @@ done:
             char message[128];
             nrio_format_write_error(message, sizeof(message), &error);
             fputs(message, log);
+            if (error.stage == NRIO_RAW_WRITE_SNAPSHOT_READBACK)
+                fprintf(log, "Physical NAND page starts at 0x%08lX.\n",
+                        (unsigned long)error.page * PAGE);
         }
         fclose(log);
     }
     if (backup) fclose(backup);
     if (*temporary) remove(temporary);
+    return success;
 }
 
 static bool load_range(const uint8_t *header, unsigned field, uint32_t lo, uint32_t hi)
@@ -814,7 +876,7 @@ static void install_missing_safe(const char *root, const struct nrio_raw_info *i
         warning = placement_warning;
     }
     run_plan(root, info, snapshot, patches, count, "Install missing safe mode", false,
-             NULL, NULL, NULL, warning);
+             NULL, NULL, NULL, warning, PLAN_WRITE);
     free(padded);
 done:
     free(patches);
@@ -965,7 +1027,7 @@ static void install_safe_replacement(const char *root, const struct nrio_raw_inf
     free(replacement);
     replacement = NULL;
     run_plan(root, info, snapshot, patches, count, "Install safe-mode replacement",
-             true, NULL, NULL, NULL, warning);
+             true, NULL, NULL, NULL, warning, PLAN_WRITE);
 
 done:
     free(patches);
@@ -1347,7 +1409,7 @@ static void install_stock_udisk(const char *root, const struct nrio_raw_info *in
     run_plan(root, info, snapshot, patches, payload_sectors + map_sectors,
              replace_xulu ? "Replace XuluMenu with stock" :
              bios ? "Install stock uDisk 1.45" : "Repair stock uDisk 1.45",
-             false, payload, (replace_xulu || archive) ? &source : NULL, NULL, NULL);
+             false, payload, (replace_xulu || archive) ? &source : NULL, NULL, NULL, PLAN_WRITE);
 
 done:
     free(patches);
@@ -1355,6 +1417,219 @@ done:
     free(payload);
     free(source_table);
     free(archive_map);
+}
+
+/* Convert the direct-boot layout without importing another cart's tables.
+   The live route identifies old firmware, but it need not still map all
+   remnants of a previous ROM in the planned firmware write ranges. */
+static bool convert_direct_boot(const char *root, const struct nrio_raw_info *info,
+                              uint8_t *snapshot, bool preview)
+{
+    enum { SAFE_START = 0x20000, SAFE_BYTES = 0x20000,
+           RUNTIME_END = UDISK_PAYLOAD_NAND_OFFSET + UDISK_BYTES,
+           LEGACY_CHUNKS = (RUNTIME_END - NRIO_RAW_SECONDARY_TABLE) / MAP_BYTES };
+    if (!root) {
+        puts("Need DSi SD or Slot-2 storage\nfor the ROM and backup.");
+        return false;
+    }
+    uint32_t pages = nrio_recovery_pages_per_block();
+    if ((pages != 64 && pages != 128) || info->sectors < RUNTIME_END / SECTOR) {
+        puts("Unsupported NAND geometry.");
+        return false;
+    }
+    const uint32_t block_sectors = pages * PAGE / SECTOR;
+    struct nrio_boot_rom primary = nrio_inspect_primary_route(info->sectors);
+    if (primary.address != NRIO_RAW_SECONDARY_TABLE || !recognized_map(primary) ||
+        !primary.size || primary.size > (UDISK_MAP_BYTES / 4) * MAP_BYTES) {
+        puts("Need a recognized direct boot\nROM at physical 0x40000.");
+        return false;
+    }
+
+    uint8_t marker_sector[SECTOR];
+    if (!nrio_recovery_read(NRIO_RAW_SECONDARY_TABLE / SECTOR - 1, 1, marker_sector) ||
+        !memcmp(marker_sector + SECTOR - 4, "QAFE", 4)) {
+        puts("Secondary boot is skipped or\nits marker is unreadable.");
+        return false;
+    }
+    bool old_chunks[LEGACY_CHUNKS] = {false};
+    for (uint32_t at = 0; at < primary.size; at += MAP_BYTES) {
+        const uint32_t entry = at / MAP_BYTES;
+        if (!(entry % (SECTOR / 4)) &&
+            !nrio_recovery_read(NRIO_RAW_PRIMARY_TABLE / SECTOR + entry / (SECTOR / 4), 1, marker_sector)) {
+            puts("Could not read direct-boot map.");
+            return false;
+        }
+        const uint32_t address = word(marker_sector + (entry % (SECTOR / 4)) * 4);
+        if (!full_map_entry(address, info->sectors) || address < NRIO_RAW_SECONDARY_TABLE) {
+            puts("Direct-boot map is invalid or\noverlaps the safe-mode region.");
+            return false;
+        }
+        if (address < RUNTIME_END) {
+            unsigned index = (address - NRIO_RAW_SECONDARY_TABLE) / MAP_BYTES;
+            if (old_chunks[index]) {
+                puts("Direct-boot map repeats a chunk.");
+                return false;
+            }
+            old_chunks[index] = true;
+        }
+    }
+
+    size_t length = 0;
+    uint8_t *image = load_file(root, "safe-replacement.nds", SAFE_BYTES, &length);
+    if (!image) return false;
+    bool converted = false;
+    uint8_t *safe = NULL, *primary_map = NULL, *secondary_map = NULL, *payload = NULL;
+    struct nrio_sector_patch *patches = NULL;
+    uint32_t *allocations = NULL;
+    // Dumped compact ROMs can retain the old CRC after an ARM7 relocation.
+    // Fix only the staged copy, then validate its layout and ARM7 boot stub.
+    uint16_t crc = nrio_safe_mode_crc16(image, 0x15e);
+    image[0x15e] = (uint8_t)crc;
+    image[0x15f] = (uint8_t)(crc >> 8);
+    if (!replacement_header(image, length)) {
+        puts("Invalid safe-mode ROM layout.");
+        goto done;
+    }
+    const uint32_t used = word(image + 0x80);
+    const uint32_t src = word(image + 0x30), dest = word(image + 0x38), bytes = word(image + 0x3c);
+    if (word(image + 0x34) != dest ||
+        !((dest == 0x03800000 && bytes == 0x38) || (dest == 0x02380000 && bytes == SECTOR)) ||
+        !safe_mode_payload_word(image + src, dest, bytes) ||
+        (isDSiMode() && dest != 0x02380000)) {
+        puts("Need compatible safe-mode ARM7.\nUse a DSi-patched ROM on DSi.");
+        goto done;
+    }
+
+    // Never reclaim occupied space for safe mode. In the explicitly replaced
+    // secondary-table and uDisk ranges, warn about unmapped main bytes but
+    // do not infer ownership of spare data. The write preflight also checks
+    // spare records for the pages the live map does name.
+    // The stock map has eight 16 KiB entries per 128 KiB allocation.
+    const uint32_t safe_allocated = UDISK_ALLOCATION_BYTES;
+    unsigned leftover_pages = 0;
+    uint32_t first_leftover = 0;
+    const uint32_t block_bytes = pages * PAGE;
+    for (uint32_t base = SAFE_START / block_bytes * block_bytes; base < RUNTIME_END; base += block_bytes) {
+        if (base >= NRIO_RAW_SECONDARY_TABLE + UDISK_ALLOCATION_BYTES &&
+            base < UDISK_PAYLOAD_NAND_OFFSET) continue;
+        if (!nrio_recovery_read_snapshot(base / SECTOR, snapshot, info->workspace_bytes)) {
+            report_region_write_error();
+            goto done;
+        }
+        for (uint32_t row = 0; row < pages; ++row) {
+            uint32_t physical = base + row * PAGE;
+            bool in_safe = physical >= SAFE_START && physical < SAFE_START + safe_allocated;
+            bool in_secondary = physical >= NRIO_RAW_SECONDARY_TABLE &&
+                                physical < NRIO_RAW_SECONDARY_TABLE + UDISK_ALLOCATION_BYTES;
+            bool in_runtime = physical >= UDISK_PAYLOAD_NAND_OFFSET;
+            if (!in_safe && !in_secondary && !in_runtime) continue;
+            bool owns = !in_safe && old_chunks[(physical - NRIO_RAW_SECONDARY_TABLE) / MAP_BYTES];
+            const uint8_t *record = snapshot + row * (PAGE + SPARE);
+            if (owns || blank(record, PAGE + SPARE)) continue;
+            if (in_safe || !blank(record + PAGE, SPARE)) {
+                region_report("Unexpected %s at %08lX.\nNo changes made.\n",
+                              in_safe ? "safe-area data" : "spare data", (unsigned long)physical);
+                goto done;
+            }
+            if (!leftover_pages++) first_leftover = physical;
+        }
+    }
+    if (!nrio_recovery_read_snapshot(0, snapshot, info->workspace_bytes)) {
+        report_region_write_error();
+        goto done;
+    }
+    const uint32_t handoff = safe_mode_payload_word(image + src, dest, bytes);
+    for (unsigned page = 1; page <= 5; page += page == 1 ? 3 : 1) {
+        if (nrio_safe_mode_handoff(snapshot + page * (PAGE + SPARE) + PAGE) != handoff) {
+            puts("Safe-mode handoff differs from\nthis cart's boot spare.");
+            goto done;
+        }
+    }
+
+    const uint32_t safe_sectors = safe_allocated / SECTOR;
+    const uint32_t primary_sectors = UDISK_MAP_BYTES / SECTOR;
+    const uint32_t map_sectors = UDISK_ALLOCATION_BYTES / SECTOR;
+    const uint32_t runtime_sectors = UDISK_BYTES / SECTOR;
+    safe = malloc(safe_sectors * SECTOR);
+    primary_map = malloc(UDISK_MAP_BYTES);
+    secondary_map = malloc(UDISK_ALLOCATION_BYTES);
+    payload = malloc(block_sectors * SECTOR);
+    patches = malloc((safe_sectors + primary_sectors + map_sectors + runtime_sectors) * sizeof(*patches));
+    allocations = malloc(UDISK_ALLOCATION_COUNT * sizeof(*allocations));
+    if (!safe || !primary_map || !secondary_map || !payload || !patches || !allocations) {
+        puts("Not enough RAM for conversion.");
+        goto done;
+    }
+    memset(safe, 0xff, safe_sectors * SECTOR);
+    memcpy(safe, image, used);
+    memset(allocations, 0xff, UDISK_ALLOCATION_COUNT * sizeof(*allocations));
+    allocations[0] = SAFE_START;
+    udisk_expand_block_map(allocations, primary_map);
+    for (unsigned i = 0; i < UDISK_ALLOCATION_COUNT; ++i)
+        allocations[i] = i < UDISK_BYTES / UDISK_ALLOCATION_BYTES
+            ? UDISK_PAYLOAD_NAND_OFFSET + i * UDISK_ALLOCATION_BYTES : UINT32_MAX;
+    udisk_build_secondary_chunk(allocations, secondary_map);
+
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < runtime_sectors; ++i)
+        patches[count++] = (struct nrio_sector_patch){UDISK_PAYLOAD_NAND_OFFSET / SECTOR + i,
+            payload + (i % block_sectors) * SECTOR, NULL};
+    for (uint32_t i = 0; i < map_sectors; ++i)
+        patches[count++] = (struct nrio_sector_patch){NRIO_RAW_SECONDARY_TABLE / SECTOR + i,
+            secondary_map + i * SECTOR, NULL};
+
+    // On 256 KiB erase blocks the safe image and primary table share block 0.
+    // Keep their patches in LBA order so the block is erased only once.
+    uint32_t last = count;
+    for (uint32_t i = 0; i < safe_sectors; ++i)
+        patches[count++] = (struct nrio_sector_patch){SAFE_START / SECTOR + i, safe + i * SECTOR, NULL};
+    for (uint32_t i = 0; i < primary_sectors; ++i)
+        patches[count++] = (struct nrio_sector_patch){NRIO_RAW_PRIMARY_TABLE / SECTOR + i,
+            primary_map + i * SECTOR, NULL};
+    if (pages == 128) qsort(patches + last, count - last, sizeof(*patches), compare_patch);
+
+    char warning[192];
+    if (leftover_pages) {
+        snprintf(warning, sizeof(warning), "Old direct boot is overwritten.\n"
+                 "%u unmapped page(s) replaced.\nFirst at 0x%06lX.\n"
+                 "Install safe mode + uDisk 1.45.\nNo filesystem format.",
+                 leftover_pages, (unsigned long)first_leftover);
+    } else {
+        strcpy(warning, "Old direct boot is overwritten.\n"
+               "Install safe mode + uDisk 1.45.\nNo filesystem format.");
+    }
+    converted = run_plan(root, info, snapshot, patches, count, "Convert direct-boot cart", false,
+             payload, NULL, NULL, warning, preview ? PLAN_PREVIEW : PLAN_WRITE);
+done:
+    free(allocations);
+    free(patches);
+    free(payload);
+    free(secondary_map);
+    free(primary_map);
+    free(safe);
+    free(image);
+    return converted;
+}
+
+bool nrio_convert_direct_boot(const char *root, const struct nrio_raw_info *info,
+                              uint8_t *snapshot, bool preview)
+{
+    if (!preview || !root) return convert_direct_boot(root, info, snapshot, preview);
+    char path[64];
+    snprintf(path, sizeof(path), "%s/CONVERSION-PREVIEW.TXT", root);
+    region_log = fopen(path, "w");
+    if (region_log)
+        fprintf(region_log, "Direct-boot conversion preview. NAND ID %08lX.\n",
+                (unsigned long)info->nand_id);
+    const bool ok = convert_direct_boot(root, info, snapshot, true);
+    if (region_log) {
+        bool saved = fprintf(region_log, "%s. No NAND writes made.\n",
+                             ok ? "Preflight passed" : "Preflight stopped") >= 0 && !ferror(region_log);
+        if (fclose(region_log)) saved = false;
+        region_log = NULL;
+        if (saved) puts("Saved CONVERSION-PREVIEW.TXT.");
+    }
+    return ok;
 }
 
 void nrio_install_hidden_xulu(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot)
@@ -1462,7 +1737,7 @@ void nrio_install_hidden_xulu(const char *root, const struct nrio_raw_info *info
         patches[payload_sectors + i] = (struct nrio_sector_patch){NRIO_RAW_SECONDARY_TABLE / SECTOR + i,
                                                                  map + i * SECTOR, NULL};
     run_plan(root, info, snapshot, patches, payload_sectors + map_sectors,
-             title, false, payload, &source, &xulu, NULL);
+             title, false, payload, &source, &xulu, NULL, PLAN_WRITE);
 
 done:
     if (xulu.file) fclose(xulu.file);
@@ -1633,7 +1908,7 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
         : seed_secondary ? "Install missing uDisk table\nat secondary 0x40000."
                          : "Secondary 0x40000 will boot\nthe supplied uDisk ROM.";
     run_plan(root, info, snapshot, patches, payload_sectors + map_sectors, title,
-             false, buffer, NULL, &input, warning);
+             false, buffer, NULL, &input, warning, PLAN_WRITE);
 done:
     if (input.file) fclose(input.file);
     free(patches);

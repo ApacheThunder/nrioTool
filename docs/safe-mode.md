@@ -32,6 +32,47 @@ through to uDisk/XuluMenu on an FPGA DS Linker with the ROM that matched
 that cart. A newer DS Linker ROM could show a safe-mode screen on the
 FPGA cart and still fail to start uDisk.
 
+## Convert a direct-boot cart
+
+**Preview cart conversion** runs the same read-only checks and shows the
+planned physical ranges. It saves `nrioFiles/CONVERSION-PREVIEW.TXT` on
+independent storage. It does not write to NAND.
+
+Use **Advanced NAND tools → Convert direct-boot cart** for a recognized
+N-Card layout whose primary table boots a ROM at `0x40000`. Put a
+revision-compatible compact `safe-replacement.nds` in `nrioFiles/` on DSi
+SD or writable Slot-2 storage. Use a patched safe-mode ROM on DSi. A stale
+header CRC is fixed in the staged copy without altering your file.
+
+The tool checks that the safe-mode ARM7 handoff matches the cart's boot
+spare records. It builds a fresh primary table at `0x8000` for the new
+safe-mode ROM at `0x20000` and a secondary table at `0x40000` for bundled
+stock uDisk 1.45 at `0x80000`. Both tables use the stock 64 KiB layout
+and dummy-entry pattern. The safe-mode map covers one full 128 KiB
+allocation, so the first unused row starts with `0xFFFFFFFF`. No donor
+tables are needed. It backs up
+every affected erase block before asking you to hold **L + R** and
+press **A**. It writes and verifies the firmware before publishing
+the new primary table. Unmapped main data in the secondary-table write
+range (`0x40000–0x5FFFF`) and the stock uDisk write range
+(`0x80000–0x13FFFF`) is reported before confirmation and replaced only
+if you proceed. Unexpected spare data and occupied safe-mode space still
+stop the conversion.
+
+This replaces the old direct-boot ROM route and can overwrite parts of its
+ROM. It does not format the filesystem. Power loss before completion can
+still interrupt the conversion, so keep the backup on independent storage.
+After verifying normal boot, you can install XuluMenu to NAND using the
+separate **uDisk setup** menu.
+
+Apache Thunder reported four successful direct-boot bootleg conversions.
+On the Layton cart, safe mode and stock uDisk both booted without a
+padding repair. The Pokémon cart needed a separate repair before
+conversion. Its post-conversion dump has eight primary entries and 48
+secondary entries, both unused table tails match the stock pattern, and
+uDisk 1.45 matches the bundled payload byte for byte. These are results
+for the carts tested, not a compatibility guarantee for every clone.
+
 ## Bypass safe mode or undo a bypass
 
 **Advanced NAND tools → Bypass safe mode** redirects boot to a verified
@@ -61,4 +102,10 @@ another page is unstable or the layout is not recognized.
 
 - **Safe area contains other data** means the tool could not verify a usable layout for the requested ROM. Don’t force it or intentionally brick the cart. Keep the report, exact message, and backup.
 - A narrow page-`0xE` exception may be offered during replacement if the spare data and main-page pattern match otherwise erased padding with a few cleared bits. It is not a general “ignore read errors” option. The backup retains the original read. Use **B** if you’re unsure. Accepting the exception still requires the normal write confirmation.
+- During that Pokémon cart's first conversion attempt, a readback
+  mismatch at page `0xF` (`0x7800`) stopped the read-only check. Apache
+  separately restored the padding and reported successful boot after
+  conversion. The later main dump reads all `FF` from
+  `0x3000–0x7FFF`. This is a hardware finding for that layout, not a
+  general rule that this range can be erased on every cart.
 - Replacement diagnostics go to `nrioFiles/ADVANCED.TXT`. Staged writes keep `region-NNN/blocks.bin` and `region-NNN/SESSION.TXT` with the original main and spare bytes. Keep those if verification fails. The region extractor can verify the snapshot and export its individual blocks. [Region extractor](https://github.com/nextcode4u/DLDI-REA-Decomp/blob/main/n-card/nrioTool/unpack_region.py)

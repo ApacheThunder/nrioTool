@@ -970,7 +970,7 @@ void nrioTool_sd_recovery(int action, const char *root)
     if (action == 2) mode = NRIO_RAW_MAIN_READ;
     if (action == 4 || action == 12) mode = NRIO_RAW_SD_BLOCK0_RESTORE;
     if (action == 13) mode = NRIO_RAW_SD_FORCE_BLOCK0;
-    if ((action >= 6 && action <= 11) || action == 15) mode = NRIO_RAW_SD_REGION_INSTALL;
+    if ((action >= 6 && action <= 11) || (action >= 14 && action <= 16)) mode = NRIO_RAW_SD_REGION_INSTALL;
     if (!select_view(mode, &info)) {
         uint32_t id;
         enum nrio_cart_probe_state probe = nrio_cart_probe_result(&id);
@@ -988,6 +988,8 @@ void nrioTool_sd_recovery(int action, const char *root)
         puts("Could not reserve the erase buffer.");
     } else if (action == 13) {
         force_saved_block0(root, &info, NULL, NULL);
+    } else if (action == 14 || action == 16) {
+        nrio_convert_direct_boot(root, &info, restore_image, action == 16);
     } else if (action == 15) {
         repair_boot_padding(root, &info);
     } else if (action == 12) {

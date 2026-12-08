@@ -1098,7 +1098,7 @@ enum class MenuAction {
 	DumpMain, DumpStage2, DumpUdisk, DumpFireline, DumpBanner, DumpCartRom, Dumps, QuickNandDump, FullNandDump, UdiskMapDump,
 	BootCart, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
 	CheckCart, ColdRecovery, ExportRecovery, CompareC1, SaveBlock0, Advanced, BuildUpdate,
-	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, RepairBootPadding, ReplaceSafeMode, RepairUdisk, UdiskSetup, QuickFormat, FullFormat, Format32kTest,
+	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, RepairBootPadding, ReplaceSafeMode, ConvertDirectBoot, PreviewConversion, RepairUdisk, UdiskSetup, QuickFormat, FullFormat, Format32kTest,
 	InstallUdisk, InstallCustomUdisk, InstallXulu, SetupStockMenu, CopyXMenu, RemoveUpdater, InstallAutoboot, RemoveAutoboot,
 	DumpFatSector, RestoreFatSector, DumpFatImage, FormatHelp,
 };
@@ -1277,6 +1277,8 @@ static void RunAdvancedMenu(const char *startupRecoveryRoot) {
 		{MenuAction::InstallBanner, "Install custom banner"},
 		{MenuAction::PatchSafeMode, "Patch safe mode for DSi"},
 		{MenuAction::ReplaceSafeMode, "Install/replace safe mode"},
+		{MenuAction::PreviewConversion, "Preview cart conversion"},
+		{MenuAction::ConvertDirectBoot, "Convert direct-boot cart"},
 		{MenuAction::BypassSafeMode, "Bypass safe mode"},
 		{MenuAction::UdiskSetup, "uDisk setup"},
 		{MenuAction::SaveBlock0, "Dump block 0"},
@@ -1291,6 +1293,8 @@ static void RunAdvancedMenu(const char *startupRecoveryRoot) {
 			case MenuAction::InstallBanner: RunRecoveryAction(1, startupRecoveryRoot); break;
 			case MenuAction::PatchSafeMode: RunRecoveryAction(0, startupRecoveryRoot); break;
 			case MenuAction::ReplaceSafeMode: RunRecoveryAction(6, startupRecoveryRoot); break;
+			case MenuAction::PreviewConversion: RunRecoveryAction(16, startupRecoveryRoot); break;
+			case MenuAction::ConvertDirectBoot: RunRecoveryAction(14, startupRecoveryRoot); break;
 			case MenuAction::BypassSafeMode: RunRecoveryAction(9, startupRecoveryRoot); break;
 			case MenuAction::UdiskSetup: RunUdiskSetupMenu(startupRecoveryRoot ? startupRecoveryRoot : RecoveryStorageRoot()); break;
 			case MenuAction::SaveBlock0: RunRecoveryAction(2, startupRecoveryRoot); break;
