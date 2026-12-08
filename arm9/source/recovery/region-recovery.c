@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 
 #include "region-recovery.h"
+#include "session-undo.h"
 #include "udisk/updater.h"
 #include "udisk/menu/udisk-upgrade-check.h"
 #include "common/assets/bundle-assets.h"
@@ -414,7 +415,21 @@ static bool validate_saved_region(FILE *backup, const struct nrio_raw_info *info
     return fgetc(backup) == EOF && !ferror(backup) && fseek(backup, start, SEEK_SET) == 0;
 }
 
-enum region_plan_mode { PLAN_WRITE, PLAN_PREVIEW };
+enum region_plan_mode { PLAN_WRITE, PLAN_CONVERSION, PLAN_PREVIEW };
+
+static bool save_undo_manifest(const char *directory, struct nrio_undo_manifest *undo)
+{
+    char path[72], part[72];
+    snprintf(path, sizeof(path), "%s/undo.bin", directory);
+    snprintf(part, sizeof(part), "%s/undo.part", directory);
+    FILE *file = fopen(part, "wb");
+    if (!file) return false;
+    bool ok = fwrite(undo, sizeof(*undo), 1, file) == 1;
+    if (fclose(file)) ok = false;
+    if (ok && rename(part, path) == 0) return true;
+    remove(part);
+    return false;
+}
 
 /* Spool the complete physical block snapshots before authorizing any erase. */
 static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot,
@@ -430,6 +445,10 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
     uint32_t block_sectors = nrio_recovery_pages_per_block() * PAGE / SECTOR;
     const bool bios = bios_data != NULL;
     const bool preview = mode == PLAN_PREVIEW;
+    struct nrio_undo_manifest undo = {
+        .nand_id = info->nand_id, .sectors = info->sectors,
+        .pages = nrio_recovery_pages_per_block(),
+    };
     uint32_t ram_crc[7];
     char directory[48] = {0}, path[72] = {0}, temporary[72] = {0};
     FILE *backup = NULL, *log = NULL;
@@ -459,6 +478,8 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
         uint32_t lba = patches[i].lba / block_sectors * block_sectors;
         i = batch_limit(patches, count, i, lba, block_sectors);
     }
+    if (mode == PLAN_CONVERSION && (!backup || expected_blocks > NRIO_UNDO_MAX_BLOCKS))
+        goto done;
     if (!root && !preview && (!bios || expected_blocks > sizeof(ram_crc) / sizeof(*ram_crc))) return false;
     if (backup && (fwrite(signature, sizeof(signature), 1, backup) != 1 ||
         fwrite(&expected_blocks, sizeof(expected_blocks), 1, backup) != 1)) {
@@ -503,6 +524,11 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
 
         uint32_t header[] = {lba, info->nand_id, info->workspace_bytes,
                              nrio_update_crc32(UINT32_MAX, snapshot, info->workspace_bytes)};
+        if (mode == PLAN_CONVERSION) {
+            undo.blocks[block_count] = (struct nrio_undo_block){lba, header[3],
+                                                               nrio_recovery_planned_crc()};
+            ++undo.count;
+        }
         if (!backup && !preview) ram_crc[block_count] = header[3];
         if (backup && (fwrite(header, sizeof(header), 1, backup) != 1 ||
             fwrite(snapshot, info->workspace_bytes, 1, backup) != 1)) {
@@ -535,6 +561,13 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
                       "All checks passed. No writes.\n", (unsigned long)block_count);
         if (warning) region_report("%s\n", warning);
         success = true;
+        goto done;
+    }
+    if (mode == PLAN_CONVERSION) nrio_undo_seal(&undo);
+    if (mode == PLAN_CONVERSION &&
+        (!nrio_undo_valid(&undo, info->nand_id, info->sectors, undo.pages) ||
+         !save_undo_manifest(directory, &undo))) {
+        region_report("Could not save undo manifest.\n");
         goto done;
     }
     nrio_region_screen(title);
@@ -662,6 +695,117 @@ done:
     if (backup) fclose(backup);
     if (*temporary) remove(temporary);
     return success;
+}
+
+static bool check_undo_blocks(FILE *backup, const struct nrio_raw_info *info,
+                              const struct nrio_undo_manifest *undo, uint8_t *original,
+                              uint8_t *live, bool changed[NRIO_UNDO_MAX_BLOCKS])
+{
+    if (fseek(backup, 0, SEEK_SET)) return false;
+    char tag[8];
+    uint32_t count;
+    if (fread(tag, sizeof(tag), 1, backup) != 1 || memcmp(tag, "NRIOREG1", sizeof(tag)) ||
+        fread(&count, sizeof(count), 1, backup) != 1 || count != undo->count) return false;
+    for (unsigned i = 0; i < count; ++i) {
+        const struct nrio_undo_block block = undo->blocks[i];
+        if (!read_saved_block(backup, info, block.lba, original) ||
+            nrio_update_crc32(UINT32_MAX, original, info->workspace_bytes) != block.before) {
+            region_report("Backup mismatch at 0x%06lX.\n", (unsigned long)block.lba * SECTOR);
+            return false;
+        }
+        if (!nrio_recovery_read_snapshot(block.lba, live, info->workspace_bytes)) {
+            report_region_write_error();
+            return false;
+        }
+        const enum nrio_undo_match match = nrio_undo_match(
+            nrio_update_crc32(UINT32_MAX, live, info->workspace_bytes), block);
+        if (match == NRIO_UNDO_UNKNOWN) {
+            region_report("Live block differs at 0x%06lX.\n", (unsigned long)block.lba * SECTOR);
+            return false;
+        }
+        changed[i] = match == NRIO_UNDO_RESTORE;
+    }
+    return fgetc(backup) == EOF && !ferror(backup);
+}
+
+void nrio_restore_conversion(const char *root, unsigned index, const struct nrio_raw_info *info,
+                             uint8_t *snapshot)
+{
+    nrio_region_screen("Restore saved conversion");
+    if (!root || index > 999) return;
+    char path[72];
+    snprintf(path, sizeof(path), "%s/region-%03u/undo.bin", root, index);
+    FILE *manifest = fopen(path, "rb");
+    struct nrio_undo_manifest undo;
+    bool valid = manifest && fread(&undo, sizeof(undo), 1, manifest) == 1 &&
+                 fgetc(manifest) == EOF && !ferror(manifest);
+    if (manifest) fclose(manifest);
+    if (!valid || !nrio_undo_valid(&undo, info->nand_id, info->sectors, nrio_recovery_pages_per_block())) {
+        puts("No valid matching undo manifest.\nNo NAND changes made.");
+        return;
+    }
+
+    snprintf(path, sizeof(path), "%s/region-%03u/blocks.bin", root, index);
+    FILE *backup = fopen(path, "rb");
+    uint8_t *live = malloc(info->workspace_bytes);
+    bool changed[NRIO_UNDO_MAX_BLOCKS];
+    unsigned attempted = 0;
+    if (!backup || !live || !check_undo_blocks(backup, info, &undo, snapshot, live, changed)) {
+        puts("Could not verify this session.\nNo NAND changes made.");
+        goto done;
+    }
+    printf("region-%03u  NAND %08lX\n", index, (unsigned long)info->nand_id);
+    unsigned total = 0;
+    for (unsigned i = 0; i < undo.count; ++i) {
+        if (!changed[i]) continue;
+        if (total < 5)
+            printf("Restore block at 0x%06lX\n", (unsigned long)undo.blocks[i].lba * SECTOR);
+        ++total;
+    }
+    if (!total) {
+        puts("Session already matches backup.\nNo NAND changes made.");
+        goto done;
+    }
+    if (total > 5) printf("Plus %u more block(s).\n", total - 5);
+    puts("This restores the old boot route.\nKeep power on during the write.");
+    if (!nrio_confirm_write()) goto done;
+
+    // Recheck the complete session after confirmation as well. A partially
+    // programmed block with unknown contents is never a match for undo.
+    bool rechecked[NRIO_UNDO_MAX_BLOCKS];
+    if (!check_undo_blocks(backup, info, &undo, snapshot, live, rechecked) ||
+        memcmp(changed, rechecked, undo.count * sizeof(*changed)) ||
+        fseek(backup, 12, SEEK_SET)) {
+        puts("Session changed after preview.\nNo NAND changes made.");
+        goto done;
+    }
+    for (unsigned i = 0; i < undo.count; ++i) {
+        const struct nrio_undo_block block = undo.blocks[i];
+        if (!read_saved_block(backup, info, block.lba, snapshot) ||
+            nrio_update_crc32(UINT32_MAX, snapshot, info->workspace_bytes) != block.before)
+            goto interrupted;
+        if (!changed[i]) continue;
+        nrio_region_screen("Restoring session");
+        printf("Block at 0x%06lX\nChecking, writing, verifying.\n", (unsigned long)block.lba * SECTOR);
+        if (!nrio_recovery_restore_session_block(block.lba, snapshot, block.after)) {
+            struct nrio_raw_write_error error;
+            nrio_recovery_get_write_error(&error);
+            if (error.stage == NRIO_RAW_WRITE_ERASE || error.stage == NRIO_RAW_WRITE_PROGRAM ||
+                error.stage == NRIO_RAW_WRITE_VERIFY_READ || error.stage == NRIO_RAW_WRITE_VERIFY_DATA)
+                ++attempted;
+            report_region_write_error();
+            goto interrupted;
+        }
+        ++attempted;
+    }
+    puts("Original boot region verified.\nRestart to test the cart.");
+    goto done;
+interrupted:
+    puts(attempted ? "Restore stopped. NAND may\nbe partly updated." :
+                     "Restore stopped. No changes made.");
+done:
+    free(live);
+    if (backup) fclose(backup);
 }
 
 static bool load_range(const uint8_t *header, unsigned field, uint32_t lo, uint32_t hi)
@@ -1599,7 +1743,7 @@ static bool convert_direct_boot(const char *root, const struct nrio_raw_info *in
                "Install safe mode + uDisk 1.45.\nNo filesystem format.");
     }
     converted = run_plan(root, info, snapshot, patches, count, "Convert direct-boot cart", false,
-             payload, NULL, NULL, warning, preview ? PLAN_PREVIEW : PLAN_WRITE);
+             payload, NULL, NULL, warning, preview ? PLAN_PREVIEW : PLAN_CONVERSION);
 done:
     free(allocations);
     free(patches);

@@ -73,6 +73,24 @@ secondary entries, both unused table tails match the stock pattern, and
 uDisk 1.45 matches the bundled payload byte for byte. These are results
 for the carts tested, not a compatibility guarantee for every clone.
 
+## Undo a saved conversion
+
+**Advanced NAND tools → Restore saved conversion** lists new conversion
+sessions that have both the original `blocks.bin` and an undo manifest.
+Keep these together in their original `nrioFiles/region-NNN/` directory.
+Review the selected session, then hold **L + R** and press **A** to
+restore the original boot-region blocks. The primary table is restored
+last. This does not restore files deleted by a later format.
+
+nrioTool checks the NAND ID and geometry, confirms every saved block's
+CRC, and verifies that the live blocks match their recorded before or
+after state. Unchanged blocks are skipped. A completed block from an
+interrupted conversion can be restored, but a partially programmed
+block with unknown contents causes the tool to stop before writing.
+Older backups without `undo.bin` cannot use this option. Keep the
+original backup even after a successful undo. The new undo option has
+passed offline replay and still needs a hardware test.
+
 ## Bypass safe mode or undo a bypass
 
 **Advanced NAND tools → Bypass safe mode** redirects boot to a verified

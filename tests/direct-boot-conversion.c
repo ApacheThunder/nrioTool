@@ -1,0 +1,250 @@
+/* Replay conversion against local raw-main, spare, safe ROM and stock uDisk fixtures.
+   The ROM and dump fixtures are supplied locally and aren't redistributed. */
+#include "recovery/region-recovery.h"
+#include "recovery_nand/raw_nand.h"
+#include "common/assets/bundle-assets.h"
+#include "udisk/updater.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+enum { END = 0x140000, MAX_PAGES = END / PAGE_SIZE, STORAGE = MAX_PAGES * PAGE_RECORD_SIZE };
+static uint8_t flash[STORAGE], before[STORAGE], main_dump[END], workspace[NRIO_RAW_WORKSPACE_BYTES];
+static uint8_t stock[0xc0000], blank_map[UDISK_MAP_BYTES];
+static uint8_t snapshot_buffer[NRIO_RAW_WORKSPACE_BYTES], work[NRIO_RAW_WORKSPACE_BYTES];
+static struct nrio_raw_write_error error;
+static uint32_t pages, loaded, erase_order[12], erases;
+static bool backup_ready, fail_verify, allow_write;
+
+static uint32_t word(const uint8_t *p)
+{
+    return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+bool nand_load_page(u32 page, bool spare)
+{
+    (void)spare;
+    assert(page < MAX_PAGES);
+    loaded = page;
+    return true;
+}
+bool nand_read_sector(u32 column, u8 *out)
+{
+    memcpy(out, flash + loaded * PAGE_RECORD_SIZE + column * SECTOR_SIZE, SECTOR_SIZE);
+    if (fail_verify && erases && loaded == 0x80000 / PAGE_SIZE && !column) out[0] ^= 1;
+    return true;
+}
+bool nand_read_spare(u8 *out)
+{
+    memcpy(out, flash + loaded * PAGE_RECORD_SIZE + PAGE_SIZE, SPARE_SIZE);
+    return true;
+}
+bool nand_erase_block(u32 page)
+{
+    assert(allow_write && backup_ready && !(page % pages));
+    assert(erases < sizeof(erase_order) / sizeof(*erase_order));
+    erase_order[erases++] = page * PAGE_SIZE;
+    memset(flash + page * PAGE_RECORD_SIZE, 0xff, pages * PAGE_RECORD_SIZE);
+    return true;
+}
+bool nand_program_page(u32 page, const u8 *in)
+{
+    assert(erases && page >= erase_order[erases - 1] / PAGE_SIZE &&
+           page < erase_order[erases - 1] / PAGE_SIZE + pages);
+    memcpy(flash + page * PAGE_RECORD_SIZE, in, PAGE_RECORD_SIZE);
+    return true;
+}
+uint32_t nrio_recovery_pages_per_block(void) { return pages; }
+bool nrio_recovery_read(uint32_t sector, uint32_t count, void *out)
+{
+    assert(sector + count <= END / SECTOR_SIZE);
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t at = sector + i;
+        memcpy((uint8_t *)out + i * SECTOR_SIZE,
+               flash + at / 4 * PAGE_RECORD_SIZE + at % 4 * SECTOR_SIZE, SECTOR_SIZE);
+    }
+    return true;
+}
+bool nrio_recovery_read_snapshot(uint32_t lba, void *out, uint32_t bytes)
+{
+    assert(lba % (pages * 4) == 0 && bytes == pages * PAGE_RECORD_SIZE);
+    return read_block_snapshot(lba / 4, pages, out, &error);
+}
+bool nrio_recovery_patch_snapshot(uint32_t lba, const void *snapshot,
+                                  const struct nrio_sector_patch *patches, uint32_t count,
+                                  bool install, bool padding)
+{
+    return patch_block_snapshot(lba / 4, pages, work, snapshot, patches, count, install, padding, &error);
+}
+bool nrio_recovery_patch_udisk_snapshot(uint32_t lba, const void *snapshot,
+                                       const struct nrio_sector_patch *patches, uint32_t count,
+                                       bool install)
+{
+    return patch_udisk_block_snapshot(lba / 4, pages, work, snapshot, patches, count, install, &error);
+}
+uint32_t nrio_recovery_planned_crc(void)
+{
+    return nrio_update_crc32(UINT32_MAX, work, pages * PAGE_RECORD_SIZE);
+}
+bool nrio_recovery_restore_session_block(uint32_t lba, const uint8_t *backup, uint32_t current_crc)
+{
+    return restore_session_block(lba / 4, pages, work, backup, current_crc, &error);
+}
+void nrio_recovery_get_write_error(struct nrio_raw_write_error *out) { *out = error; }
+bool nrio_confirm_padding_erase(void) { abort(); }
+bool nrio_confirm_write(void) { backup_ready = true; return allow_write; }
+void nrio_region_screen(const char *title) { puts(title); }
+
+uint32_t nrio_update_crc32(uint32_t crc, const uint8_t *data, size_t size)
+{
+    while (size--) {
+        crc ^= *data++;
+        for (unsigned i = 0; i < 8; ++i)
+            crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0);
+    }
+    return crc;
+}
+/* Use the same raw stock payload that the build embeds. */
+bool nrio_asset_expand(unsigned id, void *out, size_t length)
+{
+    assert(id < NRIO_ASSET_UDISK_CHUNKS && length == UDISK_ALLOCATION_BYTES);
+    memcpy(out, stock + id * UDISK_ALLOCATION_BYTES, length);
+    return true;
+}
+static void load_fixture(const char *path, void *out, size_t bytes)
+{
+    FILE *f = fopen(path, "rb");
+    assert(f && fread(out, 1, bytes, f) == bytes && fclose(f) == 0);
+}
+static void reset(bool write, bool corrupt)
+{
+    memcpy(flash, before, STORAGE);
+    memset(&error, 0, sizeof(error));
+    erases = 0;
+    backup_ready = false;
+    allow_write = write;
+    fail_verify = corrupt;
+}
+static unsigned next_region(const char *root)
+{
+    char path[100];
+    struct stat st;
+    for (unsigned i = 0; i < 100; ++i) {
+        snprintf(path, sizeof(path), "%s/region-%03u", root, i);
+        if (stat(path, &st)) return i;
+    }
+    abort();
+}
+
+int main(int argc, char **argv)
+{
+    assert(argc == 6);
+    load_fixture(argv[5], blank_map, sizeof(blank_map));
+    load_fixture(argv[4], stock, sizeof(stock));
+    load_fixture(argv[1], main_dump, END);
+    load_fixture(argv[2], workspace, 64 * SPARE_SIZE);
+    memset(before, 0xff, sizeof(before));
+    for (unsigned i = 0; i < MAX_PAGES; ++i) {
+        memcpy(before + i * PAGE_RECORD_SIZE, main_dump + i * PAGE_SIZE, PAGE_SIZE);
+        if (i < 64) memcpy(before + i * PAGE_RECORD_SIZE + PAGE_SIZE, workspace + i * SPARE_SIZE, SPARE_SIZE);
+    }
+    for (pages = 64; pages <= 128; pages *= 2) {
+        const struct nrio_raw_info info = {0x40000, pages * PAGE_RECORD_SIZE, 0x1d80f1ad};
+        reset(false, false);
+        unsigned preview_id = next_region(argv[3]);
+        assert(nrio_convert_direct_boot(argv[3], &info, snapshot_buffer, true));
+        assert(!backup_ready && !erases && next_region(argv[3]) == preview_id);
+        nrio_convert_direct_boot(argv[3], &info, snapshot_buffer, false);
+        assert(backup_ready && !erases && !memcmp(flash, before, STORAGE));
+
+        reset(true, false);
+        flash[0x20000 / PAGE_SIZE * PAGE_RECORD_SIZE] = 0x42;
+        nrio_convert_direct_boot(argv[3], &info, snapshot_buffer, false);
+        assert(!backup_ready && !erases);
+
+        const unsigned tail = (0x13f800 / PAGE_SIZE) * PAGE_RECORD_SIZE;
+        // Only the XuluMenu fixture has the offending page outside its live ROM.
+        if (word(main_dump + 0x40000) == 0xea00002e) {
+            reset(false, false);
+            flash[tail] = 0xfc;
+            nrio_convert_direct_boot(argv[3], &info, snapshot_buffer, false);
+            assert(backup_ready && !erases && flash[tail] == 0xfc);
+            reset(true, false);
+            flash[tail] = 0x42;
+            const unsigned gap = 0x60000 / PAGE_SIZE * PAGE_RECORD_SIZE;
+            flash[gap] = 0x61;
+            nrio_convert_direct_boot(argv[3], &info, snapshot_buffer, false);
+            assert(erases && flash[tail] == stock[0xbf800] && flash[gap] == 0x61);
+            reset(true, false);
+            flash[tail + PAGE_SIZE + 1] = 0xfe;
+            nrio_convert_direct_boot(argv[3], &info, snapshot_buffer, false);
+            assert(!backup_ready && !erases);
+        }
+
+        reset(true, true);
+        unsigned interrupted_session = next_region(argv[3]);
+        assert(!nrio_convert_direct_boot(argv[3], &info, snapshot_buffer, false));
+        assert(erases == 1 && erase_order[0] == 0x80000 &&
+               error.stage == NRIO_RAW_WRITE_VERIFY_DATA && !memcmp(flash, before, 0x80000 / PAGE_SIZE * PAGE_RECORD_SIZE));
+        fail_verify = false;
+        memset(&error, 0, sizeof(error));
+        erases = 0;
+        nrio_restore_conversion(argv[3], interrupted_session, &info, snapshot_buffer);
+        assert(erases == 1 && !memcmp(flash, before, STORAGE));
+
+        reset(true, false);
+        const unsigned after_table = 0x18000 / PAGE_SIZE * PAGE_RECORD_SIZE;
+        flash[after_table] = 0x24;
+        unsigned saved_session = next_region(argv[3]);
+        assert(nrio_convert_direct_boot(argv[3], &info, snapshot_buffer, false));
+        assert(erases == (pages == 64 ? 9 : 5) && erase_order[erases-1] == 0);
+        assert(flash[after_table] == 0x24);
+        uint8_t sector[SECTOR_SIZE];
+        for (unsigned i = 0; i < sizeof(blank_map) / SECTOR_SIZE; ++i) {
+            assert(nrio_recovery_read(0x8000 / SECTOR_SIZE + i, 1, sector));
+            unsigned skip = i ? 0 : 8 * 4;
+            assert(!memcmp(sector + skip, blank_map + i * SECTOR_SIZE + skip, SECTOR_SIZE - skip));
+            if (!i) {
+                for (unsigned j = 0; j < 8; ++j) assert(word(sector + j * 4) == 0x20000 + j * 0x4000);
+                assert(word(sector + 32) == UINT32_MAX);
+            }
+        }
+        assert(nrio_inspect_boot(0x8000, info.sectors).kind == NRIO_BOOT_PATCHED);
+        assert(nrio_recovery_read(0x40000 / SECTOR_SIZE, 1, sector));
+        assert(word(sector) == 0x80000 && word(sector+47*4) == 0x13c000 && word(sector+48*4) == UINT32_MAX);
+        for (unsigned i = 0; i < sizeof(blank_map) / SECTOR_SIZE; ++i) {
+            assert(nrio_recovery_read(0x40000 / SECTOR_SIZE + i, 1, sector));
+            for (unsigned j = 0; j < SECTOR_SIZE; j += 4) {
+                unsigned off = i * SECTOR_SIZE + j;
+                assert(word(sector + j) == (off < 48 * 4 ? 0x80000 + off / 4 * 0x4000 :
+                                                            word(blank_map + off)));
+            }
+        }
+        for (unsigned i = 0; i < NRIO_ASSET_UDISK_CHUNKS; ++i) {
+            assert(nrio_recovery_read((0x80000 + i * UDISK_ALLOCATION_BYTES) / SECTOR_SIZE, 1, sector));
+            assert(!memcmp(sector, stock + i * UDISK_ALLOCATION_BYTES, SECTOR_SIZE));
+        }
+        assert(nrio_inspect_boot(0x40000, info.sectors).kind == NRIO_BOOT_UDISK);
+        for (unsigned i = 0; i < sizeof(stock) / SECTOR_SIZE; ++i) {
+            assert(nrio_recovery_read(0x80000 / SECTOR_SIZE + i, 1, sector));
+            assert(!memcmp(sector, stock + i * SECTOR_SIZE, SECTOR_SIZE));
+        }
+        assert(!memcmp(flash, before, 0x8000 / PAGE_SIZE * PAGE_RECORD_SIZE));
+        erases = 0;
+        unsigned foreign_byte = 0x80000 / PAGE_SIZE * PAGE_RECORD_SIZE;
+        flash[foreign_byte] ^= 0x20;
+        nrio_restore_conversion(argv[3], saved_session, &info, snapshot_buffer);
+        assert(!erases);
+        flash[foreign_byte] ^= 0x20;
+        allow_write = false;
+        nrio_restore_conversion(argv[3], saved_session, &info, snapshot_buffer);
+        assert(!erases);
+        allow_write = true;
+        nrio_restore_conversion(argv[3], saved_session, &info, snapshot_buffer);
+        assert(erases && erase_order[erases - 1] == 0 && flash[after_table] == 0x24);
+        flash[after_table] = before[after_table];
+        assert(!memcmp(flash, before, STORAGE));
+    }
+    puts("Direct-boot conversion replay passed for both erase geometries.");
+}

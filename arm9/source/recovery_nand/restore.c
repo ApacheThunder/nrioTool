@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include "raw_nand.h"
 #include "banner_plan.h"
 #include "recovery.h"
@@ -144,6 +145,21 @@ bool read_block_snapshot(u32 page, u32 pages, u8 *records, struct nrio_raw_write
             return fail_write(error, NRIO_RAW_WRITE_READ_BLOCK, page + i, 0);
     }
     return true;
+}
+
+uint32_t nrio_update_crc32(uint32_t crc, const uint8_t *data, size_t size);
+
+bool restore_session_block(uint32_t page, uint32_t pages, uint8_t *records, const uint8_t *backup,
+                           uint32_t current_crc, struct nrio_raw_write_error *error)
+{
+    if ((pages != 64 && pages != 128) || page % pages || !records || !backup ||
+        records == backup) return false;
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        if (!read_block_snapshot(page, pages, records, error)) return false;
+        if (nrio_update_crc32(UINT32_MAX, records, pages * PAGE_RECORD_SIZE) != current_crc)
+            return fail_write(error, NRIO_RAW_WRITE_SNAPSHOT, page, 0);
+    }
+    return program_and_verify_block(page, pages, backup, false, error);
 }
 
 static bool check_snapshot_page(u32 page, u8 *record, const u8 *expected,

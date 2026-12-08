@@ -227,42 +227,51 @@ static int next_backup(const bool available[BACKUP_LIMIT], int index, int direct
     return -1;
 }
 
-static int choose_backup(const char *root, const char *title)
+static int choose_capture(const char *root, const char *title, bool session)
 {
+    if (!root) return -1;
+    const char *prefix = session ? "region-" : "block0-";
+    const char *manifest = session ? "undo.bin" : "backup.info";
     DIR *directory = opendir(root);
     if (!directory) return -1;
     static bool available[BACKUP_LIMIT];
     memset(available, 0, sizeof(available));
     struct dirent *entry;
     while ((entry = readdir(directory)) != NULL) {
-        if (strlen(entry->d_name) != 10 || strncmp(entry->d_name, "block0-", 7)) continue;
+        if (strlen(entry->d_name) != 10 || strncmp(entry->d_name, prefix, 7)) continue;
         const char *digits = entry->d_name + 7;
         if (digits[0] < '0' || digits[0] > '9' || digits[1] < '0' || digits[1] > '9' ||
             digits[2] < '0' || digits[2] > '9') continue;
         char path[48];
-        snprintf(path, sizeof(path), "%s/block0-%.3s/backup.info", root, digits);
+        snprintf(path, sizeof(path), "%s/%s%.3s/%s", root, prefix, digits, manifest);
         if (access(path, F_OK) == 0) available[atoi(digits)] = true;
     }
     closedir(directory);
     int index = next_backup(available, 0, -1);
     if (index < 0) {
-        puts("No restore-ready backups.\nUse SELECT on a working cart.");
+        puts(session ? "No conversion sessions with undo." : "No restore-ready backups.\nUse Dump block 0 first.");
         return -1;
     }
     for (;;) {
         consoleClear();
-        printf("%s\n\nBackup: block0-%03d\n\n", title, index);
-        nrio_button_legend("Left/Right Choose backup", "A Inspect  B Cancel");
+        printf("%s\n\n%s%03d\n\n", title, prefix, index);
+        nrio_button_legend("Left/Right Choose", "A Inspect  B Cancel");
         uint32_t down;
         do {
             swiWaitForVBlank();
             scanKeys();
+            if (nrio_slot1_changed()) return -1;
             down = keysDown();
         } while (!(down & (KEY_A | KEY_B | KEY_LEFT | KEY_RIGHT)));
         if (down & KEY_B) return -1;
         if (down & KEY_A) return index;
         index = next_backup(available, index, (down & KEY_LEFT) ? -1 : 1);
     }
+}
+
+static int choose_backup(const char *root, const char *title)
+{
+    return choose_capture(root, title, false);
 }
 
 enum backup_result {
@@ -970,7 +979,7 @@ void nrioTool_sd_recovery(int action, const char *root)
     if (action == 2) mode = NRIO_RAW_MAIN_READ;
     if (action == 4 || action == 12) mode = NRIO_RAW_SD_BLOCK0_RESTORE;
     if (action == 13) mode = NRIO_RAW_SD_FORCE_BLOCK0;
-    if ((action >= 6 && action <= 11) || (action >= 14 && action <= 16)) mode = NRIO_RAW_SD_REGION_INSTALL;
+    if ((action >= 6 && action <= 11) || (action >= 14 && action <= 17)) mode = NRIO_RAW_SD_REGION_INSTALL;
     if (!select_view(mode, &info)) {
         uint32_t id;
         enum nrio_cart_probe_state probe = nrio_cart_probe_result(&id);
@@ -990,6 +999,9 @@ void nrioTool_sd_recovery(int action, const char *root)
         force_saved_block0(root, &info, NULL, NULL);
     } else if (action == 14 || action == 16) {
         nrio_convert_direct_boot(root, &info, restore_image, action == 16);
+    } else if (action == 17) {
+        int index = choose_capture(root, "Restore saved conversion", true);
+        if (index >= 0) nrio_restore_conversion(root, (unsigned)index, &info, restore_image);
     } else if (action == 15) {
         repair_boot_padding(root, &info);
     } else if (action == 12) {

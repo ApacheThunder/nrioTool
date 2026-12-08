@@ -133,6 +133,10 @@ bool nrio_recovery_copy_backup_page(uint32_t page, void *main, void *spare);
 bool nrio_recovery_repair_table(const struct nrio_raw_table_plan *plan);
 bool nrio_recovery_read(uint32_t sector, uint32_t count, void *buffer);
 uint32_t nrio_recovery_pages_per_block(void);
+uint32_t nrio_recovery_planned_crc(void);
+bool nrio_recovery_restore_session_block(uint32_t lba, const uint8_t *backup, uint32_t current_crc);
+bool restore_session_block(uint32_t page, uint32_t pages, uint8_t *records, const uint8_t *backup,
+                           uint32_t current_crc, struct nrio_raw_write_error *error);
 bool nrio_recovery_read_snapshot(uint32_t lba, void *snapshot, uint32_t bytes);
 bool nrio_recovery_patch_snapshot(uint32_t lba, const void *snapshot,
                                   const struct nrio_sector_patch *patches, uint32_t count,

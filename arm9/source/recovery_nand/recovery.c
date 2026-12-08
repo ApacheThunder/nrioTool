@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include "raw_nand.h"
 #include "banner_plan.h"
 #include "recovery.h"
@@ -225,6 +226,20 @@ static bool valid_block(uint32_t lba)
     uint32_t sectors = geometry.pages_per_block * SECTORS_PER_PAGE;
     return active_mode == NRIO_RAW_SD_REGION_INSTALL && workspace && sectors &&
            !(lba % sectors) && valid_range(lba, sectors) && !write_error.stage;
+}
+
+uint32_t nrio_update_crc32(uint32_t crc, const uint8_t *data, size_t size);
+
+uint32_t nrio_recovery_planned_crc(void)
+{
+    return nrio_update_crc32(UINT32_MAX, workspace, geometry.pages_per_block * PAGE_RECORD_SIZE);
+}
+
+bool nrio_recovery_restore_session_block(uint32_t lba, const uint8_t *backup, uint32_t current_crc)
+{
+    return valid_block(lba) && backup &&
+           restore_session_block(lba / SECTORS_PER_PAGE, geometry.pages_per_block, workspace,
+                                 backup, current_crc, &write_error);
 }
 
 bool nrio_recovery_read_snapshot(uint32_t lba, void *snapshot, uint32_t bytes)

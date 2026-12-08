@@ -40,6 +40,7 @@ void nrio_install_region(const char *root, const struct nrio_raw_info *info,
                          void *snapshot, bool udisk, bool bios);
 void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot);
 bool nrio_convert_direct_boot(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot, bool preview);
+void nrio_restore_conversion(const char *root, unsigned index, const struct nrio_raw_info *info, uint8_t *snapshot);
 void nrio_install_hidden_xulu(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot);
 typedef bool (*nrio_block0_saver)(const char *root, const struct nrio_raw_info *info,
                                  const uint8_t *records);
