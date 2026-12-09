@@ -1940,6 +1940,19 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
                 return;
             }
         }
+        // Compact installers map in 128 KiB units, even when the SRL
+        // header's used size ends much earlier. An exact contiguous entry
+        // proves ownership of that padding. A terminator or other value
+        // ends the known allocation.
+        const uint32_t per_allocation = UDISK_ALLOCATION_BYTES / MAP_BYTES;
+        const uint32_t rounded = (old_chunks + per_allocation - 1) /
+                                 per_allocation * per_allocation;
+        while (old_chunks < rounded) {
+            uint32_t address;
+            if (!read_mapping(map_address, old_chunks * MAP_BYTES, &address)) return;
+            if (address != UDISK_PAYLOAD_NAND_OFFSET + old_chunks * MAP_BYTES) break;
+            ++old_chunks;
+        }
     } else if (!seed_secondary && !map_disjoint(map_address, current, info->sectors,
                               UDISK_PAYLOAD_NAND_OFFSET, UDISK_PAYLOAD_NAND_OFFSET + XULU_BYTES)) {
         puts("Current ROM overlaps uDisk area.");
@@ -1973,7 +1986,7 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
     uint32_t chunks = (input.raw_bytes + UDISK_ALLOCATION_BYTES - 1) / UDISK_ALLOCATION_BYTES;
     uint32_t blocks = (chunks * UDISK_ALLOCATION_BYTES + block_sectors * SECTOR - 1) /
                       (block_sectors * SECTOR);
-    uint32_t payload_sectors = blocks * block_sectors;
+    uint32_t payload_sectors = chunks * UDISK_ALLOCATION_BYTES / SECTOR;
     // Up to 1 MiB of payload needs 64 entries plus the terminator. Keep
     // the rest of an existing secondary table, including its footer.
     _Static_assert((XULU_BYTES / MAP_BYTES + 1) * sizeof(uint32_t) <= SECTOR,
@@ -1996,14 +2009,16 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
         }
     }
 
-    /* Outside declared old allocations, accept only erased NAND records. */
+    /* Only bytes the replacement will use must be erased outside the old
+       map. The snapshot writer preserves the rest of the last erase block. */
     for (uint32_t lba = UDISK_PAYLOAD_NAND_OFFSET / SECTOR; lba < end / SECTOR; lba += block_sectors) {
         if (!nrio_recovery_read_snapshot(lba, snapshot, info->workspace_bytes)) goto done;
         for (uint32_t page = 0; page < pages; ++page) {
             uint32_t address = lba * SECTOR + page * PAGE;
-            if (address >= UDISK_PAYLOAD_NAND_OFFSET + old_chunks * MAP_BYTES &&
+            if (address < end && address >= UDISK_PAYLOAD_NAND_OFFSET + old_chunks * MAP_BYTES &&
                 !blank(snapshot + page * (PAGE + SPARE), PAGE + SPARE)) {
-                puts("Extra uDisk area is not erased.\nNo changes made.");
+                printf("Unmapped uDisk data at %08lX.\nNo changes made.\n",
+                       (unsigned long)address);
                 goto done;
             }
         }
@@ -2013,7 +2028,7 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
         input.chunks[i] = nrio_update_crc32(UINT32_MAX, buffer, UDISK_ALLOCATION_BYTES) ^ UINT32_MAX;
     }
     /* A 128-page erase block can include one trailing padding allocation. */
-    if (chunks * UDISK_ALLOCATION_BYTES < payload_sectors * SECTOR) {
+    if (payload_sectors < blocks * block_sectors) {
         memset(buffer, 0xff, UDISK_ALLOCATION_BYTES);
         input.chunks[chunks] = nrio_update_crc32(UINT32_MAX, buffer, UDISK_ALLOCATION_BYTES) ^ UINT32_MAX;
     }
@@ -2037,10 +2052,8 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
         // Replace the active entries and the first unused entry. The block
         // rewrite preserves all other main/spare records from the snapshot.
         const uint32_t per_allocation = UDISK_ALLOCATION_BYTES / MAP_BYTES;
-        const uint32_t old_entries = (old_chunks + per_allocation - 1) /
-                                     per_allocation * per_allocation;
         const uint32_t new_entries = chunks * per_allocation;
-        const uint32_t entries = old_entries > new_entries ? old_entries : new_entries;
+        const uint32_t entries = old_chunks > new_entries ? old_chunks : new_entries;
         size_t changed_bytes = (entries + 1) * sizeof(uint32_t);
         memcpy(map + changed_bytes, before + changed_bytes, SECTOR - changed_bytes);
     }

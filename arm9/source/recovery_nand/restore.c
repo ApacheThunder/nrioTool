@@ -278,7 +278,9 @@ bool patch_udisk_block_snapshot(u32 page, u32 pages, u8 *records, const u8 *snap
     bool map_prefix = address == MAP && count == 1;
     bool map = address == MAP && (map_prefix || count == MAP_SIZE / SECTOR_SIZE);
     bool payload = address >= RUNTIME && address < RUNTIME_END &&
-                   erase_bytes <= RUNTIME_END - address && count == erase_bytes / SECTOR_SIZE;
+                   erase_bytes <= RUNTIME_END - address &&
+                   (count == erase_bytes / SECTOR_SIZE ||
+                    (pages == 128 && count == MAP_SIZE / SECTOR_SIZE));
     if (!map && !payload) return false;
     for (u32 i = 0; i < count; ++i)
         if (patches[i].lba != page * SECTORS_PER_PAGE + i || !patches[i].data)

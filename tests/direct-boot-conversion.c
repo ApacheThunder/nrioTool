@@ -140,7 +140,7 @@ static unsigned next_region(const char *root)
 
 int main(int argc, char **argv)
 {
-    assert(argc == 6 || argc == 7);
+    assert(argc >= 6 && argc <= 8);
     load_fixture(argv[5], blank_map, sizeof(blank_map));
     load_fixture(argv[4], stock, sizeof(stock));
     load_fixture(argv[1], main_dump, END);
@@ -247,7 +247,7 @@ int main(int argc, char **argv)
         flash[after_table] = before[after_table];
         assert(!memcmp(flash, before, STORAGE));
 
-        if (argc == 7) {
+        if (argc >= 7) {
             reset(true, false);
             assert(nrio_convert_direct_boot(argv[3], &info, snapshot_buffer, false));
 
@@ -294,9 +294,60 @@ int main(int argc, char **argv)
             assert(flash[map_start + 511] == 0x39 && flash[footer] == 2);
             assert(nrio_update_crc32(UINT32_MAX, flash + map_start + PAGE_RECORD_SIZE,
                                      pages * PAGE_RECORD_SIZE - PAGE_RECORD_SIZE) == before_map_tail);
+            if (argc == 8) {
+                const size_t padded = 0xfc000 / PAGE_SIZE * PAGE_RECORD_SIZE;
+                const size_t extra = 0xe0000 / PAGE_SIZE * PAGE_RECORD_SIZE;
+                // Same-size reinstall must recognize the mapped padding.
+                flash[padded] = 0x97;
+                erases = 0;
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                assert(erases == 1 && flash[padded] == 0xff);
+                // The smaller build does not own the other half of a
+                // 256 KiB erase block. Preserve both main and spare there.
+                flash[extra] = 0xc5;
+                flash[extra + PAGE_SIZE + 12] = 0x87;
+                flash[padded] = 0x72;
+                src = fopen(argv[7], "rb");
+                dst = fopen(replacement, "wb");
+                assert(src && dst);
+                replacement_size = 0;
+                while ((n = fread(sector, 1, sizeof(sector), src))) {
+                    assert(fwrite(sector, 1, n, dst) == n);
+                    replacement_size += n;
+                }
+                assert(!ferror(src) && !fclose(src) && !fclose(dst));
+                assert(replacement_size > 0x40000 && replacement_size <= 0x60000);
+                erases = 0;
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                assert(erases && erase_order[erases - 1] == 0x40000);
+                assert(word(flash + map_start + 24 * 4) == UINT32_MAX);
+                assert(flash[extra] == 0xc5 && flash[extra + PAGE_SIZE + 12] == 0x87 &&
+                       flash[padded] == 0x72);
+                // Reinstall from the shrunk map. This time the tail is not
+                // part of any current map, so the old preflight rejected it.
+                backup_ready = false;
+                erases = 0;
+                allow_write = false;
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                assert(backup_ready && !erases && flash[extra] == 0xc5);
+                allow_write = true;
+                // Keep the foreign-data stop when a later payload actually
+                // needs that now-unmapped allocation.
+                src = fopen(argv[6], "rb");
+                dst = fopen(replacement, "wb");
+                assert(src && dst);
+                while ((n = fread(sector, 1, sizeof(sector), src)))
+                    assert(fwrite(sector, 1, n, dst) == n);
+                assert(!ferror(src) && !fclose(src) && !fclose(dst));
+                erases = 0;
+                backup_ready = false;
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                assert(!backup_ready && !erases && flash[extra] == 0xc5);
+            }
             assert(unlink(replacement) == 0);
         }
     }
     puts("Direct-boot conversion replay passed for both erase geometries.");
-    if (argc == 7) puts("Custom uDisk replace preserved the map tail for both erase geometries.");
+    if (argc >= 7) puts("Custom uDisk replace preserved the map tail for both erase geometries.");
+    if (argc == 8) puts("Mapped padding, untouched NAND tail and unmapped expansion checks passed.");
 }
