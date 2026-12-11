@@ -286,8 +286,20 @@ int main(int argc, char **argv)
             nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
             assert(backup_ready && !erases); // Preflight reached confirmation.
             allow_write = true;
+            const unsigned install_session = next_region(argv[3]);
             nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
             assert(erases == (pages == 64 ? 5 : 3) && erase_order[erases - 1] == 0x40000);
+            char log_path[1024], log_text[4096];
+            snprintf(log_path, sizeof(log_path), "%s/region-%03u/SESSION.TXT", argv[3], install_session);
+            FILE *log = fopen(log_path, "rb");
+            assert(log);
+            const size_t log_size = fread(log_text, 1, sizeof(log_text) - 1, log);
+            assert(feof(log) && !ferror(log) && !fclose(log));
+            log_text[log_size] = '\0';
+            const char *payload_log = strstr(log_text, "Checking and writing uDisk payload 0x00080000.");
+            const char *table_log = strstr(log_text, "Checking and writing Secondary table 0x00040000.");
+            assert(payload_log && table_log && payload_log < table_log);
+            assert(!strstr(log_text, "uDisk payload 0x00040000"));
             assert(nrio_inspect_boot(0x40000, info.sectors).kind == NRIO_BOOT_COMPACT);
             assert(word(flash + map_start + 32 * 4) == UINT32_MAX);
             assert(word(flash + map_start + 48 * 4) == UINT32_MAX);

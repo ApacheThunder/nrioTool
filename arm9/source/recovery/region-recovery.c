@@ -336,7 +336,16 @@ struct hidden_payload {
     uint8_t *tagged;
     uint32_t chunks[XULU_CHUNKS];
     uint32_t raw_bytes;
+    // Only set by the custom installer, which queues table patches last.
+    uint32_t payload_sectors;
+    const char *table_label;
 };
+
+static const char *region_block_label(const struct hidden_payload *source, uint32_t patch)
+{
+    if (!source || !source->table_label) return "Block";
+    return patch < source->payload_sectors ? "uDisk payload" : source->table_label;
+}
 
 static bool read_xulu_chunk(const struct hidden_payload *source, uint32_t i, uint8_t *buffer)
 {
@@ -535,9 +544,10 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
             region_report("%s\n", "Could not save block backup.");
             goto done;
         }
-        if (block_count < 8) region_report("Block 0x%08lX ready\n", (unsigned long)lba * SECTOR);
-        if (log) fprintf(log, "Block 0x%08lX backed up, CRC %08lX\n",
-                         (unsigned long)lba * SECTOR, (unsigned long)header[3]);
+        const char *label = region_block_label(xulu, i);
+        if (block_count < 8) region_report("%s 0x%08lX ready\n", label, (unsigned long)lba * SECTOR);
+        if (log) fprintf(log, "%s 0x%08lX backed up, CRC %08lX\n",
+                         label, (unsigned long)lba * SECTOR, (unsigned long)header[3]);
         ++block_count;
         i = end;
     }
@@ -630,9 +640,11 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
         nrio_region_screen("Writing NAND");
         printf("Block %lu/%lu at 0x%08lX\n", (unsigned long)current_block,
                (unsigned long)block_count, (unsigned long)lba * SECTOR);
+        const char *label = region_block_label(xulu, i);
+        if (xulu && xulu->table_label) puts(label);
         puts("Checking, writing, verifying.\nDo not turn off the console.");
-        if (log) fprintf(log, "Checking and writing block 0x%08lX.\n",
-                         (unsigned long)lba * SECTOR);
+        if (log) fprintf(log, "Checking and writing %s 0x%08lX.\n",
+                         xulu && xulu->table_label ? label : "block", (unsigned long)lba * SECTOR);
         const bool verified = bios && lba >= UDISK_SECONDARY_MAP_NAND_OFFSET / SECTOR
             ? nrio_recovery_patch_udisk_snapshot(lba, snapshot, patches + i, end - i, true)
             : nrio_recovery_patch_snapshot(lba, snapshot, patches + i, end - i, true,
@@ -653,7 +665,7 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
         ++verified_blocks;
         write_attempted = true;
         if (log) {
-            fprintf(log, "Block 0x%08lX verified.\n", (unsigned long)lba * SECTOR);
+            fprintf(log, "%s 0x%08lX verified.\n", label, (unsigned long)lba * SECTOR);
             fflush(log);
         }
         i = end;
@@ -2065,10 +2077,13 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
     for (uint32_t i = 0; i < map_sectors; ++i)
         patches[payload_sectors + i] = (struct nrio_sector_patch){map_address / SECTOR + i,
             map + i * SECTOR, before + i * SECTOR};
+    input.payload_sectors = payload_sectors;
+    input.table_label = direct ? "Primary table" : "Secondary table";
     const char *warning = direct
-        ? "No secondary table is available.\nPrimary 0x8000 will boot uDisk."
-        : seed_secondary ? "Install missing uDisk table\nat secondary 0x40000."
-                         : "Secondary 0x40000 will boot\nthe supplied uDisk ROM.\nOther map bytes are kept.";
+        ? "Write uDisk payload first.\nUpdate primary table at 0x8000."
+        : seed_secondary
+            ? "Write uDisk payload first.\nCreate second table at 0x40000."
+            : "Write uDisk payload first.\nUpdate second table at 0x40000.\nOther map bytes are kept.";
     run_plan(root, info, snapshot, patches, payload_sectors + map_sectors, title,
              false, buffer, NULL, &input, warning, PLAN_WRITE);
 done:
