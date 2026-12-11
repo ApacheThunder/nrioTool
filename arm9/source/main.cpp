@@ -1100,7 +1100,7 @@ enum class MenuAction {
 	BootCart, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
 	CheckCart, ColdRecovery, ExportRecovery, ExportSupport, CompareC1, SaveBlock0, Advanced, BuildUpdate,
 	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, RepairBootPadding, ReplaceSafeMode, ConvertDirectBoot, PreviewConversion, UndoConversion, RepairUdisk, UdiskSetup, QuickFormat, FullFormat, Format32kTest,
-	InstallUdisk, InstallCustomUdisk, InstallXulu, SetupStockMenu, CopyXMenu, RemoveUpdater, InstallAutoboot, RemoveAutoboot,
+	InstallUdisk, InstallCustomUdisk, InstallXulu, SetupStockMenu, CopyXMenu, RemoveUpdater,
 	DumpFatSector, RestoreFatSector, DumpFatImage, FormatHelp,
 };
 
@@ -1327,8 +1327,6 @@ static void RunUdiskSetupMenu(const char *backupRoot) {
 		{MenuAction::SetupStockMenu, "Set up stock XMenu"},
 		{MenuAction::CopyXMenu, "Copy stock/custom XMenu"},
 		{MenuAction::RemoveUpdater, "Delete old uDisk installer"},
-		{MenuAction::InstallAutoboot, "Install boot.nds autoboot"},
-		{MenuAction::RemoveAutoboot, "Remove boot.nds autoboot"},
 	};
 	for (;;) {
 		switch (PickAction("uDisk setup", items)) {
@@ -1348,8 +1346,6 @@ static void RunUdiskSetupMenu(const char *backupRoot) {
 			case MenuAction::SetupStockMenu: nrioTool_udisk_setup(NRIO_UDISK_STOCK_MENU, backupRoot); break;
 			case MenuAction::CopyXMenu: nrioTool_udisk_setup(NRIO_UDISK_COPY_MENU, backupRoot); break;
 			case MenuAction::RemoveUpdater: nrioTool_udisk_setup(NRIO_UDISK_REMOVE_UPDATER, backupRoot); break;
-			case MenuAction::InstallAutoboot: nrioTool_udisk_setup(NRIO_UDISK_INSTALL_AUTOBOOT, backupRoot); break;
-			case MenuAction::RemoveAutoboot: nrioTool_udisk_setup(NRIO_UDISK_REMOVE_AUTOBOOT, backupRoot); break;
 			default: return;
 		}
 	}

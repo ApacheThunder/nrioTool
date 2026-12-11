@@ -30,8 +30,8 @@ def stub(path):
     assert data[identifier + 0x60:identifier + 0x64] == b"DLDI"
     assert identifier + RESERVATION <= len(data)
 
-for name in ("nrioTool.nds", "XuluMenu/xBootStrap.nds", "XuluMenu/nrio-autoboot.nds"):
+for name in ("nrioTool.nds", "XuluMenu/xBootStrap.nds"):
     rom(name)
 for name in ("data/load.bin", "XuluMenu/data/load.bin"):
     stub(name)
-print("All three ROMs and both loader stubs reserve 16 KiB for DLDI.")
+print("Both ROMs and both loader stubs reserve 16 KiB for DLDI.")

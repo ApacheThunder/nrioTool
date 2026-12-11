@@ -51,26 +51,17 @@ Use **Copy stock/custom XMenu** when supplying your own menu files.
 `autorun1.nds` from the cart’s filesystem. It does not uninstall uDisk
 or change the boot tables.
 
-## Autoboot boot.nds
+## Boot a launcher automatically
 
-On **stock uDisk 1.45**, copy a compatible DS homebrew launcher to
-`boot.nds` at the root of the **N-Card**, then choose **uDisk setup →
-Install boot.nds autoboot**. Reboot normally. To change launchers,
-replace `boot.nds`. If you hold **B** on boot or the file is missing or
-has a bad header, the forwarder tries `xmenu.dat` instead. If it cannot
-hand off to either file, it opens its file browser.
+With hidden XuluMenu installed, put a compatible DS launcher at
+`boot.nds` in the **N-Card root**. No installer or numbered forwarder is
+needed. Hold **B** at startup to open XuluMenu's browser instead.
 
-The tool installs only `autorun1.nds`. It won't overwrite an existing
-file, and it leaves `autorun2.nds` and `autorun3.nds` in place, although
-uDisk tries the new forwarder first. **Remove boot.nds autoboot** deletes
-only the matching bundled forwarder. It leaves `boot.nds`, saves, and
-menu files alone. If you install from one build and a later build can't
-recognize it, use the original build to remove it. Hidden XuluMenu
-already checks `boot.nds`, so it doesn't need a forwarder.
-
-This is for launching homebrew such as Pico Launcher. It doesn't add
-retail ROM or save support to the launcher. Normal boot through uDisk
-and the button override still need a physical-cart test.
+Unmodified stock uDisk 1.45 does not look for `boot.nds`. It tries the
+first present `autorun1.nds`, `autorun2.nds`, or `autorun3.nds` before
+`xmenu.dat`. If an older nrioTool installed its boot.nds forwarder,
+updating nrioTool does not remove it. Move that `autorun1.nds` aside
+only if you know it is the old forwarder and no longer need it.
 
 ## Restore a backed-up FAT sector 0
 

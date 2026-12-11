@@ -29,20 +29,18 @@ def main():
             raise SystemExit("Unexpected uDisk payload.")
         chunks = [runtime[i:i + 0x20000] for i in range(0, len(runtime), 0x20000)]
         chunks += [archive.read(name) for name in STARTER_FILES]
-    for name in ("xBootStrap.nds", "nrio-autoboot.nds"):
-        image = (root / "XuluMenu" / name).read_bytes()
-        dldi = image.find(b"\xed\xa5\x8d\xbf Chishm\0")
-        if (not 0x8000 <= len(image) <= 0x80000 or dldi < 0
-                or image[dldi + 0x0d] != 14 or image[dldi + 0x0f] != 14
-                or image[dldi + 0x60:dldi + 0x64] != b"NRIO"):
-            raise SystemExit(f"Expected {name} with its NRIO DLDI.")
-        if name == "nrio-autoboot.nds" and image[0x0c:0x10] != b"NRAB":
-            raise SystemExit("Missing NRIO autoboot identifier.")
-        for field in (0x20, 0x30):
-            offset, _, _, size = unpack_from("<4I", image, field)
-            if offset < 0x200 or not size or offset + size > len(image):
-                raise SystemExit(f"Invalid {name} ARM executable section.")
-        chunks.append(image)
+    name = "xBootStrap.nds"
+    image = (root / "XuluMenu" / name).read_bytes()
+    dldi = image.find(b"\xed\xa5\x8d\xbf Chishm\0")
+    if (not 0x8000 <= len(image) <= 0x80000 or dldi < 0
+            or image[dldi + 0x0d] != 14 or image[dldi + 0x0f] != 14
+            or image[dldi + 0x60:dldi + 0x64] != b"NRIO"):
+        raise SystemExit(f"Expected {name} with its NRIO DLDI.")
+    for field in (0x20, 0x30):
+        offset, _, _, size = unpack_from("<4I", image, field)
+        if offset < 0x200 or not size or offset + size > len(image):
+            raise SystemExit(f"Invalid {name} ARM executable section.")
+    chunks.append(image)
     index, compressed = bytearray(), bytearray()
     header = b"NRIOSD01" + pack("<I", len(chunks))
     for source in chunks:

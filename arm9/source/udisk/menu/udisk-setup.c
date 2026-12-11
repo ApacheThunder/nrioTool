@@ -21,7 +21,6 @@
 
 /* Stock uDisk uses the first numbered autorun slot before trying XMenu. */
 #define CART_AUTORUN "cart:/autorun1.nds"
-#define CART_BOOT "cart:/boot.nds"
 
 static const struct nrio_file_id stock_updater = {0xe5400, UINT32_C(0x1994e314)};
 static FILE *log_file;
@@ -168,90 +167,6 @@ static const char *const starter_assets[] = {
 static bool write_embedded(void *id, FILE *out)
 {
     return nrio_asset_stream(*(unsigned *)id, out);
-}
-
-static bool stock_145_route(void)
-{
-    struct nrio_raw_info info;
-    if (!nrio_srl_open(&info)) {
-        report("Could not probe Slot-1 NAND.\n");
-        return false;
-    }
-
-    struct nrio_boot_rom route = nrio_inspect_primary_route(info.sectors);
-    if (route.kind == NRIO_BOOT_STOCK || route.kind == NRIO_BOOT_PATCHED)
-        route = nrio_inspect_boot(NRIO_RAW_SECONDARY_TABLE, info.sectors);
-    uint8_t header[SECTOR_SIZE];
-    /* Check the active ROM, not a stale uDisk map left behind by bypass. */
-    bool stock = route.kind == NRIO_BOOT_UDISK &&
-                 nrio_recovery_read(route.address / SECTOR_SIZE, 1, header) &&
-                 (nrio_update_crc32(UINT32_MAX, header, sizeof(header)) ^ UINT32_MAX)
-                     == UINT32_C(0x5d592e83);
-    nrio_recovery_shutdown();
-
-    if (route.kind == NRIO_BOOT_XULU)
-        report("XuluMenu NAND boots boot.nds.\nNo forwarder needed.\n");
-    else if (!stock)
-        report("Need recognized stock uDisk\n1.45 on the active boot route.\n");
-    return stock;
-}
-
-static void setup_autoboot(bool install)
-{
-    const unsigned asset = NRIO_ASSET_AUTOBOOT;
-    struct nrio_file_id expected;
-    if (!nrio_asset_info(asset, &expected.bytes, &expected.crc)) {
-        report("Built-in forwarder missing.\nNo changes made.\n");
-        return;
-    }
-    if (install && !stock_145_route()) return;
-    if (!mount_cart()) return;
-
-    struct stat st;
-    int status = stat(CART_AUTORUN, &st);
-    bool absent = status && errno == ENOENT;
-    bool owned = !status && nrio_file_matches(CART_AUTORUN, expected);
-    if (install && owned) {
-        report("boot.nds autoboot installed.\n");
-    } else if (install && !absent) {
-        report(!status ? "autorun1.nds already exists.\nExisting file kept.\n"
-                       : "Could not check autorun1.nds.\nNo files changed.\n");
-    } else if (install) {
-        consoleClear();
-        report("Install boot.nds autoboot?\n\n"
-               "Adds cart:/autorun1.nds.\n"
-               "It opens cart:/boot.nds.\n"
-               "Hold B for XMenu instead.\n"
-               "Other autorun slots are kept\nbut this one takes priority.\n");
-        if (stat(CART_BOOT, &st) || !S_ISREG(st.st_mode))
-            report("\nNo boot.nds on the cart yet.\n");
-        report("\nL+R+A Install   B Back\n");
-        if (nrio_udisk_confirm()) {
-            unsigned id = asset;
-            enum nrio_file_result result = nrio_write_new_file(
-                CART_AUTORUN, "cart:/nrioab.part", expected, write_embedded, &id);
-            report(result == NRIO_FILE_OK ? "Installed. Boot cart normally.\n"
-                   : result == NRIO_FILE_EXISTS ? "autorun1.nds appeared. Kept.\n"
-                                                : "Could not install forwarder.\n");
-        }
-    } else if (!owned) {
-        report(absent ? "No autoboot file installed.\n"
-                      : "Not this build's forwarder.\nExisting file kept.\n");
-    } else {
-        consoleClear();
-        report("Remove boot.nds autoboot?\n\n"
-               "Removes cart:/autorun1.nds.\n"
-               "Keeps boot.nds and other files.\n"
-               "Restores uDisk's normal order.\n\n"
-               "L+R+A Remove   B Back\n");
-        if (nrio_udisk_confirm()) {
-            if (!nrio_file_matches(CART_AUTORUN, expected) || nrio_slot1_changed())
-                report("File or cart changed. Kept.\n");
-            else if (remove(CART_AUTORUN)) report("Could not remove forwarder.\n");
-            else report("Autoboot removed.\n");
-        }
-    }
-    nrioTool_unmount_setup_cart();
 }
 
 bool nrioTool_prepare_xulu_boot(uint32_t *cluster)
@@ -723,8 +638,6 @@ void nrioTool_udisk_setup(enum nrio_udisk_setup_action action, const char *root)
         case NRIO_UDISK_COPY_MENU: copy_menu(root, false); break;
         case NRIO_UDISK_STOCK_MENU: copy_menu(NULL, true); break;
         case NRIO_UDISK_REMOVE_UPDATER: remove_updater(); break;
-        case NRIO_UDISK_INSTALL_AUTOBOOT: setup_autoboot(true); break;
-        case NRIO_UDISK_REMOVE_AUTOBOOT: setup_autoboot(false); break;
     }
     close_log();
     nrio_udisk_wait_back();
