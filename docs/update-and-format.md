@@ -19,6 +19,17 @@ Open **Utility Menu → Advanced NAND tools → uDisk setup**.
 
 When replacing firmware through an existing secondary table, **Install custom uDisk** updates the ROM entries and keeps the rest of the table and its footer. The block backup and readback checks still apply.
 
+A smaller install can leave bytes from a previous larger uDisk beyond its
+active map. On a verified safe-mode and contiguous secondary uDisk layout,
+the installer can reuse those bytes within the six stock runtime allocations
+when they match the replacement or the bundled stock uDisk. If the tail
+came from a different build, put the exact previously installed larger ROM
+at `nrioFiles/udisk-previous.nds` and retry. It is only a reference, not an
+image to install. The new build still goes at `nrioFiles/udisk-replacement.nds`.
+Unmatched bytes or unexpected spare records still stop the install before
+any NAND is erased. `SESSION.TXT` records any recognized tail, and
+the boot table is updated last.
+
 Stock install needs a recognized safe-mode route. If it says the cart
 boots firmware directly, [restore the compatible safe-mode route](safe-mode.md)
 first. On DSi, the stock updater also requires the recognized DSi

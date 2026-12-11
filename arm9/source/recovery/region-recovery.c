@@ -339,6 +339,9 @@ struct hidden_payload {
     // Only set by the custom installer, which queues table patches last.
     uint32_t payload_sectors;
     const char *table_label;
+    uint32_t mapped_bytes;
+    bool match_old_tail;
+    const struct hidden_payload *previous;
 };
 
 static const char *region_block_label(const struct hidden_payload *source, uint32_t patch)
@@ -394,6 +397,75 @@ static bool load_bios_block(uint32_t lba, uint32_t sectors, uint8_t *buffer,
         } else if (chunk >= NRIO_ASSET_UDISK_CHUNKS ||
                    !nrio_asset_expand(NRIO_ASSET_UDISK_0 + chunk, buffer + offset,
                                       UDISK_ALLOCATION_BYTES)) return false;
+    }
+    return true;
+}
+
+static bool same_udisk_main(const uint8_t *records, const uint8_t *image,
+                            uint32_t first, uint32_t last)
+{
+    for (uint32_t page = first; page < last; ++page)
+        if (memcmp(records + page * (PAGE + SPARE), image + page * PAGE, PAGE))
+            return false;
+    return true;
+}
+
+// Check the exact snapshot that is backed up and used to authorize the
+// write. Match whole unmapped portions, not just a few magic bytes.
+static bool check_custom_tail(const struct hidden_payload *source, uint32_t block,
+                              uint32_t extent, const uint8_t *records,
+                              const uint8_t *incoming, FILE *log)
+{
+    for (uint32_t offset = 0; offset < extent; offset += UDISK_ALLOCATION_BYTES) {
+        const uint32_t rom_offset = block + offset - UDISK_PAYLOAD_NAND_OFFSET;
+        if (rom_offset + UDISK_ALLOCATION_BYTES <= source->mapped_bytes) continue;
+        const uint32_t chunk = rom_offset / UDISK_ALLOCATION_BYTES;
+        const uint32_t first = source->mapped_bytes > rom_offset
+            ? (source->mapped_bytes - rom_offset) / PAGE : 0;
+        const uint32_t last = UDISK_ALLOCATION_BYTES / PAGE;
+        const uint8_t *old = records + (offset / PAGE) * (PAGE + SPARE);
+        bool has_main = false;
+        uint32_t dirty = last;
+        for (uint32_t page = first; page < last; ++page) {
+            const uint8_t *record = old + page * (PAGE + SPARE);
+            if (dirty == last && !blank(record, PAGE + SPARE)) dirty = page;
+            if (!blank(record, PAGE)) has_main = true;
+        }
+        if (dirty == last) continue;
+        const char *match = NULL;
+        // Only relax the check inside the stock six allocations, on a
+        // verified safe-mode + contiguous secondary runtime layout.
+        if (source->match_old_tail && chunk < NRIO_ASSET_UDISK_CHUNKS && has_main) {
+            if (same_udisk_main(old, incoming + offset, first, last)) {
+                match = "replacement";
+            } else {
+                uint8_t *reference = malloc(UDISK_ALLOCATION_BYTES);
+                if (reference) {
+                    if (nrio_asset_expand(NRIO_ASSET_UDISK_0 + chunk, reference,
+                                          UDISK_ALLOCATION_BYTES) &&
+                        same_udisk_main(old, reference, first, last))
+                        match = "stock uDisk";
+                    else if (source->previous && rom_offset < source->previous->raw_bytes &&
+                             read_xulu_chunk(source->previous, chunk, reference) &&
+                             same_udisk_main(old, reference, first, last))
+                        match = "previous uDisk";
+                    free(reference);
+                }
+            }
+        }
+        if (!match) {
+            region_report("Unmapped uDisk data at %08lX.\n",
+                          (unsigned long)(block + offset + dirty * PAGE));
+            if (source->match_old_tail && chunk < NRIO_ASSET_UDISK_CHUNKS) {
+                region_report("Have the previous larger ROM?\n");
+                region_report("Save as udisk-previous.nds\nin nrioFiles and retry.\n");
+            }
+            if (log) fprintf(log, "Unmapped uDisk data at %08lX.\n",
+                             (unsigned long)(block + offset + dirty * PAGE));
+            return false;
+        }
+        if (log) fprintf(log, "Recognized %s tail at 0x%08lX.\n", match,
+                         (unsigned long)(block + offset));
     }
     return true;
 }
@@ -510,6 +582,9 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
             report_region_write_error();
             goto done;
         }
+        if (xulu && xulu->table_label && i < xulu->payload_sectors &&
+            !check_custom_tail(xulu, lba * SECTOR, (end - i) * SECTOR, snapshot, bios_data, log))
+            goto done;
         const bool preflight = bios && lba >= UDISK_SECONDARY_MAP_NAND_OFFSET / SECTOR
             ? nrio_recovery_patch_udisk_snapshot(lba, snapshot, patches + i, end - i, false)
             : nrio_recovery_patch_snapshot(lba, snapshot, patches + i, end - i, false, false);
@@ -1971,7 +2046,7 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
         return;
     }
 
-    struct hidden_payload input = {0};
+    struct hidden_payload input = {0}, previous = {0};
     uint8_t *buffer = malloc(block_sectors * SECTOR), *map = malloc(UDISK_ALLOCATION_BYTES);
     uint8_t *before = malloc(UDISK_ALLOCATION_BYTES);
     struct nrio_sector_patch *patches = NULL;
@@ -2021,17 +2096,19 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
         }
     }
 
-    /* Only bytes the replacement will use must be erased outside the old
-       map. The snapshot writer preserves the rest of the last erase block. */
-    for (uint32_t lba = UDISK_PAYLOAD_NAND_OFFSET / SECTOR; lba < end / SECTOR; lba += block_sectors) {
-        if (!nrio_recovery_read_snapshot(lba, snapshot, info->workspace_bytes)) goto done;
-        for (uint32_t page = 0; page < pages; ++page) {
-            uint32_t address = lba * SECTOR + page * PAGE;
-            if (address < end && address >= UDISK_PAYLOAD_NAND_OFFSET + old_chunks * MAP_BYTES &&
-                !blank(snapshot + page * (PAGE + SPARE), PAGE + SPARE)) {
-                printf("Unmapped uDisk data at %08lX.\nNo changes made.\n",
-                       (unsigned long)address);
-                goto done;
+    input.mapped_bytes = old_chunks * MAP_BYTES;
+    input.match_old_tail = safe && primary.address == 0x20000 && !direct && replace_runtime;
+    if (input.match_old_tail && input.mapped_bytes < payload_sectors * SECTOR) {
+        snprintf(path, sizeof(path), "%s/udisk-previous.nds", root);
+        previous.file = fopen(path, "rb");
+        if (previous.file && !fseek(previous.file, 0, SEEK_END)) {
+            const long previous_size = ftell(previous.file);
+            if (previous_size >= SECTOR && previous_size <= XULU_BYTES) {
+                previous.raw_bytes = (uint32_t)previous_size;
+                if (read_xulu_chunk(&previous, 0, buffer) &&
+                    word(buffer + 0x80) == previous.raw_bytes &&
+                    replacement_header(buffer, previous.raw_bytes))
+                    input.previous = &previous;
             }
         }
     }
@@ -2087,6 +2164,7 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
     run_plan(root, info, snapshot, patches, payload_sectors + map_sectors, title,
              false, buffer, NULL, &input, warning, PLAN_WRITE);
 done:
+    if (previous.file) fclose(previous.file);
     if (input.file) fclose(input.file);
     free(patches);
     free(before);

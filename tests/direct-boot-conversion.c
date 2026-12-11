@@ -138,9 +138,20 @@ static unsigned next_region(const char *root)
     abort();
 }
 
+static void copy_image(const char *source, const char *target)
+{
+    FILE *in = fopen(source, "rb"), *out = fopen(target, "wb");
+    assert(in && out);
+    uint8_t buffer[512];
+    size_t n;
+    while ((n = fread(buffer, 1, sizeof(buffer), in)) != 0)
+        assert(fwrite(buffer, 1, n, out) == n);
+    assert(!ferror(in) && !fclose(in) && !fclose(out));
+}
+
 int main(int argc, char **argv)
 {
-    assert(argc >= 6 && argc <= 8);
+    assert(argc >= 6 && argc <= 9);
     load_fixture(argv[5], blank_map, sizeof(blank_map));
     load_fixture(argv[4], stock, sizeof(stock));
     load_fixture(argv[1], main_dump, END);
@@ -356,10 +367,65 @@ int main(int argc, char **argv)
                 nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
                 assert(!backup_ready && !erases && flash[extra] == 0xc5);
             }
+            if (argc == 9) {
+                // The stock tail at 0x100000 survives the compact install.
+                // Exercise compact -> full -> compact -> different full.
+                const size_t tail = 0x100000 / PAGE_SIZE * PAGE_RECORD_SIZE;
+                char previous[1024];
+                snprintf(previous, sizeof(previous), "%s/udisk-previous.nds", argv[3]);
+
+                copy_image(argv[7], replacement);
+                flash[tail] ^= 1;
+                erases = 0;
+                backup_ready = false;
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                assert(!backup_ready && !erases);
+                flash[tail] ^= 1;
+
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                assert(backup_ready && erases && erase_order[erases - 1] == 0x40000);
+                assert(word(flash + map_start + 32 * 4) == 0x100000);
+                assert(word(flash + map_start + 48 * 4) == UINT32_MAX);
+                const uint32_t original_tail = nrio_update_crc32(UINT32_MAX, flash + tail,
+                    2 * UDISK_ALLOCATION_BYTES / PAGE_SIZE * PAGE_RECORD_SIZE);
+                copy_image(argv[6], replacement);
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                assert(word(flash + map_start + 32 * 4) == UINT32_MAX);
+                assert(nrio_update_crc32(UINT32_MAX, flash + tail,
+                    2 * UDISK_ALLOCATION_BYTES / PAGE_SIZE * PAGE_RECORD_SIZE) == original_tail);
+
+                copy_image(argv[7], replacement);
+                erases = 0;
+                backup_ready = false;
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                assert(backup_ready && erases && word(flash + map_start + 32 * 4) == 0x100000);
+
+                copy_image(argv[6], replacement);
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                copy_image(argv[8], replacement);
+                erases = 0;
+                backup_ready = false;
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                assert(!backup_ready && !erases);
+
+                copy_image(argv[7], previous);
+                flash[tail + PAGE_SIZE] = 0;
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                assert(!backup_ready && !erases); // Foreign spare still blocks.
+                flash[tail + PAGE_SIZE] = 0xff;
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                assert(backup_ready && erases && erase_order[erases - 1] == 0x40000);
+                assert(word(flash + map_start + 47 * 4) == 0x13c000);
+                assert(word(flash + map_start + 48 * 4) == UINT32_MAX);
+                assert(nrio_update_crc32(UINT32_MAX, flash + map_start + PAGE_RECORD_SIZE,
+                    pages * PAGE_RECORD_SIZE - PAGE_RECORD_SIZE) == before_map_tail);
+                assert(unlink(previous) == 0);
+            }
             assert(unlink(replacement) == 0);
         }
     }
     puts("Direct-boot conversion replay passed for both erase geometries.");
     if (argc >= 7) puts("Custom uDisk replace preserved the map tail for both erase geometries.");
     if (argc == 8) puts("Mapped padding, untouched NAND tail and unmapped expansion checks passed.");
+    if (argc == 9) puts("Compact-to-full upgrade passed for stock, same ROM, and verified previous ROM tails.");
 }
