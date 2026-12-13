@@ -1,4 +1,5 @@
 #include "file-transfer.h"
+#include "save-export.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -40,9 +41,19 @@ enum nrio_file_result nrio_file_transfer(const char *source, const char *dest,
                                         bool move, bool replace,
                                         nrio_file_progress progress, void *context)
 {
-    struct stat src, old;
-    if (!strcasecmp(source, dest) || stat(source, &src) || !S_ISREG(src.st_mode) ||
-        src.st_size < 0) return NRIO_FILE_FAILED;
+    struct stat src = {0}, old;
+    const char *ext = strrchr(source, '.');
+    bool exporting = !strncasecmp(source, "cart:/", 6) && !strncasecmp(dest, "sd:/", 4) &&
+                     ext && !strcasecmp(ext, ".sav");
+    char owner[NRIO_SAVE_NAME];
+    bool pending = exporting && nrio_pending_save(owner) && !strcasecmp(source + 5, owner);
+    if (pending && move) return NRIO_FILE_PENDING_MOVE;
+    if (!strcasecmp(source, dest)) return NRIO_FILE_FAILED;
+    if (stat(source, &src)) {
+        // A first save can still exist only in battery-backed SRAM.
+        if (!pending || errno != ENOENT) return NRIO_FILE_FAILED;
+    } else if (!S_ISREG(src.st_mode) || src.st_size < 0) return NRIO_FILE_FAILED;
+    if (pending && src.st_size > NRIO_SAVE_WINDOW) return NRIO_FILE_PENDING_FAILED;
     bool exists = stat(dest, &old) == 0;
     if (!exists && errno != ENOENT) return NRIO_FILE_FAILED;
     if (exists && !replace) return NRIO_FILE_EXISTS;
@@ -64,10 +75,24 @@ enum nrio_file_result nrio_file_transfer(const char *source, const char *dest,
     if (!buf) return result;
     char *temp = (char *)buf + 2 * CHUNK;
     char *backup = temp + PATH_BYTES;
-    FILE *in = fopen(source, "rb"), *out = NULL;
+    FILE *in = NULL, *out = NULL;
+    uint8_t *snapshot = NULL;
+    bool blank = exporting;
     bool temporary = false;
     uint64_t total = (uint64_t)src.st_size;
-    if (!in) goto done;
+    if (pending) {
+        result = NRIO_FILE_PENDING_FAILED;
+        snapshot = malloc(2 * NRIO_SAVE_WINDOW);
+        if (!snapshot || !nrio_read_save_window(snapshot) ||
+            !nrio_read_save_window(snapshot + NRIO_SAVE_WINDOW) ||
+            memcmp(snapshot, snapshot + NRIO_SAVE_WINDOW, NRIO_SAVE_WINDOW) ||
+            !nrio_pending_save(owner) || strcasecmp(source + 5, owner)) goto done;
+        total = NRIO_SAVE_WINDOW;
+        result = NRIO_FILE_FAILED;
+    } else {
+        in = fopen(source, "rb");
+        if (!in) goto done;
+    }
     int fd = reserve(dest, "TMP", temp);
     if (fd < 0) goto done;
     temporary = true;
@@ -79,7 +104,7 @@ enum nrio_file_result nrio_file_transfer(const char *source, const char *dest,
         if (verify) {
             if (fclose(out)) { out = NULL; goto done; }
             out = fopen(temp, "rb");
-            if (!out || fseek(in, 0, SEEK_SET)) goto done;
+            if (!out || (in && fseek(in, 0, SEEK_SET))) goto done;
         }
         uint64_t pos = 0;
         do {
@@ -89,19 +114,25 @@ enum nrio_file_result nrio_file_transfer(const char *source, const char *dest,
             }
             if (pos == total) break;
             size_t n = total - pos < CHUNK ? (size_t)(total - pos) : CHUNK;
-            if (fread(buf, 1, n, in) != n) goto done;
+            if (snapshot) memcpy(buf, snapshot + pos, n);
+            else if (fread(buf, 1, n, in) != n) goto done;
+            if (blank) {
+                for (size_t i = 0; i < n; ++i)
+                    if (buf[i] != 0xff) { blank = false; break; }
+            }
             if (verify) {
                 if (fread(buf + CHUNK, 1, n, out) != n ||
                     memcmp(buf, buf + CHUNK, n)) goto done;
             } else if (fwrite(buf, 1, n, out) != n) goto done;
             pos += n;
         } while (true);
-        if (fgetc(in) != EOF || ferror(in) ||
+        if (blank) { result = NRIO_FILE_BLANK_SAVE; goto done; }
+        if ((in && (fgetc(in) != EOF || ferror(in))) ||
             (verify && (fgetc(out) != EOF || ferror(out)))) goto done;
     }
     if (fclose(out)) { out = NULL; goto done; }
     out = NULL;
-    fclose(in);
+    if (in) fclose(in);
     in = NULL;
 
     if (exists) {
@@ -134,6 +165,7 @@ done:
     if (out) fclose(out);
     if (in) fclose(in);
     if (temporary) unlink(temp);
+    free(snapshot);
     free(buf);
     return result;
 }

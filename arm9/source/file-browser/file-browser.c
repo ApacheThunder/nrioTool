@@ -16,6 +16,7 @@
 #include "cart/launch-check.h"
 #include "file-browser.h"
 #include "file-transfer.h"
+#include "save-export.h"
 #include "folder-copy.h"
 #include "folder-delete.h"
 #include "name-editor.h"
@@ -201,7 +202,7 @@ static void print_size(uint64_t bytes)
 }
 
 enum { MAX_PICK = 32 };
-enum queue_mode { PICKING, COPYING, CUTTING };
+enum queue_mode { PICKING, COPYING, CUTTING, PENDING_SAVE };
 struct clipboard { char *paths[MAX_PICK]; unsigned count; enum queue_mode mode; bool folder; };
 
 static const char *basename_of(const char *path) { return strrchr(path, '/') + 1; }
@@ -360,9 +361,9 @@ static void check_rom_file(const char *path, const struct volume *volume)
     message(report);
 }
 
-enum action { CANCEL, COPY, COPY_FOLDER, CUT, PASTE, CLEAR_CLIPBOARD, RENAME, DELETE, CHECK_LAUNCH };
+enum action { CANCEL, COPY, COPY_FOLDER, CUT, PASTE, CLEAR_CLIPBOARD, RENAME, DELETE, CHECK_LAUNCH, COPY_PENDING };
 
-static enum action item_menu(const struct entry *item, const struct clipboard *clip, bool opened)
+static enum action item_menu(const struct entry *item, const struct clipboard *clip, bool opened, bool cart)
 {
     struct action_item { enum action value; const char *label; } actions[7];
     unsigned count = 0, selected = 0;
@@ -377,6 +378,8 @@ static enum action item_menu(const struct entry *item, const struct clipboard *c
     if (queued && opened) actions[count++] = (struct action_item){PASTE, "Paste here"};
     if (clip->count) actions[count++] = (struct action_item){CLEAR_CLIPBOARD,
                             queued ? "Cancel clipboard" : "Clear marks"};
+    if (cart && !clip->count)
+        actions[count++] = (struct action_item){COPY_PENDING, "Copy pending save"};
     if (item && !item->dir && nds_name(item->name))
         actions[count++] = (struct action_item){CHECK_LAUNCH, "Check ROM launch"};
     if (item) {
@@ -580,6 +583,18 @@ static void transfer_summary(const char *summary, char done[][32], unsigned coun
 static bool paste(const struct volume *volumes, unsigned count, unsigned volume,
                   const char *dir, struct clipboard *clip)
 {
+    if (clip->mode == PENDING_SAVE) {
+        char owner[NRIO_SAVE_NAME];
+        if (strncmp(dir, "sd:/", 4)) {
+            message("Paste the pending save on SD.");
+            return false;
+        }
+        if (!nrio_pending_save(owner) || strcasecmp(clip->paths[0] + 5, owner)) {
+            message("Pending save changed.\nSelect it again.");
+            clear_picks(clip);
+            return false;
+        }
+    }
     if (!confirm_paste(dir, clip, volumes, count, volumes[volume].label)) return false;
     unsigned total = clip->count, i = 0, completed = 0, skipped = 0, failed = 0, warnings = 0;
     bool stopped = false;
@@ -623,6 +638,12 @@ static bool paste(const struct volume *volumes, unsigned count, unsigned volume,
         } else {
             ++failed;
             ++i;
+            if (result == NRIO_FILE_BLANK_SAVE)
+                message("Save is empty or all FF.\nDestination kept intact.");
+            if (result == NRIO_FILE_PENDING_FAILED)
+                message("Could not verify live SRAM.\nDestination kept intact.");
+            if (result == NRIO_FILE_PENDING_MOVE)
+                message("Pending save. Use Copy.");
             if (result == NRIO_FILE_RESTORE_FAILED) {
                 message("Could not finish replace.\nOld file is NRIOxxxx.BAK.");
                 stopped = true;
@@ -984,8 +1005,21 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
         } else if (key & KEY_X) {
             const struct entry *item = list.size ? &list.items[selected] : NULL;
             if (item && !path_join(path, dir, item->name)) item = NULL;
-            enum action action = item_menu(item, &clip, opened);
+            enum action action = item_menu(item, &clip, opened, !strncmp(dir, "cart:/", 6) && !strcmp(volumes[0].root, "sd:/"));
             switch (action) {
+                case COPY_PENDING: {
+                    char owner[NRIO_SAVE_NAME];
+                    if (!nrio_pending_save(owner)) {
+                        message("No valid standard save pending.");
+                        break;
+                    }
+                    snprintf(path, sizeof(path), "cart:%s", owner);
+                    if (add_pick(&clip, path)) {
+                        clip.mode = PENDING_SAVE;
+                        message("Pending save queued.\nPaste it on the SD card.");
+                    }
+                    break;
+                }
                 case COPY: case CUT:
                     if (clip.count || add_pick(&clip, path))
                         clip.mode = action == CUT ? CUTTING : COPYING;

@@ -5,7 +5,8 @@
 
 enum nrio_file_result {
     NRIO_FILE_OK, NRIO_FILE_CANCELLED, NRIO_FILE_EXISTS, NRIO_FILE_FAILED,
-    NRIO_FILE_SOURCE_KEPT, NRIO_FILE_OLD_KEPT, NRIO_FILE_RESTORE_FAILED
+    NRIO_FILE_SOURCE_KEPT, NRIO_FILE_OLD_KEPT, NRIO_FILE_RESTORE_FAILED,
+    NRIO_FILE_BLANK_SAVE, NRIO_FILE_PENDING_FAILED, NRIO_FILE_PENDING_MOVE
 };
 typedef bool (*nrio_file_progress)(void *context, bool verifying,
                                   uint64_t complete, uint64_t total);
