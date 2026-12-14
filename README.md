@@ -64,11 +64,16 @@ make it bootable. The separate XuluMenu installer uses its own payload format.
 In DSi mode, **Boot GodMode9Nrio** uses an existing
 `sd:/nrioFiles/GM9Nrio.nds` or extracts the bundled copy if needed.
 
-**Open XuluMenu file browser** (formerly **Boot Cart**) opens the bundled
-XuluMenu browser from DSi SD. It does not boot the cart as the DSi System
-Menu does. Use the System Menu for normal cart boot. When it loads a recognized stock XMenu from an
-N-Card, it sends uDisk 1.45's initial save pair without writing a B7 map.
-This does not change the hidden XuluMenu NAND installer.
+**Utility Menu → Open XuluMenu file browser** starts the included retail
+launcher in DSi mode. Run `sd:/nrioTool.nds` with an N-Card inserted,
+then press **A** on a DS or DSi-enhanced game. Holding **B** while starting
+nrioTool opens the same browser. Standard DS saves use `.SAV` and DSi-enhanced
+games use `.dsi.SAV`. Reopen the browser after playing to write back SRAM.
+
+**Advanced NAND tools → uDisk setup → Install retail XuluMenu** uses the
+bundled compact DS image for cart boot. Keep independent storage available for
+backups. **Install custom uDisk** still reads your external
+`nrioFiles/udisk-replacement.nds`.
 
 **Main Menu → Boot XMenu** opens the cart’s `xmenu.dat` from nrioTool in DSi
 mode. Launch nrioTool from DSi SD with the N-Card inserted. The option
@@ -123,7 +128,7 @@ in the devkitPro MSYS2 shell, or `dkp-pacman -S nds-zlib` on Linux).
 An HTTP 403 from the package server is separate from the Python asset
 packer error. [devkitPro portlibs](https://github.com/devkitPro/pacman-packages)
 
-The Makefile builds `nrioTool.nds` and embeds the starter bundle. nrioTool’s private `cart:/` filesystem mount uses a directly linked ARM9 NRIO driver in ITCM and DTCM. The launch-time DLDI is the same portable 16 KiB BlocksDS driver used by the bundled XuluMenu browser. The ROM loaders reserve 16 KiB for DLDI. The bundled USB app is unchanged. The build generates `data/nrio_bundle.bin` from `assets/starter.zip` and the XuluMenu browser. You don’t need to supply `data/udisk_145.bin`. Menu setup does not depend on a NitroFS FAT image. Keep the external `nrioFiles` directory for optional inputs, logs and backups. [In-app driver notes](arm9/nrio-driver/README.md) · [Integration notes and host tests](https://github.com/nextcode4u/DLDI-REA-Decomp/tree/main/n-card/recovery/nrioTool)
+The Makefile builds `nrioTool.nds` and embeds the starter bundle. nrioTool’s private `cart:/` filesystem mount uses a directly linked ARM9 NRIO driver in ITCM and DTCM. Both XuluMenu images include an NRIO DLDI. The ROM loaders reserve 16 KiB for DLDI. The bundled USB app is unchanged. The build generates `data/nrio_bundle.bin` from `assets/starter.zip` and the sizes and CRCs of both XuluMenu builds. The two launch images live in NitroFS. You don’t need to supply `data/udisk_145.bin`. Menu setup does not depend on a NitroFS FAT image. Keep the external `nrioFiles` directory for optional inputs, logs and backups. [In-app driver notes](arm9/nrio-driver/README.md) · [Integration notes and host tests](https://github.com/nextcode4u/DLDI-REA-Decomp/tree/main/n-card/recovery/nrioTool)
 
 ## Developer note
 

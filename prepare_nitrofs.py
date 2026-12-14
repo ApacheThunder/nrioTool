@@ -25,6 +25,8 @@ def stage(root):
     shutil.copytree(source, output, ignore=lambda folder, names:
                     {"GM9Nrio.nds"} if Path(folder) == source else set())
     (output / "GM9Nrio.z").write_bytes(packed)
+    for name in ("xulumenu.dsi", "xulumenu.nds"):
+        shutil.copyfile(root / "XuluMenu" / name, output / name)
     print(f"GodMode9Nrio: {len(payload):,} → {len(packed):,} bytes")
 
 

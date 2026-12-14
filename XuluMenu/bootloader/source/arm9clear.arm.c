@@ -10,6 +10,7 @@
 #include <nds/memory.h>
 #include <nds/arm9/video.h>
 #include <nds/arm9/input.h>
+#include <nds/ipc.h>
 
 #include "boot.h"
 
@@ -20,10 +21,10 @@ Written by Darkain.
 Modified by Chishm:
  * Changed MultiNDS specific stuff
 --------------------------------------------------------------------------*/
-void __attribute__ ((long_call)) __attribute__((naked)) __attribute__((noreturn)) resetMemory2_ARM9 (void) 
+void __attribute__ ((long_call)) __attribute__((naked)) __attribute__((noreturn)) resetMemory2_ARM9 (void)
 {
- 	register int i;
-  
+	register int i, reg;
+
 	//clear out ARM9 DMA channels
 	for (i=0; i<4; i++) {
 		DMA_CR(i) = 0;
@@ -31,9 +32,15 @@ void __attribute__ ((long_call)) __attribute__((naked)) __attribute__((noreturn)
 		DMA_DEST(i) = 0;
 		TIMER_CR(i) = 0;
 		TIMER_DATA(i) = 0;
+		for (reg=0; reg<0x1c; reg+=4)*((vu32*)(0x04004104 + ((i*0x1c)+reg))) = 0;//Reset NDMA.
 	}
 
-	// Removed VRAM/Screen clearing code to speed up transition. Things seem to boot fine without it.
+	// Clear out FIFO
+	REG_IPC_SYNC = 0;
+	REG_IPC_FIFO_CR = IPC_FIFO_ENABLE | IPC_FIFO_SEND_CLEAR;
+	REG_IPC_FIFO_CR = 0;
+
+	VRAM_CR = (VRAM_CR & 0xFFFF0000) | 0x00008080;
 
 	//set shared ram to ARM7
 	WRAM_CR = 0x03;
@@ -64,9 +71,18 @@ void __attribute__ ((long_call)) __attribute__((noreturn)) __attribute__((naked)
 	ARM9_START_FLAG = 0;
 	while(REG_VCOUNT!=191);
 	while(REG_VCOUNT==191);
-	while ( ARM9_START_FLAG != 1 );
+	while (ARM9_START_FLAG != 1) {
+		unsigned stage = ARM9_START_FLAG;
+		if (stage >= 0x11 && stage <= 0x13) {
+			REG_DISPCNT = MODE_0_2D;
+			REG_DISPCNT_SUB = MODE_0_2D;
+			BG_PALETTE[0] = stage == 0x11 ? RGB15(31, 0, 0) :
+			               stage == 0x12 ? RGB15(31, 31, 0) : RGB15(31, 0, 31);
+			BG_PALETTE_SUB[0] = BG_PALETTE[0];
+			for (;;);
+		}
+	}
 	VoidFn arm9code = *(VoidFn*)(0x2FFFE24);
 	arm9code();
 	while(1);
 }
-

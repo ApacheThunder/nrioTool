@@ -22,6 +22,8 @@
 #ifndef NDS_LOADER_ARM9_H
 #define NDS_LOADER_ARM9_H
 
+#include <nds/ndstypes.h>
+
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,7 +38,11 @@ typedef enum {
 
 #define LOAD_DEFAULT_NDS 0
 
-eRunNdsRetCode runNds (const void* loader, u32 loaderSize, u32 cluster, bool initDisc, bool dldiPatchNds, int argc, const char** argv);
+void runNativeRetail(uint32_t slot, uint32_t size, uint32_t headerHash);
+void runNativeTwlRetail(uint32_t slot, uint32_t size, uint32_t headerHash, bool enhanced);
+int runSRLbinary(int srlType);
+
+eRunNdsRetCode runNdsFileB7(const char *filename, int argc, const char **argv, u32 b7Slot);
 
 eRunNdsRetCode runNdsFile (const char* filename, int argc, const char** argv);
 

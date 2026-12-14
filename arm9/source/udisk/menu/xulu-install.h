@@ -3,6 +3,9 @@
 
 #include "udisk-setup-io.h"
 
+// Last homebrew-only wrapper built by nrioTool before the retail update.
+static const struct nrio_file_id nrio_legacy_xulu = {248384, UINT32_C(0xf8ac4906)};
+
 enum nrio_xulu_result {
     NRIO_XULU_OK, NRIO_XULU_ALREADY, NRIO_XULU_UNCHANGED,
     NRIO_XULU_ALIAS_CONFLICT, NRIO_XULU_ERROR, NRIO_XULU_RESTORE_FAILED,

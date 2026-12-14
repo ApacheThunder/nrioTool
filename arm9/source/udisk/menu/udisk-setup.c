@@ -169,27 +169,6 @@ static bool write_embedded(void *id, FILE *out)
     return nrio_asset_stream(*(unsigned *)id, out);
 }
 
-bool nrioTool_prepare_xulu_boot(uint32_t *cluster)
-{
-    const char *folder = "sd:/nrioFiles";
-    unsigned asset = NRIO_ASSET_XULU;
-    struct nrio_file_id expected;
-    struct stat st;
-    char path[48], temp[48];
-    if (!nrio_asset_info(asset, &expected.bytes, &expected.crc)) return false;
-    if (mkdir(folder, 0777) && errno != EEXIST) return false;
-
-    // A versioned name keeps an existing user-provided xBootStrap.nds intact.
-    snprintf(path, sizeof(path), "%s/xulu-%08lX.nds", folder, (unsigned long)expected.crc);
-    snprintf(temp, sizeof(temp), "%s/xulu-%08lX.tmp", folder, (unsigned long)expected.crc);
-    if (!nrio_file_matches(path, expected) &&
-        nrio_write_new_file(path, temp, expected, write_embedded, &asset) != NRIO_FILE_OK)
-        return false;
-    if (stat(path, &st) || !st.st_ino) return false;
-    *cluster = st.st_ino;
-    return true;
-}
-
 /* This is the installed stock 1.45 runtime, not the installer SRL.
    Keep it on independent storage and reuse the existing DS-mode loader. */
 /* Stock 1.45 ARM9 starts at file offset 0x200. On a map mismatch,
@@ -579,9 +558,7 @@ static void copy_menu(const char *root, bool force_stock)
         }
     }
     if (force_stock) {
-        struct nrio_file_id launcher;
-        if (!nrio_asset_info(NRIO_ASSET_XULU, &launcher.bytes, &launcher.crc)) goto unmount;
-        switch (nrio_restore_stock_menu("cart:", launcher, xmenu, write_embedded, NRIO_ASSET_XMENU)) {
+        switch (nrio_restore_stock_menu("cart:", nrio_legacy_xulu, xmenu, write_embedded, NRIO_ASSET_XMENU)) {
         case NRIO_XULU_OK:
             report("Stock XMenu ready.\nOld file kept as xulu-old.nds\nif it was the legacy wrapper.\n");
             break;

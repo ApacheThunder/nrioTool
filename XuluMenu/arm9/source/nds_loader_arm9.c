@@ -26,8 +26,14 @@
 
 #include <unistd.h>
 #include <fat.h>
+#include <stdio.h>
 
 #include "load_bin.h"
+#include "udiskloader_bin.h"
+#include <zlib.h>
+#include "recovery_nriousb_bin.h"
+#include "recovery_stage2_bin.h"
+#include "recovery_udisk_bin.h"
 
 #ifndef _NO_BOOTSTUB_
 #include "bootstub_bin.h"
@@ -35,6 +41,11 @@
 #endif
 
 #include "nds_loader_arm9.h"
+#include "../../common/twl-launch-ipc.h"
+#include "../../common/twl-native-boot.h"
+
+#define TMP_DATA 0x02300000
+
 #define LCDC_BANK_D (u16*)0x06860000
 #define STORED_FILE_CLUSTER (*(((u32*)LCDC_BANK_D) + 1))
 #define INIT_DISC (*(((u32*)LCDC_BANK_D) + 2))
@@ -217,13 +228,124 @@ static bool dldiPatchLoader (data_t *binData, u32 binSize, bool clearBSS) {
 	return true;
 }
 
-eRunNdsRetCode runNds (const void* loader, u32 loaderSize, u32 cluster, bool initDisc, bool dldiPatchNds, int argc, const char** argv) {
+
+
+/* The legacy loader expects an uncompressed SRL at TMP_DATA. Only the
+ * build-time packing differs from the original recovery path. */
+int runSRLbinary(int srlType)
+{
+	const uint8_t *payload;
+	size_t size;
+	switch (srlType) {
+	case 1:
+		payload = recovery_stage2_bin;
+		size = recovery_stage2_bin_size;
+		break;
+	case 2:
+		payload = recovery_nriousb_bin;
+		size = recovery_nriousb_bin_size;
+		break;
+	default:
+		payload = recovery_udisk_bin;
+		size = recovery_udisk_bin_size;
+		break;
+	}
+	if (size < 4) return -1;
+	const uLong declared = payload[0] | (u32)payload[1] << 8 |
+	                       (u32)payload[2] << 16 | (u32)payload[3] << 24;
+	uLongf unpacked = declared;
+	if (declared < 0x200 || declared > 0x100000 ||
+	    uncompress((Bytef *)TMP_DATA, &unpacked, payload + 4, size - 4) != Z_OK ||
+	    unpacked != declared)
+		return -1;
+	DC_FlushRange((const void *)TMP_DATA, unpacked);
+
+	// Start Bootloader
+	irqDisable(IRQ_ALL);
+	// Direct CPU access to VRAM bank D
+	VRAM_D_CR = (VRAM_ENABLE | VRAM_D_LCD);
+	// Load the loader/patcher into the correct address
+	vramcpy (LCDC_BANK_D, udiskloader_bin, udiskloader_bin_size);
+	// Give the VRAM to the ARM7
+	VRAM_D_CR = (VRAM_ENABLE | VRAM_D_ARM7_0x06020000);
+	// Reset into a passme loop
+	REG_EXMEMCNT = 0xFFFF;
+	*((vu32*)0x02FFFFFC) = 0;
+	*((vu32*)0x02FFFE04) = (u32)0xE59FF018;
+	*((vu32*)0x02FFFE24) = (u32)0x02FFFE04;
+	resetARM7(0x06020000);
+	swiSoftReset();
+	return 0;
+}
+
+static void stage_native_loader(uint32_t slot, uint32_t size, uint32_t headerHash, unsigned mode)
+{
+    VRAM_D_CR = VRAM_ENABLE | VRAM_D_LCD;
+    vramcpy(LCDC_BANK_D, load_bin, load_bin_size);
+    writeAddr((data_t *)LCDC_BANK_D, DSIMODE_OFFSET, mode);
+    writeAddr((data_t *)LCDC_BANK_D, 36, slot);
+    writeAddr((data_t *)LCDC_BANK_D, 40, size);
+    writeAddr((data_t *)LCDC_BANK_D, 44, headerHash);
+    VRAM_D_CR = VRAM_ENABLE | VRAM_D_ARM7_0x06020000;
+    REG_EXMEMCNT |= ARM7_OWNS_ROM | ARM7_OWNS_CARD;
+    *(vu32 *)0x02FFFFFC = 0;
+    *(vu32 *)0x02FFFE04 = 0xE59FF018;
+    *(vu32 *)0x02FFFE24 = 0x02FFFE04;
+}
+
+void runNativeRetail(uint32_t slot, uint32_t size, uint32_t headerHash)
+{
+    irqDisable(IRQ_ALL);
+    stage_native_loader(slot, size, headerHash, false);
+    resetARM7(XULU_TWL_LOADER_ENTRY);
+    swiSoftReset();
+}
+
+extern void xulu_twl_enter_passme(void) __attribute__((noreturn));
+
+void runNativeTwlRetail(uint32_t slot, uint32_t size, uint32_t headerHash, bool enhanced)
+{
+    volatile struct xulu_twl_layout_mailbox *mailbox = XULU_TWL_LAYOUT;
+    const u8 saved_vram = VRAM_D_CR;
+    const u16 saved_exmem = REG_EXMEMCNT;
+    stage_native_loader(slot, size, headerHash,
+                        enhanced ? XULU_NATIVE_DSI : XULU_NATIVE_DS_FROM_DSI);
+    mailbox->mbk[0] = readAddr((data_t *)load_bin, 0);
+    mailbox->ready = 0;
+    mailbox->request = XULU_TWL_HANDOFF_PREPARE;
+    DC_FlushAll();
+    for (unsigned frame = 0; frame < 60; ++frame) {
+        swiWaitForVBlank();
+        DC_InvalidateRange((const void *)mailbox, sizeof(*mailbox));
+        if (mailbox->ready == XULU_TWL_HANDOFF_READY) {
+            swiWaitForVBlank();
+            irqDisable(IRQ_ALL);
+            if (!enhanced && (REG_SCFG_EXT & BIT(31))) setCpuClock(false);
+            mailbox->request = XULU_TWL_HANDOFF_RELEASE;
+            DC_FlushRange((const void *)mailbox, sizeof(*mailbox));
+            xulu_twl_enter_passme();
+        }
+        if (mailbox->ready == XULU_TWL_HANDOFF_BAD_VRAM) {
+            puts("ARM7 could not start the loader.");
+            break;
+        }
+    }
+    if (!mailbox->ready) puts("ARM7 handoff reply timed out.");
+    mailbox->request = 0;
+    DC_FlushRange((const void *)mailbox, sizeof(*mailbox));
+    VRAM_D_CR = saved_vram;
+    REG_EXMEMCNT = saved_exmem;
+}
+
+static eRunNdsRetCode runNds (const void* loader, u32 loaderSize, u32 cluster, bool initDisc, bool dldiPatchNds, int argc, const char** argv, u32 b7Slot) {
 	char* argStart;
 	u16* argData;
 	u16 argTempVal = 0;
 	int argSize;
 	const char* argChar;
 
+	const u32 previous_irqs = REG_IE;
+	const u8 previous_vram = VRAM_D_CR;
 	irqDisable(IRQ_ALL);
 
 	// Direct CPU access to VRAM bank C
@@ -243,6 +365,7 @@ eRunNdsRetCode runNds (const void* loader, u32 loaderSize, u32 cluster, bool ini
 		writeAddr ((data_t*) LCDC_BANK_D, HAVE_DSISD_OFFSET, 1);
 	}
 
+	writeAddr((data_t *)LCDC_BANK_D, 48, b7Slot); // homebrewB7Slot
 	// WANT_TO_PATCH_DLDI = dldiPatchNds;
 	writeAddr ((data_t*) LCDC_BANK_D, WANT_TO_PATCH_DLDI_OFFSET, dldiPatchNds);
 	// Give arguments to loader
@@ -273,7 +396,9 @@ eRunNdsRetCode runNds (const void* loader, u32 loaderSize, u32 cluster, bool ini
 
 	if(dldiPatchNds) {
 		// Patch the loader with a DLDI for the card
-		if (!dldiPatchLoader ((data_t*)LCDC_BANK_D, loaderSize, initDisc)) {
+		if (!dldiPatchLoader((data_t*)LCDC_BANK_D, loaderSize, initDisc)) {
+			VRAM_D_CR = previous_vram;
+			REG_IE = previous_irqs;
 			return RUN_NDS_PATCH_DLDI_FAILED;
 		}
 	}
@@ -294,7 +419,7 @@ eRunNdsRetCode runNds (const void* loader, u32 loaderSize, u32 cluster, bool ini
 	return RUN_NDS_OK;
 }
 
-eRunNdsRetCode runNdsFile (const char* filename, int argc, const char** argv)  {
+eRunNdsRetCode runNdsFileB7(const char *filename, int argc, const char **argv, u32 b7Slot) {
 	struct stat st;
 	char filePath[PATH_MAX];
 	int pathLen;
@@ -318,7 +443,12 @@ eRunNdsRetCode runNdsFile (const char* filename, int argc, const char** argv)  {
 	
 	installBootStub(havedsiSD);
 
-	return runNds (load_bin, load_bin_size, st.st_ino, true, true, argc, argv);
+	return runNds (load_bin, load_bin_size, st.st_ino, true, true, argc, argv, b7Slot);
+}
+
+eRunNdsRetCode runNdsFile(const char *filename, int argc, const char **argv)
+{
+    return runNdsFileB7(filename, argc, argv, 0);
 }
 
 void(*exceptionstub)(void) = (void(*)(void))0x2FFA000;

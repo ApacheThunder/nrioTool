@@ -14,7 +14,8 @@ Open **Utility Menu → Advanced NAND tools → uDisk setup**.
 | Option | When to use it |
 | --- | --- |
 | **Install stock uDisk 1.45** | Upgrade a supported older version or return to stock on a supported layout. The installer can report **No upgrade needed** if it already recognizes 1.45. It does not format the cart. |
-| **XuluMenu NAND (recommended)** | Use XuluMenu as the hidden uDisk replacement on a supported layout. Put the normal `xulumenu.bin` in `nrioFiles` on independent storage. Don’t rename it to `xmenu.dat`. [XuluMenu 1.4.1 payload](https://github.com/ApacheThunder/XuluMenu/blob/7ceabcbc9331f84a8c4fcde38b6f60193405ee8a/XulumenuUpdator/NitroFS/xulumenu.bin) |
+| **Install retail XuluMenu** | Use the bundled DS retail launcher for cart boot. Run nrioTool from DSi SD, review the backup and write plan, then confirm. Hold **B** on cart startup to browse games. |
+| **Install xulumenu.bin** | Use XuluMenu as the hidden uDisk replacement on a supported layout. Put the normal `xulumenu.bin` in `nrioFiles` on independent storage. Don’t rename it to `xmenu.dat`. [XuluMenu 1.4.1 payload](https://github.com/ApacheThunder/XuluMenu/blob/7ceabcbc9331f84a8c4fcde38b6f60193405ee8a/XulumenuUpdator/NitroFS/xulumenu.bin) |
 | **Install custom uDisk** | Advanced option for a compatible compact, unpacked NRIO ROM up to 1 MiB. Put it at `nrioFiles/udisk-replacement.nds`. Read the confirmation to see whether it will use the secondary table or change the primary boot route on a verified direct-boot cart. |
 
 When replacing firmware through an existing secondary table, **Install custom uDisk** updates the ROM entries and keeps the rest of the table and its footer. The block backup and readback checks still apply.

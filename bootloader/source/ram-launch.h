@@ -4,6 +4,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+// Staging is above both CPUs' main images and below the ARM7i load area.
+#define NRIO_TWL_IMAGE UINT32_C(0x02600000)
+#define NRIO_TWL_LIMIT UINT32_C(0x100000)
+
 #define NRIO_RAM_IMAGE UINT32_C(0x02280000)
 #define NRIO_RAM_IMAGE_LIMIT UINT32_C(0x40000)
 
@@ -26,6 +30,28 @@ static inline bool nrio_ram_image_valid(const uint32_t *header, uint32_t length)
                                   0x037f8000, 0x03810000) ||
             nrio_ram_segment_valid(length, header[12], header[15], header[14], header[13],
                                   0x02380000, 0x023fc000));
+}
+
+// The bundled XUTW image uses libnds CRT load addresses. The extended
+// sections are relocated by the CRT and have no independent entry point.
+static inline bool nrio_twl_image_valid(const uint32_t *header, uint32_t length)
+{
+    if (length < 0x4000 || length > NRIO_TWL_LIMIT || (length & 3) ||
+        header[0x210 / 4] != length || header[3] != UINT32_C(0x57545558) || ((header[4] >> 16) & 0xff) != 3)
+        return false;
+    static const uint32_t fields[] = {0x20/4, 0x30/4, 0x1c0/4, 0x1d0/4};
+    static const uint32_t bases[] = {0x02000000, 0x02380000, 0x02400000, 0x02e80000};
+    static const uint32_t limits[] = {0x022fd800, 0x023fc000, NRIO_TWL_IMAGE, 0x02ff0000};
+    uint32_t end = 0x4000;
+    for (unsigned i = 0; i < 4; ++i) {
+        const uint32_t *seg = header + fields[i];
+        if (seg[0] < end || seg[2] != bases[i] ||
+            !nrio_ram_segment_valid(length, seg[0], seg[3], seg[2],
+                                    i < 2 ? seg[1] : seg[2], bases[i], limits[i]))
+            return false;
+        end = seg[0] + seg[3];
+    }
+    return true;
 }
 
 #endif

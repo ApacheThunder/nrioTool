@@ -201,6 +201,8 @@ static const DISC_INTERFACE *GetSlot2Storage() {
 	return storage && (storage->features & mask) == required ? storage : nullptr;
 }
 
+static const char *launchPath;
+
 void MountFATDevices(bool mountSD = true) {
 	if (wasDSi) {
 		if (mountSD && !sdMounted) {
@@ -210,6 +212,7 @@ void MountFATDevices(bool mountSD = true) {
 			sdMounted = fatMountSimple("sd", __my_io_dsisd());
 		}
 		if (sdMounted && !nitroFSMounted) {
+			if (launchPath && !strncmp(launchPath, "sd:/", 4)) nitroFSMounted = nitroFSInit(launchPath);
 			if (!nitroFSMounted)nitroFSMounted = nitroFSInit("sd:/title/00030004/44534e52/content/00000000.app");
 			if (!nitroFSMounted)nitroFSMounted = nitroFSInit("sd:/nrioTool.nds");
 			if (!nitroFSMounted)nitroFSMounted = nitroFSInit("sd:/nds/nrioTool.nds");
@@ -335,14 +338,16 @@ static bool CopyBundledFile(FILE *source, FILE *dest, u32 bytes) {
 }
 
 void DoCartBoot() {
-	consoleClear();
-	uint32_t cluster;
-	if (!nrioTool_prepare_xulu_boot(&cluster)) {
-		DoError("Could not stage the bundled\nXuluMenu on DSi SD.", false);
-		return;
-	}
-	runLaunchEngine(-1, cluster, false);
-	ErrorState = true;
+    consoleClear();
+    if (!wasDSi || !(REG_SCFG_EXT & BIT(15))) {
+        DoError("Start nrioTool in DSi mode.", false);
+        return;
+    }
+    puts("Loading XuluMenu...");
+    nrioTool_unmount_setup_cart();
+    nrio_recovery_shutdown();
+    if (!nitroFSMounted || !launchBundledXuluMenu())
+        DoError("Cannot verify XuluMenu.\nCheck sd:/nrioTool.nds.", false);
 }
 
 // Match the two-CPU startup sequence before handing off to stock XMenu.
@@ -1097,7 +1102,7 @@ enum class MenuAction {
 	Back, CartChanged,
 	Utility, Dldi, FileBrowser,
 	DumpMain, DumpStage2, DumpUdisk, DumpFireline, DumpBanner, DumpCartRom, Dumps, QuickNandDump, FullNandDump, UdiskMapDump,
-	BootCart, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
+	BootCart, InstallRetailXulu, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
 	CheckCart, ColdRecovery, ExportRecovery, ExportSupport, CompareC1, SaveBlock0, Advanced, BuildUpdate,
 	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, RepairBootPadding, ReplaceSafeMode, ConvertDirectBoot, PreviewConversion, UndoConversion, RepairUdisk, UdiskSetup, QuickFormat, FullFormat, Format32kTest,
 	InstallUdisk, InstallCustomUdisk, InstallXulu, SetupStockMenu, CopyXMenu, RemoveUpdater,
@@ -1227,7 +1232,6 @@ static void RunRecoveryAction(int action, const char *startupRecoveryRoot) {
 	else DoStorageRecovery(action);
 }
 
-static const char *launchPath;
 
 static bool CanFormatCart() {
 	return nrio_can_format(launchPath, wasDSi, sdMounted,
@@ -1320,7 +1324,8 @@ static void RunUdiskSetupMenu(const char *backupRoot) {
 		{MenuAction::FullFormat, "Full Format N-Card", canFormat},
 		{MenuAction::Format32kTest, "Format 32 KiB (experimental)", canFormat},
 		{MenuAction::FormatHelp, "Format unavailable", !canFormat},
-		{MenuAction::InstallXulu, "XuluMenu NAND (recommended)"},
+		{MenuAction::InstallRetailXulu, "Install retail XuluMenu", backupRoot && sdMounted && nitroFSMounted},
+		{MenuAction::InstallXulu, "Install xulumenu.bin"},
 		{MenuAction::InstallUdisk, "Install stock uDisk 1.45"},
 		{MenuAction::RepairUdisk, "Repair stock uDisk", backupRoot != nullptr},
 		{MenuAction::InstallCustomUdisk, "Install custom uDisk", backupRoot != nullptr},
@@ -1341,6 +1346,7 @@ static void RunUdiskSetupMenu(const char *backupRoot) {
 				break;
 			case MenuAction::InstallUdisk: nrioTool_sd_recovery(8, backupRoot); break;
 			case MenuAction::RepairUdisk: nrioTool_sd_recovery(7, backupRoot); break;
+			case MenuAction::InstallRetailXulu: nrioTool_sd_recovery(18, backupRoot); break;
 			case MenuAction::InstallCustomUdisk: nrioTool_sd_recovery(11, backupRoot); break;
 			case MenuAction::InstallXulu: nrioTool_sd_recovery(10, backupRoot); break;
 			case MenuAction::SetupStockMenu: nrioTool_udisk_setup(NRIO_UDISK_STOCK_MENU, backupRoot); break;
@@ -1481,7 +1487,7 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 					LoadTopScreen(WarningPosted || debugMode);
 				}
 				break;
-			case MenuAction::BootCart: SetSCFG(); DoCartBoot(); break;
+			case MenuAction::BootCart: DoCartBoot(); break;
 			case MenuAction::Diagnostics: RunDiagnosticsMenu(startupRecoveryRoot); break;
 			case MenuAction::BootGm9: SetSCFG(); DoGM9iBoot(); break;
 			case MenuAction::BuildUpdate: DoUpdateConvert(); break;
@@ -1712,7 +1718,7 @@ int main(int argc, char **argv) {
 	}
 	if (rawNandAvailable && cardStatus)
 		PrintToTop("Raw NAND available.\n", -1, false);
-	if (autoBootCart && !cardStatus && nrio_slot1_allowed()) { SetSCFG(); DoCartBoot(); }
+	if (autoBootCart && wasDSi && !cardStatus && nrio_slot1_allowed()) DoCartBoot();
 	
 	if (wasDSi) { if(access("sd:/nrioFiles", F_OK) != 0)mkdir("sd:/nrioFiles", 0777); } else { if(access("fat:/nrioFiles", F_OK) != 0)mkdir("fat:/nrioFiles", 0777); }
 	

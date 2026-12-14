@@ -19,6 +19,9 @@
 #include <string.h>
 #include <nds.h>
 
+#include <stdio.h>
+#include <zlib.h>
+#include "common/assets/bundle-assets.h"
 #include "load_bin.h"
 #include "launch_engine.h"
 #include "read_card.h"
@@ -103,5 +106,27 @@ bool runLaunchEngineFromMemory(const void *rom, u32 size)
     memcpy((void *)NRIO_RAM_IMAGE, rom, size);
     DC_FlushRange((void *)NRIO_RAM_IMAGE, size);
     launchEngine(-1, 0, false, size);
+    return false;
+}
+
+
+bool launchBundledXuluMenu(void)
+{
+    struct nrio_xulu_manifest manifest;
+    if (!isDSiMode() || !(REG_SCFG_EXT & BIT(15)) ||
+        !nrio_asset_expand(NRIO_ASSET_XULU_MANIFEST, &manifest, sizeof(manifest)) ||
+        !manifest.dsi_bytes || manifest.dsi_bytes > NRIO_TWL_LIMIT) return false;
+
+    FILE *file = fopen("nitro:/xulumenu.dsi", "rb");
+    if (!file) return false;
+    u8 *image = (u8 *)NRIO_TWL_IMAGE;
+    bool ok = fread(image, 1, manifest.dsi_bytes, file) == manifest.dsi_bytes &&
+              fgetc(file) == EOF && !ferror(file);
+    if (fclose(file) || !ok || crc32(0, image, manifest.dsi_bytes) != manifest.dsi_crc ||
+        !nrio_twl_image_valid((const u32 *)image, manifest.dsi_bytes)) return false;
+
+    DC_FlushRange(image, manifest.dsi_bytes);
+    // A RAM launch with SD enabled selects the four-section DSi handoff.
+    launchEngine(-1, 0, true, manifest.dsi_bytes);
     return false;
 }

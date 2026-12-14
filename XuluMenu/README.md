@@ -1,20 +1,9 @@
-# XuluMenu
+# XuluMenu retail launcher
 
-N-Card (and clones) Universal Loader
-
-[URL TO BE ADDED LATER]
-
-This is a custom xmenu.dat replacement for the N-Card and it's clones.
-
-This will simply launch `BOOT.NDS` homebrew on the root of the NAND. Only homebrew files are supported (not that the DS-Xtreme really supports any games anyway.)
-A fall back file browsing UI is added if boot.nds is missing.
-
-### Flashing instructions
-
-1. Find and connect a DS/DS Lite with GBA slot2 writer device for your N-card/clone to PC. (or use GM9i once DLDI support is added)
-2. Rename the existing xmenu.dat to xmenu.nds on your N-Card/clone's filesystem (if you want to still be able to launch it later to boot retail games).
-3. Copy 'xmenu.dat' to your N-Card/clone.
-4. After the process is complete, reboot and see your changes live!
+This source snapshot is based on [XuluMenu 925655a](https://github.com/ApacheThunder/XuluMenu/commit/925655aeadc12e74422996dc90f51d280e913049)
+with braces around the ARM7 boot header condition. Building nrioTool produces
+both the standalone DSi launcher and the compact DS uDisk replacement.
+The parent project packages both images automatically.
 
 ### License
 
@@ -39,4 +28,4 @@ Major portions of this code are licensed under GPL-2.0-or-later (particularly, n
 	Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 ```
 
-All other source code files are licensed under the 0BSD license.
+See LICENSE and individual file headers for additional license terms.

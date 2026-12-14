@@ -4,7 +4,7 @@ ENTRY(_start)
 
 MEMORY {
 
-	vram	: ORIGIN = 0x06020000, LENGTH = 128K
+	vram	: ORIGIN = 0x06020000, LENGTH = 96K
 }
 
 __vram_start	=	ORIGIN(vram);
@@ -159,6 +159,16 @@ SECTIONS
 	_end = . ;
 	__end__ = . ;
 	PROVIDE (end = _end);
+
+	/* Retail doesn't use argv. Reuse the VRAM after _end for its map,
+	   without moving the ordinary homebrew loader's argv start. */
+	.retail_scratch ALIGN(4) (NOLOAD) :
+	{
+		*(.retail_scratch)
+		__retail_scratch_end = .;
+	} >vram
+	ASSERT(__retail_scratch_end + 0x1000 <= __sp_usr,
+	       "ARM7 loader needs 4 KiB of stack above the retail map")
 
 	/* Stabs debugging sections.  */
 	.stab 0 : { *(.stab) }

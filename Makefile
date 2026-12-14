@@ -53,7 +53,7 @@ data:
 
 .PHONY: xulu-menu
 xulu-menu:
-	$(MAKE) -C XuluMenu xBootStrap.nds
+	$(MAKE) -C XuluMenu all dsi
 
 bundle: xulu-menu
 	python3 embed_bundle.py "$(CURDIR)"
@@ -72,6 +72,7 @@ arm9/$(TARGET).elf: bootloader
 
 #---------------------------------------------------------------------------------
 clean:
+	$(MAKE) -C XuluMenu clean
 	$(MAKE) -C arm9 clean
 	$(MAKE) -C arm7 clean
 	$(MAKE) -C bootloader clean

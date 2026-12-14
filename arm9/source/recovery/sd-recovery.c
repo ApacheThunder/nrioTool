@@ -1103,7 +1103,7 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
     if (action == 2) mode = NRIO_RAW_MAIN_READ;
     if (action == 4 || action == 12) mode = NRIO_RAW_SD_BLOCK0_RESTORE;
     if (action == 13) mode = NRIO_RAW_SD_FORCE_BLOCK0;
-    if ((action >= 6 && action <= 11) || (action >= 14 && action <= 17)) mode = NRIO_RAW_SD_REGION_INSTALL;
+    if ((action >= 6 && action <= 11) || (action >= 14 && action <= 18)) mode = NRIO_RAW_SD_REGION_INSTALL;
     if (!select_view(mode, &info)) {
         uint32_t id;
         enum nrio_cart_probe_state probe = nrio_cart_probe_result(&id);
@@ -1132,6 +1132,8 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
         repair_boot_padding(root, &info);
     } else if (action == 12) {
         patch_main_marker(root, &info);
+    } else if (action == 18) {
+        nrio_install_retail_xulu(root, &info, restore_image);
     } else if (action == 11) {
         nrio_install_custom_udisk(root, &info, restore_image);
     } else if (action == 10) {

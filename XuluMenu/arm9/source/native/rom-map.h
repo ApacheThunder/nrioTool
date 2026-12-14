@@ -1,0 +1,35 @@
+#ifndef XULU_NATIVE_ROM_MAP_H
+#define XULU_NATIVE_ROM_MAP_H
+
+#include "launch-check.h"
+
+enum { XULU_MAP_MAX = 16384 };
+
+typedef bool (*xulu_physical_sector)(void *context, uint32_t lba, uint32_t *address);
+
+enum xulu_map_failure {
+    XULU_MAP_NO_FAILURE,
+    XULU_MAP_UNMAPPED,
+    XULU_MAP_UNALIGNED,
+    XULU_MAP_SPLIT
+};
+
+struct xulu_native_map {
+    uint32_t entries, first_address, last_address, digest;
+    enum xulu_map_failure failure;
+    uint32_t failed_entry, failed_lba, failed_address;
+    struct nrio_launch_chain chain;
+};
+
+/* Keep FAT reads on the browser's driver and translate on the linked
+ * driver in a separate pass. The same array holds LBAs, then addresses. */
+enum nrio_launch_chain_result xulu_collect_rom_lbas(nrio_launch_read, void *,
+    uint32_t first_cluster, uint32_t bytes, uint32_t *map, uint32_t capacity,
+    struct xulu_native_map *);
+enum nrio_launch_chain_result xulu_resolve_rom_map(xulu_physical_sector, void *,
+    uint32_t *map, struct xulu_native_map *);
+enum nrio_launch_chain_result xulu_build_rom_map(nrio_launch_read read,
+    xulu_physical_sector physical, void *context, uint32_t first_cluster, uint32_t bytes,
+    uint32_t *map, uint32_t capacity, struct xulu_native_map *out);
+
+#endif

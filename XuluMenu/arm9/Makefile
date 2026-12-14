@@ -15,33 +15,40 @@ include $(DEVKITARM)/ds_rules
 # GRAPHICS is a list of directories containing image files to be converted with grit
 # all directories are relative to this makefile
 #---------------------------------------------------------------------------------
-BUILD    := build
-SOURCES  := source
-INCLUDES := include
-DATA     := ../data
-GRAPHICS := gfx
+BUILD		:= build
+SOURCES		:= source source/native
+INCLUDES	:= include
+DATA		:= ../data
+GRAPHICS	:= gfx
 
 #---------------------------------------------------------------------------------
 # options for code generation
 #---------------------------------------------------------------------------------
 ARCH := -mthumb -mthumb-interwork -march=armv5te -mtune=arm946e-s
 
-CFLAGS   := -g -Wall -Os\
+CFLAGS   := -g -Wall -Os \
             $(ARCH) $(INCLUDE) -DARM9 -D_NO_BOOTSTUB_
 CXXFLAGS := $(CFLAGS) -fno-rtti -fno-exceptions
 ASFLAGS  := -g $(ARCH)
 LDFLAGS   = -specs=ds_arm9.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
+ifeq ($(TWL_BUILD),1)
+SOURCES += source/slot1
+CFLAGS += -DXULU_STANDALONE_TWL
+else
+LDFLAGS  += -Wl,--defsym,__secure_area__=0 -Wl,--section-start,.crt0=0x02000000
+endif
 
 #---------------------------------------------------------------------------------
 # any extra libraries we wish to link with the project
 #---------------------------------------------------------------------------------
-LIBS := -lfat -lnds9
+LIBS := -lfat -lnds9 -lz
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing
 # include and lib
 #---------------------------------------------------------------------------------
-LIBDIRS := $(LIBNDS) $(PORTLIBS)
+LIBDIRS := $(LIBNDS) $(PORTLIBS) $(DEVKITPRO)/portlibs/nds
+# LIBDIRS32	:=	$(CURDIR)/../libraries/libnds32
 
 #---------------------------------------------------------------------------------
 # no real need to edit anything past this point unless you need to add additional
@@ -51,6 +58,7 @@ ifneq ($(BUILD),$(notdir $(CURDIR)))
 #---------------------------------------------------------------------------------
 
 export ARM9ELF := $(CURDIR)/$(TARGET).elf
+export NRIO_DRIVER := $(CURDIR)/nrio-driver
 
 export VPATH := $(foreach dir,$(SOURCES),$(CURDIR)/$(dir))\
                 $(foreach dir,$(DATA),$(CURDIR)/$(dir))\
@@ -82,14 +90,18 @@ export OFILES_BIN   :=	$(addsuffix .o,$(BINFILES))
 
 export OFILES_SOURCES := $(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(SFILES:.s=.o)
 
-export OFILES := $(PNGFILES:.png=.o) $(OFILES_BIN) $(OFILES_SOURCES)
+export OFILES_NRIO := $(patsubst nrio-driver/%.c,nrio/%.o,\
+                      $(wildcard nrio-driver/card/*.c nrio-driver/dldi/*.c \
+                                 nrio-driver/ftl/*.c nrio-driver/nand/*.c))
+export OFILES := $(PNGFILES:.png=.o) $(OFILES_BIN) $(OFILES_SOURCES) $(OFILES_NRIO)
 
 export HFILES := $(PNGFILES:.png=.h) $(addsuffix .h,$(subst .,_,$(BINFILES)))
 
 export INCLUDE  := $(foreach dir,$(INCLUDES),-iquote $(CURDIR)/$(dir))\
                    $(foreach dir,$(LIBDIRS),-I$(dir)/include)\
                    -I$(CURDIR)/$(BUILD)
-export LIBPATHS := $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
+
+export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 
 .PHONY: $(BUILD) clean
 
@@ -112,9 +124,16 @@ else
 #---------------------------------------------------------------------------------
 $(ARM9ELF) : $(OFILES)
 	@echo linking $(notdir $@)
-	@$(LD)  $(LDFLAGS) $(OFILES) $(LIBPATHS) $(LIBS) -o $@
+	@$(LD)  $(LDFLAGS) -Wl,-T,../nrio-driver/tcm-check.ld $(OFILES) $(LIBPATHS) $(LIBS) -o $@
 
 #---------------------------------------------------------------------------------
+nrio/%.o: $(NRIO_DRIVER)/%.c ../Makefile
+	@mkdir -p "$(@D)"
+	@echo "NRIO $<"
+	@$(CC) $(CFLAGS) -ffreestanding -ffunction-sections -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
+
+-include $(OFILES_NRIO:.o=.d)
+
 %.bin.o %_bin.h : %.bin
 #---------------------------------------------------------------------------------
 	@echo $(notdir $<)

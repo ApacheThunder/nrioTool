@@ -1980,9 +1980,10 @@ done:
 }
 
 /* A raw compact SRL, not a normal .nds or an updater with sector tags. */
-void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot)
+static void install_compact_udisk(const char *root, const struct nrio_raw_info *info,
+                                  uint8_t *snapshot, bool bundled)
 {
-    const char *title = "Install custom uDisk";
+    const char *title = bundled ? "Install retail XuluMenu" : "Install custom uDisk";
     if (!root) {
         puts("Need independent storage\nfor the ROM and backup.");
         return;
@@ -2051,10 +2052,19 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
     uint8_t *before = malloc(UDISK_ALLOCATION_BYTES);
     struct nrio_sector_patch *patches = NULL;
     char path[64];
-    snprintf(path, sizeof(path), "%s/udisk-replacement.nds", root);
-    input.file = fopen(path, "rb");
+    struct nrio_xulu_manifest manifest = {0};
+    if (bundled) {
+        if (!nrio_asset_expand(NRIO_ASSET_XULU_MANIFEST, &manifest, sizeof(manifest))) {
+            puts("Invalid XuluMenu manifest.");
+            goto done;
+        }
+        input.file = fopen("nitro:/xulumenu.nds", "rb");
+    } else {
+        snprintf(path, sizeof(path), "%s/udisk-replacement.nds", root);
+        input.file = fopen(path, "rb");
+    }
     if (!buffer || !map || !before || !input.file || fseek(input.file, 0, SEEK_END)) {
-        puts("Need udisk-replacement.nds\nin nrioFiles and free RAM.");
+        puts(bundled ? "Cannot load bundled XuluMenu." : "Need udisk-replacement.nds\nin nrioFiles and free RAM.");
         goto done;
     }
     long length = ftell(input.file);
@@ -2112,9 +2122,19 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
             }
         }
     }
+    uint32_t crc = UINT32_MAX;
     for (uint32_t i = 0; i < chunks; ++i) {
         if (!read_xulu_chunk(&input, i, buffer)) goto done;
+        if (bundled) {
+            uint32_t n = input.raw_bytes - i * UDISK_ALLOCATION_BYTES;
+            if (n > UDISK_ALLOCATION_BYTES) n = UDISK_ALLOCATION_BYTES;
+            crc = nrio_update_crc32(crc, buffer, n);
+        }
         input.chunks[i] = nrio_update_crc32(UINT32_MAX, buffer, UDISK_ALLOCATION_BYTES) ^ UINT32_MAX;
+    }
+    if (bundled && (manifest.udisk_bytes != input.raw_bytes || manifest.udisk_crc != (crc ^ UINT32_MAX))) {
+        puts("Bundled XuluMenu failed CRC.");
+        goto done;
     }
     /* A 128-page erase block can include one trailing padding allocation. */
     if (payload_sectors < blocks * block_sectors) {
@@ -2170,6 +2190,16 @@ done:
     free(before);
     free(map);
     free(buffer);
+}
+
+void nrio_install_retail_xulu(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot)
+{
+    install_compact_udisk(root, info, snapshot, true);
+}
+
+void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot)
+{
+    install_compact_udisk(root, info, snapshot, false);
 }
 
 void nrio_install_region(const char *root, const struct nrio_raw_info *info,

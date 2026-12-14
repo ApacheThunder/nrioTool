@@ -35,7 +35,7 @@ _dldi_start:
 #ifndef NO_DLDI
 
 @---------------------------------------------------------------------------------
-@ Driver patch file standard header -- 32 bytes
+@ Driver patch file standard header -- 16 bytes
 #ifdef STANDARD_DLDI
 	.word	0xBF8DA5ED		@ Magic number to identify this region
 #else
@@ -46,9 +46,9 @@ _dldi_start:
 	.byte	0x0e		@ 16KiB	@ Log [base-2] of the size of this driver in bytes.
 	.byte	0x00			@ Sections to fix
 	.byte 	0x0e		@ 16KiB	@ Log [base-2] of the allocated space in bytes.
-	
+
 @---------------------------------------------------------------------------------
-@ Text identifier - can be anything up to 47 chars + terminating null -- 32 bytes
+@ Text identifier - can be anything up to 47 chars + terminating null -- 16 bytes
 	.align	4
 	.asciz "Loader (No interface)"
 
@@ -68,14 +68,14 @@ _dldi_start:
 _io_dldi:
 	.ascii	"DLDI"				@ ioType
 	.word	0x00000000			@ Features
-	.word	_DLDI_startup			@ 
-	.word	_DLDI_isInserted		@ 
+	.word	_DLDI_startup			@
+	.word	_DLDI_isInserted		@
 	.word	_DLDI_readSectors		@   Function pointers to standard device driver functions
-	.word	_DLDI_writeSectors		@ 
-	.word	_DLDI_clearStatus		@ 
-	.word	_DLDI_shutdown			@ 
+	.word	_DLDI_writeSectors		@
+	.word	_DLDI_clearStatus		@
+	.word	_DLDI_shutdown			@
 
-	
+
 @---------------------------------------------------------------------------------
 
 _DLDI_startup:

@@ -37,21 +37,31 @@ Helpful information:
 #include <nds/dma.h>
 #include <nds/system.h>
 #include <nds/interrupts.h>
+#include <nds/ipc.h>
 #include <nds/timers.h>
 #include <nds/memory.h>
 #include <nds/arm7/audio.h>
+#include <stddef.h>
 #include "fat.h"
 #include "dldi_patcher.h"
 #include "card.h"
 #include "boot.h"
 #include "sdmmc.h"
-#include "xmenu-save.h"
+#include "nds/card.h"
+#include "retail_boot.h"
+#include "dsi-nds-peripherals.h"
+#include "../../common/twl-native-boot.h"
+#include "../../arm9/nrio-driver/card/nand_ecc.h"
 
 void arm7clearRAM();
 
 //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 // Important things
 #define TEMP_MEM 0x02FFD000
+#define DS_TEMP_MEM 0x023FD000
+#define DS_HEAD 0x023FFE00
+#define DS_START_FLAG (*(vu8 *)0x023FFDFB)
+#define DS_RAM_REQUEST 0x25
 #define TWL_HEAD 0x02FFE000
 #define NDS_HEAD 0x02FFFE00
 #define TEMP_ARM9_START_ADDRESS (*(vu32*)0x02FFFFF4)
@@ -67,12 +77,58 @@ extern unsigned long argStart;
 extern unsigned long argSize;
 extern unsigned long dsiSD;
 extern unsigned long dsiMode;
-
-//++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-// Firmware stuff
+extern unsigned long retailSlot, retailSize, retailHeaderHash, homebrewB7Slot;
 
 #define FW_READ        0x03
 
+//---------------------------------------------------------------------------------
+void cardWriteCommand(const u8 *command) {
+//---------------------------------------------------------------------------------
+	int index;
+
+	REG_AUXSPICNTH = CARD_CR1_ENABLE | CARD_CR1_IRQ;
+
+	for (index = 0; index < 8; index++) {
+		REG_CARD_COMMAND[7-index] = command[index];
+	}
+}
+
+//---------------------------------------------------------------------------------
+void cardPolledTransfer(u32 flags, u32 *destination, u32 length, const u8 *command) {
+//---------------------------------------------------------------------------------
+	u32 data;
+	cardWriteCommand(command);
+	REG_ROMCTRL = flags;
+	u32 * target = destination + length;
+	do {
+		// Read data if available
+		if (REG_ROMCTRL & CARD_DATA_READY) {
+			data=REG_CARD_DATA_RD;
+			if (NULL != destination && destination < target)
+				*destination++ = data;
+		}
+	} while (REG_ROMCTRL & CARD_BUSY);
+}
+
+//---------------------------------------------------------------------------------
+void cardParamCommand (u8 command, u32 parameter, u32 flags, u32 *destination, u32 length) {
+//---------------------------------------------------------------------------------
+	u8 cmdData[8];
+
+	cmdData[7] = (u8) command;
+	cmdData[6] = (u8) (parameter >> 24);
+	cmdData[5] = (u8) (parameter >> 16);
+	cmdData[4] = (u8) (parameter >>  8);
+	cmdData[3] = (u8) (parameter >>  0);
+	cmdData[2] = 0;
+	cmdData[1] = 0;
+	cmdData[0] = 0;
+
+	cardPolledTransfer(flags, destination, length, cmdData);
+}
+
+//++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+// Firmware stuff
 void boot_readFirmware (uint32 address, uint8 * buffer, uint32 size) {
   uint32 index;
 
@@ -164,9 +220,6 @@ void passArgs_ARM7 (void) {
 	__system_argv->length = argSize;
 }
 
-
-
-
 /*-------------------------------------------------------------------------
 resetMemory_ARM7
 Clears all of the NDS's RAM that is visible to the ARM7
@@ -174,7 +227,13 @@ Written by Darkain.
 Modified by Chishm:
  * Added STMIA clear mem loop
 --------------------------------------------------------------------------*/
-void resetMemory_ARM7 (void)
+static void clear_words(u32 begin, u32 end)
+{
+    for (volatile u32 *word = (volatile u32 *)begin; word < (volatile u32 *)end; ++word)
+        *word = 0;
+}
+
+void resetMemory_ARM7(bool twl)
 {
 	int i;
 	u8 settings1, settings2;
@@ -200,13 +259,19 @@ void resetMemory_ARM7 (void)
 		TIMER_DATA(i) = 0;
 	}
 
-	arm7clearRAM();
+    if (twl) {
+        // Keep TWLCFG, the staged binaries and the high boot headers.
+        clear_words(XULU_TWL_RAM_BEGIN, XULU_TWL_STAGE_BASE);
+        clear_words(XULU_TWL_STAGE_END, XULU_TWL_RAM_END);
+        clear_words(0x037f8000, 0x03810000);
+    } else arm7clearRAM();
 
 	REG_IE = 0;
 	REG_IF = ~0;
 	(*(vu32*)(0x04000000-4)) = 0;  //IRQ_HANDLER ARM7 version
 	(*(vu32*)(0x04000000-8)) = ~0; //VBLANK_INTR_WAIT_FLAGS, ARM7 version
 	REG_POWERCNT = 1;  //turn off power to stuff
+    if (twl) return;
 
 	// Get settings location
 	boot_readFirmware((u32)0x00020, (u8*)&settingsOffset, 0x2);
@@ -273,6 +338,265 @@ void loadBinary_ARM7 (u32 fileCluster)
 	}
 }
 
+/* Native test runs entirely in the existing ARM7 VRAM loader after
+ * Slot-1 ownership is transferred. No filesystem or XMenu code runs here. */
+static bool retail_card_transfer(const u8 frame[8], u32 timing, u32 *dst, unsigned words)
+{
+    enum { WAIT = 1 << 21 };
+    unsigned budget = WAIT;
+    while (REG_ROMCTRL & CARD_BUSY)
+        if (!--budget) return false;
+    cardWriteCommand(frame);
+    REG_ROMCTRL = timing;
+    for (unsigned i = 0; i < words; ++i) {
+        budget = WAIT;
+        while (!(REG_ROMCTRL & CARD_DATA_READY))
+            if (!(REG_ROMCTRL & CARD_BUSY) || !--budget) return false;
+        dst[i] = REG_CARD_DATA_RD;
+    }
+    budget = WAIT;
+    while (REG_ROMCTRL & CARD_BUSY)
+        if (!--budget) return false;
+    return true;
+}
+
+enum { MAP_CHUNK = 0x4000, NAND_PAGE = 0x800, RETAIL_MAP_BYTES = 0x10000 };
+// VRAM stays usable while the ARM9 and ARM7 binaries replace main RAM.
+static u32 retail_map[RETAIL_MAP_BYTES / sizeof(u32)]
+    __attribute__((section(".retail_scratch")));
+
+static bool nand_word(u8 command, u8 subcommand, u8 arg, u32 *reply)
+{
+    const u8 frame[8] = {0, 0, 0, 0, 0, arg, subcommand, command};
+    return retail_card_transfer(frame, 0xa7000000, reply, 1);
+}
+
+static bool nand_address(u8 command, u32 address, u8 high)
+{
+    const u8 frame[8] = {0, high, (u8)(address >> 24), (u8)(address >> 16),
+                         (u8)(address >> 8), (u8)address, command, 0xd1};
+    u32 reply;
+    return retail_card_transfer(frame, 0xb7000001, &reply, 1);
+}
+
+static bool nand_select_page(u32 address, u32 spare[16])
+{
+    u32 reply;
+    const u32 row = (address << 5) | 0x800;
+    if (!nand_word(0xd1, 0x61, 0x00, &reply) || !nand_address(0x55, row, address >> 27) ||
+        !nand_word(0xd1, 0x61, 0x30, &reply))
+        return false;
+    for (unsigned i = 0; i < 8192; ++i) {
+        // C2 retains the preceding D1 command's other bytes.
+        const u8 frame[8] = {0, 0, 0, 0, 0, 0x30, 0x61, 0xc2};
+        if (!retail_card_transfer(frame, 0xa7000000, &reply, 1)) return false;
+        if ((reply & 0x80808080u) == 0x80808080u) {
+            const u8 read[8] = {0, 0, 0, 0, 0, 0x30, 0, 0xd0};
+            for (unsigned word = 0; word < 16; ++word)
+                if (!retail_card_transfer(read, 0xa7000000, &spare[word], 1)) return false;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool nand_read_sector(unsigned sector, u32 data[128])
+{
+    u32 reply;
+    const u8 frame[8] = {0, 0, 0, 0, 0, 0xe0, 0, 0xd0};
+    return nand_word(0xd1, 0x61, 0x05, &reply) && nand_address(0x52, sector * 512, 0) &&
+           nand_word(0xd1, 0x61, 0xe0, &reply) &&
+           retail_card_transfer(frame, 0xa1000000, data, 128);
+}
+
+static bool load_retail_map(u32 slot)
+{
+    u32 spare[16];
+    // Stock ARM7 reads the entire 64 KiB table from the published slot.
+    for (unsigned at = 0; at < RETAIL_MAP_BYTES; at += NAND_PAGE) {
+        if (!nand_select_page(slot + at, spare)) return false;
+        for (unsigned sector = 0; sector < 4; ++sector)
+            if (!nand_read_sector(sector, retail_map + at / 4 + sector * 128)) return false;
+    }
+    return true;
+}
+
+static void correct_retail_sector(u32 data[128], const u8 *stored)
+{
+    u8 ecc[3];
+    nrio_calculate_sector_ecc(data, ecc);
+    const unsigned lo = stored[0] ^ ecc[0], hi = stored[1] ^ ecc[1], bit = stored[2] ^ ecc[2];
+    if (((lo ^ (lo >> 1)) & 0x55) == 0x55 && ((hi ^ (hi >> 1)) & 0x55) == 0x55 &&
+        ((bit ^ (bit >> 1)) & 0x55) == 0x55) {
+        const unsigned index = (hi & 0x80) | ((hi & 0x20) << 1) | ((hi & 8) << 2) |
+            ((hi & 2) << 3) | ((lo & 0x80) >> 4) | ((lo & 0x20) >> 3) |
+            ((lo & 8) >> 2) | ((lo & 2) >> 1) | ((bit & 2) << 7);
+        ((u8 *)data)[index] ^= 1u << (((bit & 0x80) >> 5) | ((bit & 0x20) >> 4) | ((bit & 8) >> 3));
+    }
+}
+
+static bool retail_read(u32 source, u8 *out, unsigned length)
+{
+    u32 sector[128], spare[16];
+    while (length) {
+        const unsigned at = source & 511;
+        const u32 chunk = retail_map[source / MAP_CHUNK];
+        if (chunk < 0x400000 || (chunk & (MAP_CHUNK - 1))) return false;
+        const u32 physical = chunk + (source & (MAP_CHUNK - 1));
+        const u32 page = physical & ~(NAND_PAGE - 1);
+        // XMenu reissues the page and spare read for each 512-byte
+        // executable sector, even when adjacent sectors share a page.
+        if (!nand_select_page(page, spare)) return false;
+        const unsigned column = (physical >> 9) & 3;
+        if (!nand_read_sector(column, sector)) return false;
+        correct_retail_sector(sector, (const u8 *)spare + column * 16 + 8);
+        unsigned count = 512 - at;
+        if (count > length) count = length;
+        const u8 *data = (const u8 *)sector + at;
+        for (unsigned i = 0; i < count; ++i) *out++ = data[i];
+        source += count;
+        length -= count;
+    }
+    return true;
+}
+
+// Activate after the ordinary FAT loader's final card read. A DLDI
+// startup or FAT transfer after activation could change the cart state.
+static bool activate_homebrew_b7(u32 slot, u32 cluster)
+{
+    if (slot < 0x300000 || slot >= 0x400000 || (slot & 0x1ffff)) return false;
+    u32 expected[128], actual[128], reply;
+    const u32 offset = 0x8000;
+    if (fileRead((char *)expected, cluster, offset, sizeof(expected)) != sizeof(expected))
+        return false;
+    const u32 select[] = {0x07000000, 0x08000000 | slot, 0x09000000, 0x0fb40000};
+    for (unsigned i = 0; i < sizeof(select) / sizeof(*select); ++i) {
+        const u32 word = select[i];
+        const u8 frame[8] = {0, 0, 0, word, word >> 8, word >> 16, word >> 24, 0xc1};
+        if (!retail_card_transfer(frame, 0xaf000000, &reply, 1)) return false;
+    }
+    const u8 read[8] = {0, 0, 0, offset & 0xff, offset >> 8, offset >> 16, offset >> 24, 0xb7};
+    if (!retail_card_transfer(read, XULU_B7_TIMING, actual, 128)) return false;
+    for (unsigned i = 0; i < 128; ++i)
+        if (actual[i] != expected[i]) return false;
+    return true;
+}
+
+static void install_ds_header(u32 *header, u32 entry)
+{
+    const u16 headerCRC = header[0x15c / 4] >> 16;
+    const u16 secureCRC = header[0x6c / 4];
+    const u32 chipId = 0x00000fc2; // Observed on this N-Card boot path.
+    *(vu32 *)0x02fff800 = *(vu32 *)0x02fff804 = chipId;
+    *(vu16 *)0x02fff808 = headerCRC;
+    *(vu16 *)0x02fff80a = secureCRC;
+    *(vu16 *)0x02fff850 = 0x5835;
+    *(vu32 *)0x02fffc00 = *(vu32 *)0x02fffc04 = chipId;
+    *(vu16 *)0x02fffc08 = headerCRC;
+    *(vu16 *)0x02fffc0a = secureCRC;
+    *(vu16 *)0x02fffc10 = 0x5835;
+    *(vu8 *)0x02fff81f = *(vu8 *)0x02fffc1f = 0;
+    *(vu16 *)0x02fffc40 = 1;
+    TEMP_ARM9_START_ADDRESS = entry;
+    header[0x24 / 4] = 0;
+    header[0x60 / 4] = XULU_B7_TIMING;
+    for (unsigned i = 0; i < XULU_BOOT_HEADER_BYTES / 4; ++i)
+        ((vu32 *)NDS_HEAD)[i] = header[i];
+    if (dsiMode == XULU_NATIVE_DS_FROM_DSI) {
+        // NTR software also consults the original 4 MiB boot-info
+        // mirror, which is a separate address in DSi mode.
+        copyLoop((u32 *)0x027ff800, (const u32 *)0x02fff800, 0x54);
+        copyLoop((u32 *)0x027ffc00, (const u32 *)0x02fffc00, 0x100);
+        copyLoop((u32 *)0x027ffe00, header, XULU_BOOT_HEADER_BYTES);
+        *(vu32 *)0x027ffe24 = entry;
+    }
+}
+
+static unsigned load_native_retail(void)
+{
+    u32 header[128], reply;
+    struct retail_segment images[2];
+    ARM9_START_FLAG = 0x21;
+    if (retailSlot < 0x300000 || retailSlot >= 0x400000 || (retailSlot & 0x1ffff)) return 0x11;
+    if (retailSize < 512 || retailSize > 0x10000000 || !load_retail_map(retailSlot)) return 0x11;
+    const u8 open[8] = {0, 0, 0, 0, 0, 0xb4, 0x0f, 0xc1};
+    if (!retail_card_transfer(open, 0xaf000000, &reply, 1)) return 0x11;
+    ARM9_START_FLAG = 0x22;
+    if (!retail_read(0, (u8 *)header, 512)) return 0x12;
+
+    // Compare the physical header with the file verified in the browser
+    // before copying any game data to its executable addresses.
+    const u8 *bytes = (const u8 *)header;
+    u32 hash = 2166136261u;
+    for (unsigned i = 0; i < 0x160; ++i) hash = (hash ^ bytes[i]) * 16777619u;
+    if (hash != retailHeaderHash ||
+        !retail_boot_layout(header, retailSize, images)) return 0x12;
+    ARM9_START_FLAG = 0x23;
+    for (unsigned i = 0; i < 2; ++i)
+        if (!retail_read(images[i].source, (u8 *)images[i].destination, images[i].length))
+            return 0x13;
+
+    install_ds_header(header, images[0].entry);
+    return 0;
+}
+
+// Verify the prepared DSi stage and fetch a late ROM sector through the
+// selected B7 map on ARM7 before either CPU enters the game.
+static unsigned load_native_twl(void)
+{
+    const unsigned count = 4;
+    const struct xulu_twl_staging *stage = (const struct xulu_twl_staging *)XULU_TWL_STAGE_BASE;
+    struct xulu_twl_segment images[4];
+    if (stage->magic != XULU_TWL_NATIVE_MAGIC || stage->size != retailSize ||
+        xulu_twl_checksum(stage->header, 0x160) != retailHeaderHash ||
+        !xulu_twl_layout(stage, images, true) || stage->sample_offset < 0x8000 ||
+        stage->sample_offset != (images[2].offset & ~511u) ||
+        stage->sample_offset > stage->size - 512)
+        return 0x12;
+
+    if (retailSlot < 0x300000 || retailSlot >= 0x400000 || (retailSlot & 0x1ffff))
+        return 0x11;
+    u32 reply;
+    const u8 open[8] = {0, 0, 0, 0, 0, 0xb4, 0x0f, 0xc1};
+    if (!retail_card_transfer(open, 0xaf000000, &reply, 1)) return 0x11;
+    const u32 offset = stage->sample_offset;
+    const u8 read[8] = {0, 0, 0, offset, offset >> 8, offset >> 16, offset >> 24, 0xb7};
+    u32 sample[128];
+    if (!retail_card_transfer(read, XULU_B7_TIMING, sample, 128)) return 0x11;
+    const u8 *raw = (const u8 *)sample;
+    for (unsigned i = 0; i < sizeof(stage->raw_sample); ++i)
+        if (raw[i] != stage->raw_sample[i]) return 0x11;
+
+    for (unsigned i = 0; i < count; ++i)
+        if (xulu_twl_checksum((const u8 *)images[i].staging, images[i].length) != stage->hashes[i])
+            return 0x13;
+
+    for (unsigned i = 0; i < count; ++i) {
+        const struct xulu_twl_segment *image = &images[i];
+        const u32 full_words = image->length & ~3u;
+        if (full_words) copyLoop((u32 *)image->target, (const u32 *)image->staging, full_words);
+        for (u32 byte = full_words; byte < image->length; ++byte)
+            ((u8 *)image->target)[byte] = ((const u8 *)image->staging)[byte];
+    }
+
+    copyLoop((u32 *)TWL_HEAD, (const u32 *)stage->header, sizeof(stage->header));
+    copyLoop((u32 *)NDS_HEAD, (const u32 *)stage->header, XULU_BOOT_HEADER_BYTES);
+    copyLoop((u32 *)0x02fffa80, (const u32 *)stage->header, 0x160);
+    *(vu32 *)(TWL_HEAD + 0x60) = XULU_B7_TIMING;
+    *(vu32 *)(NDS_HEAD + 0x60) = XULU_B7_TIMING;
+    *(vu32 *)(0x02fffa80 + 0x60) = XULU_B7_TIMING;
+    *(vu32 *)(NDS_HEAD + 0x24) = 0;
+    *(vu32 *)0x02fff800 = *(vu32 *)0x02fff804 = 0xfc2;
+    *(vu32 *)0x02fffc00 = *(vu32 *)0x02fffc04 = 0xfc2;
+    *(vu16 *)0x02fff808 = *(vu16 *)0x02fffc08 = stage->header[0x15e] | stage->header[0x15f] << 8;
+    *(vu16 *)0x02fff80a = *(vu16 *)0x02fffc0a = stage->header[0x6c] | stage->header[0x6d] << 8;
+    *(vu16 *)0x02fff850 = *(vu16 *)0x02fffc10 = 0x5835;
+    *(vu16 *)0x02fffc40 = 1; // Boot indicator: Slot-1.
+    TEMP_ARM9_START_ADDRESS = images[0].entry;
+    clear_words(XULU_TWL_STAGE_BASE, XULU_TWL_STAGE_END);
+    return 0;
+}
+
 /*-------------------------------------------------------------------------
 startBinary_ARM7
 Jumps to the ARM7 NDS binary in sync with the display and ARM9
@@ -284,23 +608,50 @@ void startBinary_ARM7 (void) {
 	REG_IME=0;
 	while(REG_VCOUNT!=191);
 	while(REG_VCOUNT==191);
-	/* Finish Slot-1 setup before releasing the next ARM9. NRIO is the
-	   DLDI interface's four-byte type in little-endian order. */
-	prepareXMenuHandoff(*(vu16*)0x02FFFF5E,
-	                    !(dsiSD && dsiMode) && _io_dldi.ioType == 0x4f49524e);
+	// copy NDS ARM9 start address into the header, starting ARM9
 	*((vu32*)0x02FFFE24) = TEMP_ARM9_START_ADDRESS;
-	ARM9_START_FLAG = 1;
+	if (dsiMode == XULU_NATIVE_DS_FROM_DSI) {
+		*(vu32 *)(DS_HEAD + 0x24) = *(const vu32 *)0x023FFFF4;
+	}
+
+	bool isXmenu = false;
+
+	switch (*((vu16*)0x02FFFF5E)) {
+		case 0xF63D: { isXmenu = true; }break;
+		case 0x0695: { isXmenu = true; }break;
+		case 0xE4C4: { isXmenu = true; }break;
+		case 0x918C: { isXmenu = true; }break;
+	}
+
+	if (isXmenu) {
+		*((vu8*)0x02FFFF70) = 0x91; // Special flag in ram xmenu checks. If not == 0x91 it will throw "Need udisk 1.45" error
+
+		/* // 64/512kbit? // set before booting xmenu as well?
+		cardParamCommand (0xC1, 0x0B6B0000, 0xAF000000, NULL, 0);
+		cardParamCommand (0xC1, 0x0C200000, 0xAF000000, NULL, 0);
+
+		// Set save type to 2Mbit?
+		cardParamCommand (0xC1, 0x0B740000, CARD_ACTIVATE | CARD_nRESET | CARD_BLK_SIZE(7) | BIT(17), NULL, 0);
+		cardParamCommand (0xC1, 0x0C330000, CARD_ACTIVATE | CARD_nRESET | CARD_BLK_SIZE(7) | BIT(17), NULL, 0);
+
+		// 4kbit?
+		cardParamCommand (0xC1, 0x0B600000, CARD_ACTIVATE | CARD_nRESET | CARD_BLK_SIZE(7) | BIT(17), NULL, 0);
+		cardParamCommand (0xC1, 0x0C000000, CARD_ACTIVATE | CARD_nRESET | CARD_BLK_SIZE(7) | BIT(17), NULL, 0);*/
+
+	}
+
+    const bool ds_from_dsi = dsiMode == XULU_NATIVE_DS_FROM_DSI;
+    if (ds_from_dsi) DS_START_FLAG = 1;
+    else ARM9_START_FLAG = 1;
 	// Start ARM7
-	VoidFn arm7code = *(VoidFn*)(0x2FFFE34);
+	VoidFn arm7code = *(VoidFn *)(ds_from_dsi ? DS_HEAD + 0x34 : NDS_HEAD + 0x34);
 	arm7code();
 }
 #ifndef NO_SDMMC
 int sdmmc_sd_readsectors(u32 sector_no, u32 numsectors, void *out);
 //++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 // Main function
-bool sdmmc_inserted() {
-	return true;
-}
+bool sdmmc_inserted() { return true; }
 
 bool sdmmc_startup() {
 	sdmmc_controller_init(true);
@@ -313,6 +664,9 @@ bool sdmmc_readsectors(u32 sector_no, u32 numsectors, void *out) {
 #endif
 void mpu_reset();
 void mpu_reset_end();
+void startDsFromTwl_ARM9(void);
+void startTwl_ARM9(void);
+void startTwl_ARM9_end(void);
 
 int main (void) {
 #ifdef NO_DLDI
@@ -328,18 +682,52 @@ int main (void) {
 #endif
 	u32 fileCluster = storedFileCluster;
 	// Init card
-	if(!FAT_InitFiles(initDisc))
-	{
-		return -1;
+	if (!retailSlot) {
+		if(!FAT_InitFiles(initDisc))return -1;
+		if ((fileCluster < CLUSTER_FIRST) || (fileCluster >= CLUSTER_EOF))fileCluster = getBootFileCluster(bootName);
+		if (fileCluster == CLUSTER_FREE)return -1;
 	}
-	if ((fileCluster < CLUSTER_FIRST) || (fileCluster >= CLUSTER_EOF)) 	/* Invalid file cluster specified */
-	{
-		fileCluster = getBootFileCluster(bootName);
-	}
-	if (fileCluster == CLUSTER_FREE)
-	{
-		return -1;
-	}
+
+    if (retailSlot && dsiMode) {
+        const bool ds_from_dsi = dsiMode == XULU_NATIVE_DS_FROM_DSI;
+        const u32 stub = ds_from_dsi ? DS_TEMP_MEM : TEMP_MEM;
+        const u32 *code = ds_from_dsi ? (const u32 *)startDsFromTwl_ARM9 : (const u32 *)startTwl_ARM9;
+        resetMemory_ARM7(true);
+        copyLoop((u32 *)stub, code, (uintptr_t)startTwl_ARM9_end - (uintptr_t)code);
+        ARM9_START_FLAG = 0xff;
+        *(vu32 *)0x02FFFE24 = stub;
+        while (ARM9_START_FLAG != 0);
+        if (ds_from_dsi) {
+            clear_words(0x037f8000, 0x03800000);
+            clear_words(XULU_TWL_STAGE_BASE, XULU_TWL_STAGE_END);
+        }
+        // XMenu hands ARM7 the selected NAND map for both DS binaries.
+        const unsigned error = ds_from_dsi ? load_native_retail() : load_native_twl();
+        if (!error) {
+            if (ds_from_dsi) {
+                prepare_dsi_nds_peripherals();
+                // Put the records backing the DS mirrors in the first
+                // 4 MiB before ARM9 changes the physical RAM mapping.
+                copyLoop((u32 *)0x023ff800, (const u32 *)0x02fff800, 0x800);
+                DS_START_FLAG = 0xff;
+                ARM9_START_FLAG = DS_RAM_REQUEST;
+                while (DS_START_FLAG != 0);
+
+                REG_IPC_SYNC = 0;
+                REG_IPC_FIFO_CR = IPC_FIFO_ENABLE | IPC_FIFO_SEND_CLEAR;
+                REG_IPC_FIFO_CR = 0;
+                REG_AUXIE = 0;
+                REG_AUXIF = ~0;
+
+                // Both CPUs are outside BIOS with interrupts disabled.
+                // Select the DS BIOS only when the DSi host allows it.
+                if (REG_SCFG_EXT & BIT(31)) REG_SCFG_ROM |= BIT(1) | BIT(9);
+            }
+            startBinary_ARM7();
+        }
+        ARM9_START_FLAG = error;
+        for (;;);
+    }
 
 	// ARM9 clears its memory part 2
 	// copy ARM9 function to RAM, and make the ARM9 jump to it
@@ -356,12 +744,29 @@ int main (void) {
 	while ((*(vu32*)0x02FFFE24) == (u32)TEMP_MEM);
 
 	// Get ARM7 to clear RAM
-	resetMemory_ARM7();
+	resetMemory_ARM7(false);
 
 	// ARM9 enters a wait loop
 	// copy ARM9 function to RAM, and make the ARM9 jump to it
 	copyLoop((void*)TEMP_MEM, (void*)startBinary_ARM9, startBinary_ARM9_size);
+	if (retailSlot || homebrewB7Slot) ARM9_START_FLAG = 0xff;
 	(*(vu32*)0x02FFFE24) = (u32)TEMP_MEM;	// Make ARM9 jump to the function
+
+	if (retailSlot) {
+		while (ARM9_START_FLAG != 0);
+		unsigned error = load_native_retail();
+		if (!error) {
+			// Keep the handoff timing that passed on hardware, without
+			// displaying the completed-load marker.
+			for (unsigned i = 0; i < 18; ++i) {
+				while (REG_VCOUNT != 191);
+				while (REG_VCOUNT == 191);
+			}
+			startBinary_ARM7();
+		}
+		ARM9_START_FLAG = error;
+		for (;;);
+	}
 
 	// Load the NDS file
 	loadBinary_ARM7(fileCluster);
@@ -384,8 +789,16 @@ int main (void) {
 	// Pass command line arguments to loaded program
 	passArgs_ARM7();
 
+    if (homebrewB7Slot) {
+        while (ARM9_START_FLAG != 0);
+        if (!activate_homebrew_b7(homebrewB7Slot, fileCluster)) {
+            ARM9_START_FLAG = 0x11;
+            for (;;);
+        }
+    }
+
+
 	startBinary_ARM7();
 
 	return 0;
 }
-

@@ -33,21 +33,25 @@
 #include "iconTitle.h"
 
 #define SCREEN_COLS 32
-#define ENTRIES_PER_SCREEN 22
 #define ENTRIES_START_ROW 2
+constexpr int footerRow = 23;
+constexpr int ENTRIES_PER_SCREEN = footerRow - ENTRIES_START_ROW;
+constexpr char browserHelp[] = "A Open    B Parent";
+constexpr int helpColumn = (SCREEN_COLS - (sizeof(browserHelp) - 1)) / 2;
 #define ENTRY_PAGE_LENGTH 10
 
 using namespace std;
 
 struct DirEntry { string name; bool isDirectory; };
 
-bool nameEndsWith (const string& name, const vector<string> extensionList) {
+bool nameEndsWith (const string& name, const vector<string>& extensionList) {
 	if (name.size() == 0) return false;
 	if (name.front() == '.') return false;
 	if (extensionList.size() == 0) return true;
 	for (int i = 0; i < (int)extensionList.size(); i++) {
 		const string ext = extensionList.at(i);
-		if ( strcasecmp (name.c_str() + name.size() - ext.size(), ext.c_str()) == 0) return true;
+		if (name.size() >= ext.size() &&
+		    strcasecmp(name.c_str() + name.size() - ext.size(), ext.c_str()) == 0) return true;
 	}
 	return false;
 }
@@ -58,7 +62,7 @@ bool dirEntryPredicate (const DirEntry& lhs, const DirEntry& rhs) {
 	return strcasecmp(lhs.name.c_str(), rhs.name.c_str()) < 0;
 }
 
-void getDirectoryContents (vector<DirEntry>& dirContents, const vector<string> extensionList) {
+void getDirectoryContents (vector<DirEntry>& dirContents, const vector<string>& extensionList) {
 	struct stat st;
 	dirContents.clear();
 	DIR *pdir = opendir (".");
@@ -69,9 +73,9 @@ void getDirectoryContents (vector<DirEntry>& dirContents, const vector<string> e
 			DirEntry dirEntry;
 			struct dirent* pent = readdir(pdir);
 			if(pent == NULL) break;
-			stat(pent->d_name, &st);
+			if (stat(pent->d_name, &st)) continue;
 			dirEntry.name = pent->d_name;
-			dirEntry.isDirectory = (st.st_mode & S_IFDIR) ? true : false;
+			dirEntry.isDirectory = S_ISDIR(st.st_mode);
 			if (dirEntry.name.compare(".") != 0 && (dirEntry.isDirectory || nameEndsWith(dirEntry.name, extensionList)))dirContents.push_back (dirEntry);
 		}
 		closedir(pdir);
@@ -86,15 +90,16 @@ void getDirectoryContents (vector<DirEntry>& dirContents) {
 
 void showDirectoryContents (const vector<DirEntry>& dirContents, int startRow) {
 	char path[PATH_MAX];
-	getcwd(path, PATH_MAX);
+	if (!getcwd(path, sizeof(path))) strcpy(path, "N-Card");
 	// Clear the screen
 	consoleClear();
 	// Print the path
 	if (strlen(path) < SCREEN_COLS) { iprintf ("%s", path); } else { iprintf ("%s", path + strlen(path) - SCREEN_COLS); }
-	// Move to 2nd row
-	iprintf ("\x1b[1;0H");
-	// Print line of dashes
-	iprintf (" ");
+	iprintf("\x1b[%d;%dH%s", footerRow, helpColumn, browserHelp);
+	if (dirContents.empty()) {
+		iprintf("\x1b[3;0HNo launchable files");
+		return;
+	}
 	// Print directory listing
 	for (int i = 0; i < ((int)dirContents.size() - startRow) && i < ENTRIES_PER_SCREEN; i++) {
 		const DirEntry* entry = &dirContents.at(i + startRow);
@@ -113,19 +118,27 @@ void showDirectoryContents (const vector<DirEntry>& dirContents, int startRow) {
 	}
 }
 
-string browseForFile (const vector<string>& extensionList) {
+string browseForFile(const vector<string>& extensionList, string& selected) {
 	int pressed = 0;
 	int screenOffset = 0;
 	int fileOffset = 0;
 	vector<DirEntry> dirContents;
-	getDirectoryContents (dirContents, extensionList);
-	showDirectoryContents (dirContents, screenOffset);
+	getDirectoryContents(dirContents, extensionList);
+	for (int i = 0; i < (int)dirContents.size(); ++i) {
+		if (dirContents[i].name != selected) continue;
+		fileOffset = i;
+		screenOffset = max(0, fileOffset - ENTRIES_PER_SCREEN + 1);
+		break;
+	}
+	showDirectoryContents(dirContents, screenOffset);
 	while (true) {
 		// Clear old cursors
 		for (int i = ENTRIES_START_ROW; i < ENTRIES_PER_SCREEN + ENTRIES_START_ROW; i++) iprintf ("\x1b[%d;0H ", i);
 		// Show cursor
-		iprintf ("\x1b[%d;0H*", fileOffset - screenOffset + ENTRIES_START_ROW);
-		iconTitleUpdate (dirContents.at(fileOffset).isDirectory, dirContents.at(fileOffset).name);
+		if (!dirContents.empty()) {
+			iprintf("\x1b[%d;0H*", fileOffset - screenOffset + ENTRIES_START_ROW);
+			iconTitleUpdate(dirContents.at(fileOffset).isDirectory, dirContents.at(fileOffset).name);
+		}
 		// Power saving loop. Only poll the keys once per frame and sleep the CPU if there is nothing else to do
 		do {
 			scanKeys();
@@ -136,7 +149,7 @@ string browseForFile (const vector<string>& extensionList) {
 		if (pressed & KEY_DOWN) 	fileOffset += 1;
 		if (pressed & KEY_LEFT) 	fileOffset -= ENTRY_PAGE_LENGTH;
 		if (pressed & KEY_RIGHT)	fileOffset += ENTRY_PAGE_LENGTH;
-		if (fileOffset < 0) 	fileOffset = dirContents.size() - 1;		// Wrap around to bottom of list
+		if (fileOffset < 0) 	fileOffset = dirContents.empty() ? 0 : (int)dirContents.size() - 1;		// Wrap around to bottom of list
 		if (fileOffset > ((int)dirContents.size() - 1))		fileOffset = 0;		// Wrap around to top of list
 		// Scroll screen if needed
 		if (fileOffset < screenOffset) 	{
@@ -147,26 +160,22 @@ string browseForFile (const vector<string>& extensionList) {
 			screenOffset = fileOffset - ENTRIES_PER_SCREEN + 1;
 			showDirectoryContents (dirContents, screenOffset);
 		}
-		if (pressed & KEY_A) {
+		if ((pressed & KEY_A) && !dirContents.empty()) {
 			DirEntry* entry = &dirContents.at(fileOffset);
 			if (entry->isDirectory) {
-				iprintf("Entering directory\n");
-				// Enter selected directory
-				chdir (entry->name.c_str());
+				if (chdir(entry->name.c_str())) continue;
 				getDirectoryContents (dirContents, extensionList);
 				screenOffset = 0;
 				fileOffset = 0;
 				showDirectoryContents (dirContents, screenOffset);
 			} else {
-				// Clear the screen
+				selected = entry->name;
 				consoleClear();
-				// Return the chosen file
-				return entry->name;
+				return selected;
 			}
 		}
 		if (pressed & KEY_B) {
-			// Go up a directory
-			chdir ("..");
+			if (chdir("..")) continue;
 			getDirectoryContents (dirContents, extensionList);
 			screenOffset = 0;
 			fileOffset = 0;

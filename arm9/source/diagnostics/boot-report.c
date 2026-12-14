@@ -518,9 +518,7 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
         menu = check_menu("cart:/xmenu.dat");
         const char *kind = file_state(menu);
         if (menu != MISSING && menu != READ_ERROR) {
-            struct nrio_file_id wrapper = {0};
-            nrio_asset_info(NRIO_ASSET_XULU, &wrapper.bytes, &wrapper.crc);
-            if (nrio_match_xulu_wrapper("cart:/xmenu.dat", wrapper, NULL)) { kind = "XuluMenu"; menu = VALID_HEADER; }
+            if (nrio_match_xulu_wrapper("cart:/xmenu.dat", nrio_legacy_xulu, NULL)) { kind = "XuluMenu"; menu = VALID_HEADER; }
             else if (matches_asset("cart:/xmenu.dat", NRIO_ASSET_XMENU)) { kind = "stock XMenu"; menu = VALID_HEADER; }
         }
         line(files, "xmenu.dat: %s", kind);

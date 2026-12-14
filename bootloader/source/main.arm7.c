@@ -62,6 +62,7 @@ static int twlCfgLang = 0;
 
 static unsigned long storedFileCluster;
 static u32 ramImageSize;
+static bool twlLaunch;
 
 //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 // Important things
@@ -331,7 +332,10 @@ static void arm7_resetMemory (void) {
 	arm7_clearmem ((void*)0x037F8000, 96*1024);
 
 	// clear most of EXRAM - except after 0x022FD800, which has the ARM9 code
-	if (ramImageSize) {
+	if (twlLaunch) {
+        // Keep the running DSi configuration and the high RAM staging area.
+        arm7_clearmem((void *)0x02004000, 0x002f9800);
+    } else if (ramImageSize) {
 		arm7_clearmem((void *)0x02000000, NRIO_RAM_IMAGE - 0x02000000);
 		arm7_clearmem((void *)(NRIO_RAM_IMAGE + ramImageSize), 0x022FD800 - NRIO_RAM_IMAGE - ramImageSize);
 	} else {
@@ -418,11 +422,26 @@ static void arm7_loadMemBinary(void)
 	setMemoryAddress(ndsHeader);
 }
 
+static void arm7_loadXuluMenu(void)
+{
+    const u32 *image = (const u32 *)NRIO_TWL_IMAGE;
+    const unsigned fields[] = {0x20/4, 0x30/4, 0x1c0/4, 0x1d0/4};
+    for (unsigned i = 0; i < 4; ++i) {
+        const u32 *section = image + fields[i];
+        tonccpy((void *)section[2], (const u8 *)image + section[0], section[3]);
+    }
+    tonccpy((void *)0x02ffe000, image, 0x1000);
+    tonccpy((void *)NDS_HEADER, image, 0x170);
+    ndsHeader = (tNDSHeader *)NDS_HEADER;
+    setMemoryAddress(ndsHeader);
+    arm7_clearmem((void *)NRIO_TWL_IMAGE, ramImageSize);
+}
+
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 // Main function
 void arm7_main (void) {
-	
-	if (REG_SCFG_EXT & BIT(31)) {
+    twlLaunch = tmpData->ramImageSize && tmpData->allowSD;
+    if (!twlLaunch && (REG_SCFG_EXT & BIT(31))) {
 		REG_MBK9=0xFCFFFF0F;
 		REG_MBK6=0x09403900;
 		REG_MBK7=0x09803940;
@@ -438,7 +457,10 @@ void arm7_main (void) {
 
 	aFile file;
 
-	if (ramImageSize) {
+	if (twlLaunch) {
+        if (!nrio_twl_image_valid((const u32 *)NRIO_TWL_IMAGE, ramImageSize))
+            errorOutput(ERR_FILELOAD, true);
+    } else if (ramImageSize) {
 		if (!nrio_ram_image_valid((const u32 *)NRIO_RAM_IMAGE, ramImageSize))
 			errorOutput(ERR_FILELOAD, true);
 	} else {
@@ -468,14 +490,15 @@ void arm7_main (void) {
 	ipcSendState(ARM7_LOADBIN);
 
 	// Load the NDS file
-	if (ramImageSize) arm7_loadMemBinary();
+	if (twlLaunch) arm7_loadXuluMenu();
+	else if (ramImageSize) arm7_loadMemBinary();
 	else arm7_loadBinary(file);
 	
 	errorOutput(ERR_STS_STARTBIN, false);
 	
 	arm7_readFirmware(ndsHeader); // Header has to be loaded first
 
-	if (REG_SCFG_EXT & BIT(31)) {
+	if (!twlLaunch && (REG_SCFG_EXT & BIT(31))) {
 		if (cdcReadReg(CDC_SOUND, 0x22) == 0xF0) {
 			// Switch touch mode to NTR
 			*(u16*)0x4004700 = 0x800F;

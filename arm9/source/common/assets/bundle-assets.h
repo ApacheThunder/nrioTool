@@ -14,13 +14,18 @@ enum nrio_asset {
     NRIO_ASSET_DESKTOP,
     NRIO_ASSET_GLOBAL,
     NRIO_ASSET_SAVETYPE,
-    NRIO_ASSET_XULU,
+    NRIO_ASSET_XULU_MANIFEST,
     NRIO_ASSET_COUNT,
 };
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+struct nrio_xulu_manifest {
+    uint32_t dsi_bytes, dsi_crc;
+    uint32_t udisk_bytes, udisk_crc;
+};
 
 bool nrio_asset_info(unsigned id, size_t *bytes, uint32_t *crc);
 bool nrio_asset_expand(unsigned id, void *output, size_t length);

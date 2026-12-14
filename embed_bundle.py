@@ -29,18 +29,25 @@ def main():
             raise SystemExit("Unexpected uDisk payload.")
         chunks = [runtime[i:i + 0x20000] for i in range(0, len(runtime), 0x20000)]
         chunks += [archive.read(name) for name in STARTER_FILES]
-    name = "xBootStrap.nds"
-    image = (root / "XuluMenu" / name).read_bytes()
-    dldi = image.find(b"\xed\xa5\x8d\xbf Chishm\0")
-    if (not 0x8000 <= len(image) <= 0x80000 or dldi < 0
-            or image[dldi + 0x0d] != 14 or image[dldi + 0x0f] != 14
-            or image[dldi + 0x60:dldi + 0x64] != b"NRIO"):
-        raise SystemExit(f"Expected {name} with its NRIO DLDI.")
-    for field in (0x20, 0x30):
-        offset, _, _, size = unpack_from("<4I", image, field)
-        if offset < 0x200 or not size or offset + size > len(image):
-            raise SystemExit(f"Invalid {name} ARM executable section.")
-    chunks.append(image)
+    # Keep the images in NitroFS so the DS recovery tools retain their heap.
+    manifest = bytearray()
+    for name in ("xulumenu.dsi", "xulumenu.nds"):
+        image = (root / "XuluMenu" / name).read_bytes()
+        twl = name.endswith(".dsi")
+        if not 0x4000 <= len(image) <= 0x100000:
+            raise SystemExit(f"Invalid {name} size")
+        if twl:
+            if (image[12:16] != b"XUTW" or image[18] != 3
+                    or unpack_from("<I", image, 0x210)[0] != len(image)):
+                raise SystemExit("Expected the standalone DSi launcher")
+        elif unpack_from("<2I", image, 0x80) != (len(image), 0x200):
+            raise SystemExit("Expected a compact uDisk image")
+        for field in ((0x20, 0x30, 0x1c0, 0x1d0) if twl else (0x20, 0x30)):
+            offset, _, _, size = unpack_from("<4I", image, field)
+            if offset < (0x4000 if twl else 0x200) or not size or offset + size > len(image):
+                raise SystemExit(f"Invalid {name} executable section")
+        manifest += pack("<II", len(image), zlib.crc32(image))
+    chunks.append(manifest)
     index, compressed = bytearray(), bytearray()
     header = b"NRIOSD01" + pack("<I", len(chunks))
     for source in chunks:

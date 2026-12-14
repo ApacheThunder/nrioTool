@@ -5,36 +5,19 @@ ifeq ($(strip $(DEVKITARM)),)
 $(error "Please set DEVKITARM in your environment. export DEVKITARM=<path to>devkitARM")
 endif
 
-export TARGET := xBootStrap
+export TARGET := xulumenu
 export TOPDIR := $(CURDIR)
-
-# GMAE_ICON is the image used to create the game icon, leave blank to use default rule
-GAME_ICON :=
-
-# specify a directory which contains the nitro filesystem
-# this is relative to the Makefile
-NITRO_FILES :=
-
-# These set the information text in the nds file
-#GAME_TITLE     := My Wonderful Homebrew
-#GAME_SUBTITLE1 := built with devkitARM
-#GAME_SUBTITLE2 := http://devitpro.org
+PYTHON ?= python3
+RECOVERY_BIN := $(addprefix data/recovery_,$(addsuffix .bin,udisk stage2 nriousb))
 
 include $(DEVKITARM)/ds_rules
 
-.PHONY: data bootloader clean
+.PHONY: data bootloader udiskloader clean dsi
 
 #---------------------------------------------------------------------------------
 # main targets
 #---------------------------------------------------------------------------------
 all: $(TARGET).nds
-
-ifneq ($(wildcard nrio-banner.bin),)
-XULU_BANNER = -t nrio-banner.bin
-else
-# Older source snapshots omitted the banner binary.
-XULU_BANNER = -b ../icon.bmp "XuluMenu;N-Card;By Apache Thunder"
-endif
 
 #---------------------------------------------------------------------------------
 checkarm7:
@@ -45,29 +28,53 @@ checkarm9:
 	$(MAKE) -C arm9
 
 #---------------------------------------------------------------------------------
-$(TARGET).nds : $(NITRO_FILES) arm7/$(TARGET).elf arm9/$(TARGET).elf ../nrio.dldi
+$(TARGET).nds : arm7/$(TARGET).elf arm9/$(TARGET).elf
 	@ndstool	-c $@ -7 arm7/$(TARGET).elf -9 arm9/$(TARGET).elf \
-	-h 0x200 $(XULU_BANNER)
-	@dlditool ../nrio.dldi $@
+	-h 0x200 -t nrio-banner.bin
+	@dlditool nrio.dldi $@
+
+# The DSi build uses a standard ARM9 entry and includes both TWL segments.
+dsi: xulumenu.dsi
+
+xulumenu.dsi: arm7/xulumenu-twl.elf arm9/xulumenu-twl.elf nrio.dldi nrio-banner.bin Makefile
+	@ndstool -c $@ -7 arm7/xulumenu-twl.elf -9 arm9/xulumenu-twl.elf \
+		-t nrio-banner.bin -g XUTW 01 XULUMENU \
+		-u 00030004 -z 80040000 -a 00000138 -p 0001
+	@dlditool nrio.dldi $@
 
 data:
 	@mkdir -p data
 
+data/recovery_%.bin: arm9/binaries/%.srl tools/pack-recovery.py | data
+	$(PYTHON) tools/pack-recovery.py "$<" "$@"
+
 bootloader: data
 	$(MAKE) -C bootloader LOADBIN=$(TOPDIR)/data/load.bin
 
-#---------------------------------------------------------------------------------
-arm7/$(TARGET).elf:
-	$(MAKE) -C arm7
+udiskloader: data
+	$(MAKE) -C udiskloader LOADBIN=$(TOPDIR)/data/udiskloader.bin
 
 #---------------------------------------------------------------------------------
-arm9/$(TARGET).elf: bootloader
+arm7/$(TARGET).elf: arm7/Makefile $(wildcard arm7/source/* arm7/include/* common/*.h)
+	$(MAKE) -C arm7
+
+arm7/xulumenu-twl.elf: arm7/Makefile $(wildcard arm7/source/* arm7/include/* arm9/source/slot1/* common/*.h)
+	$(MAKE) -C arm7 TARGET=xulumenu-twl BUILD=build-twl TWL_BUILD=1
+
+#---------------------------------------------------------------------------------
+arm9/$(TARGET).elf: bootloader udiskloader $(RECOVERY_BIN)
 	$(MAKE) -C arm9
+
+arm9/xulumenu-twl.elf: bootloader udiskloader $(RECOVERY_BIN)
+	$(MAKE) -C arm9 TARGET=xulumenu-twl BUILD=build-twl TWL_BUILD=1
 
 #---------------------------------------------------------------------------------
 clean:
 	$(MAKE) -C arm9 clean
+	$(MAKE) -C arm9 TARGET=xulumenu-twl BUILD=build-twl TWL_BUILD=1 clean
 	$(MAKE) -C arm7 clean
+	$(MAKE) -C arm7 TARGET=xulumenu-twl BUILD=build-twl TWL_BUILD=1 clean
 	$(MAKE) -C bootloader clean
+	$(MAKE) -C udiskloader clean
 	rm -rf data
-	rm -f $(TARGET).nds
+	rm -f $(TARGET).nds xulumenu.dsi

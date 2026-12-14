@@ -34,23 +34,13 @@
 #include "font.h"
 #include "consolebg.h"
 #include "iconTitle.h"
+#include "nrio_detect.h"
 #include "nds_loader_arm9.h"
-
-static bool isAutoBoot = false;
+#include "retail-header.h"
+#include "twl-launch.h"
+#include "native/launch.h"
 
 using namespace std;
-
-int exitProgram(void) {
-	iprintf("Press START to power off.");
-	while(1) {
-		swiWaitForVBlank();
-		scanKeys();
-		int pressed = keysDown();
-		if(pressed & KEY_START) break;
-	}
-	fifoSendValue32(FIFO_USER_01, 1); // turn off ARM7
-	return 0;
-}
 
 void InitGUI (void) {
 	iconTitleInit();
@@ -73,23 +63,69 @@ void InitGUI (void) {
 	keysSetRepeat(25,5);
 }
 
+static bool ConfirmTwlFallback() {
+	consoleClear();
+	puts("DSi-only header detected.\n");
+	puts("This may be a DSi-only game\nor DS-compatible homebrew.\n");
+	puts("A Try standard loader\nB Back");
+	do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & (KEY_A | KEY_B));
+	for (;;) {
+		swiWaitForVBlank();
+		scanKeys();
+		if (keysDown() & KEY_B) return false;
+		if (keysDown() & KEY_A) return true;
+	}
+}
+
 int FileBrowser() {
 	InitGUI();
-	vector<string> extensionList = argsGetExtensionList();
+	const bool dsiMode = isDSiMode();
+	if (dsiMode && !xulu_finish_twl_save()) {
+		puts("Previous save writeback failed.\nPower off and retry.");
+		for (;;) swiWaitForVBlank();
+	}
+	const vector<string> extensionList = dsiMode
+		? vector<string>{".nds", ".srl", ".dsi", ".app"} : argsGetExtensionList();
+	string selected;
 	while(1) {
-		string filename = browseForFile(extensionList);
+		string filename = browseForFile(extensionList, selected);
+		if (dsiMode) {
+			puts("Loading...");
+			swiWaitForVBlank();
+			const XuluNdsKind kind = xuluNdsKind(filename.c_str());
+			if (kind == XULU_NDS_TWL_ONLY)
+				puts("DSi-exclusive games are unsupported.");
+			else
+				xulu_launch_twl(filename.c_str(), kind != XULU_NDS_RETAIL);
+			puts("\nA or B Back");
+			do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & (KEY_A | KEY_B));
+			do { swiWaitForVBlank(); scanKeys(); } while (!(keysDown() & (KEY_A | KEY_B)));
+			do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & (KEY_A | KEY_B));
+			continue;
+		}
 		// Construct a command line
 		vector<string> argarray;
 		if (!argsFillArray(filename, argarray)) {
-			iprintf("Invalid NDS or arg file selected\n");
-		} else {
-			iprintf("Running %s with %d parameters\n", argarray[0].c_str(), argarray.size());
+			iprintf("\n\nInvalid NDS or arg file selected\n");
+			continue;
+		}
+		const XuluNdsKind kind = xuluNdsKind(argarray[0].c_str());
+		if (kind == XULU_NDS_RETAIL || kind == XULU_NDS_TWL_ENHANCED) {
+			puts("Loading...");
+			swiWaitForVBlank();
+			xulu_launch_native_game(argarray[0].c_str());
+		} else if (kind != XULU_NDS_TWL_ONLY || ConfirmTwlFallback()) {
+			iprintf("\n\nRunning %s with %d\nparameters\n", argarray[0].c_str(), argarray.size());
 			// Make a copy of argarray using C strings, for the sake of runNdsFile
 			vector<const char*> c_args;
 			for (const auto& arg: argarray) { c_args.push_back(arg.c_str()); }
 			// Try to run the NDS file with the given arguments
-			int err = runNdsFile(c_args[0], c_args.size(), &c_args[0]);
-			iprintf("Start failed. Error %i\n", err);
+			if (kind == XULU_NDS_HOMEBREW) {
+				xulu_launch_homebrew(c_args[0], c_args.size(), c_args.data());
+			} else {
+				int err = runNdsFile(c_args[0], c_args.size(), c_args.data());
+				iprintf("\n\nStart failed. Error %i\n", err);
+			}
 		}
 		argarray.clear();
 		while (1) {
@@ -100,26 +136,52 @@ int FileBrowser() {
 	}
 }
 
-int main(void) {
-	if (!isAutoBoot) { extern u64 *fake_heap_end; *fake_heap_end = 0; }
-	if (!fatInitDefault()) {
-		InitGUI();
-		iprintf ("\n\n\nFAT init failed!\n\n");
-		return exitProgram();
-	}
-	if (isAutoBoot) {
+
+int RecoveryPrompt(void) {
+	InitGUI();
+	puts("Stock uDisk recovery\n");
+	puts("A Boot built-in uDisk\n");
+	puts("Hold START + SELECT with A\nfor uDisk's format menu.");
+	for (;;) {
+		swiWaitForVBlank();
 		scanKeys();
-		if((access("/xmenu.srl", F_OK) == 0) && !(keysHeld() & KEY_B)) {
-			int err = runNdsFile("/xmenu.srl", 0, NULL);
-			InitGUI();
-			iprintf("Bootloader returned error %d\n", err);
-			return exitProgram();
-		} else if((access("/udisk.nds", F_OK) == 0) && (keysHeld() & KEY_Y)) {
-			int err = runNdsFile("/udisk.nds", 0, NULL);
-			InitGUI();
-			iprintf("Bootloader returned error %d\n", err);
-			return exitProgram();
+		if (keysDown() & KEY_A) {
+			if (runSRLbinary(0) < 0)
+				puts("\nCould not unpack stock uDisk.");
 		}
+	}
+}
+
+int main(void) {
+	// The DSi entry mounts the N-Card directly through the linked driver.
+	if (isDSiMode()) {
+		if (xulu_mount_twl_cart()) return FileBrowser();
+		InitGUI();
+		puts(xulu_twl_mount_error());
+		puts("Power off to exit.");
+		for (;;) swiWaitForVBlank();
+	}
+	// Keep the recovery and Slot-2 paths ahead of the filesystem.
+	scanKeys();
+	u32 KeysHeld = keysHeld();
+	if ((KeysHeld & KEY_L) && (KeysHeld & KEY_R) && (KeysHeld & KEY_A) && (KeysHeld & KEY_B) && (KeysHeld & KEY_UP)) {
+		return runSRLbinary(1); // Recovery option if need to boot stage2. (only accessible if XuluMenu boots before stage2. Aka, N-Cards setup as bootleg games)
+	} else if ((KeysHeld & KEY_L) && (KeysHeld & KEY_R)) {
+		return RecoveryPrompt(); // Recovery option if FAT init hangs
+	}
+	nrio_usb_type_t usb = nrio_usb_detect();
+	if (!(KeysHeld & KEY_SELECT) && !(KeysHeld & KEY_B) && (usb.board_type != 0)) {
+		return runSRLbinary(2); // New open source version of uDisk with better performance/Linux compatiblity. Courtasy of asiekierka
+	}
+	// Retail uses the same cart setup commands as stock uDisk.
+	(void)xulu_stock_browser_init();
+	if (!fatInitDefault()) return RecoveryPrompt();
+	if (!(KeysHeld & KEY_B)) {
+		if (access("/boot.nds", F_OK) == 0) return runNdsFile("/boot.nds", 0, NULL);
+		if (access("/udisk.nds", F_OK) == 0) return runNdsFile("/udisk.nds", 0, NULL);
+		// Let stock uDisk handle the numbered autoruns and xmenu.dat. It
+		// sets each slot's SRAM mode and B7 map before handing off.
+		if (runSRLbinary(0) >= 0) return 0;
 	}
 	return FileBrowser();
 }
