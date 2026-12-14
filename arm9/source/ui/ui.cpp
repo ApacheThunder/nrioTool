@@ -20,9 +20,10 @@ static bool workspaceActive;
 static u8 menuShadow[256];
 static bool menuShadowReady;
 static bool topDebug;
-static bool browserHelpActive, browserPreviousDebug;
-static u16 browserTopMap[32 * 32];
-static int browserTopX, browserTopY;
+static volatile bool topOverlayActive;
+static bool topOverlayPreviousDebug;
+static u16 topOverlayMap[32 * 32];
+static int topOverlayX, topOverlayY;
 
 bool TopSelected = false;
 
@@ -189,6 +190,7 @@ void consoleClearTop(bool KeepTopSelected) {
 }
 
 void PrintToTop(const char* Message, int data, bool clearScreen) {
+	if (topOverlayActive) return;
 	if (!TopSelected) { SelectTopConsole(); TopSelected = true; }
 	if (clearScreen)consoleClear();
 	if (data != -1) { iprintf(Message, data); } else { printf(Message); }
@@ -208,19 +210,19 @@ void LoadTopScreen(bool showDebug) {
 	BG_PALETTE[255] = RGB15(31,31,31);
 }
 
-void BrowserHelpBegin() {
-	if (browserHelpActive) return;
-	browserHelpActive = true;
-	browserPreviousDebug = topDebug;
-	browserTopX = tpConsole.cursorX;
-	browserTopY = tpConsole.cursorY;
-	memcpy(browserTopMap, tpConsole.fontBgMap, sizeof(browserTopMap));
+void TopDebugOverlayBegin() {
+	if (topOverlayActive) return;
+	topOverlayActive = true;
+	topOverlayPreviousDebug = topDebug;
+	topOverlayX = tpConsole.cursorX;
+	topOverlayY = tpConsole.cursorY;
+	memcpy(topOverlayMap, tpConsole.fontBgMap, sizeof(topOverlayMap));
 	LoadTopScreen(true);
 }
 
 void BrowserHelp(const char *title, const char *first, const char *second, const char *third,
                  const char *detail, const char *name) {
-	if (!browserHelpActive) return;
+	if (!topOverlayActive) return;
 	SelectTopConsole();
 	consoleClear();
 	printf("%.29s\n\n", title);
@@ -238,16 +240,16 @@ void BrowserHelp(const char *title, const char *first, const char *second, const
 	SelectBotConsole();
 }
 
-void BrowserHelpEnd() {
-	if (!browserHelpActive) return;
-	browserHelpActive = false;
-	LoadTopScreen(browserPreviousDebug);
+void TopDebugOverlayEnd() {
+	if (!topOverlayActive) return;
+	LoadTopScreen(topOverlayPreviousDebug);
 	// Map entries must be written as halfwords in VRAM.
 	volatile u16 *map = tpConsole.fontBgMap;
-	for (unsigned i = 0; i < 32 * 32; ++i) map[i] = browserTopMap[i];
-	tpConsole.cursorX = browserTopX;
-	tpConsole.cursorY = browserTopY;
+	for (unsigned i = 0; i < 32 * 32; ++i) map[i] = topOverlayMap[i];
+	tpConsole.cursorX = topOverlayX;
+	tpConsole.cursorY = topOverlayY;
 	SelectBotConsole();
+	topOverlayActive = false;
 }
 
 void BootSplashInit() {

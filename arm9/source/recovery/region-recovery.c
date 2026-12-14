@@ -410,11 +410,14 @@ static bool same_udisk_main(const uint8_t *records, const uint8_t *image,
     return true;
 }
 
+enum tail_reservation { TAIL_UNCHECKED, TAIL_UNVERIFIED, TAIL_VERIFIED };
+
 // Check the exact snapshot that is backed up and used to authorize the
 // write. Match whole unmapped portions, not just a few magic bytes.
 static bool check_custom_tail(const struct hidden_payload *source, uint32_t block,
                               uint32_t extent, const uint8_t *records,
-                              const uint8_t *incoming, FILE *log)
+                              const uint8_t *incoming, FILE *log,
+                              enum tail_reservation *reservation, bool *reclaim)
 {
     for (uint32_t offset = 0; offset < extent; offset += UDISK_ALLOCATION_BYTES) {
         const uint32_t rom_offset = block + offset - UDISK_PAYLOAD_NAND_OFFSET;
@@ -453,9 +456,27 @@ static bool check_custom_tail(const struct hidden_payload *source, uint32_t bloc
                 }
             }
         }
+        // If the exact old image isn't available, prove the FTL starts
+        // after the stock firmware window. The normal plan still verifies
+        // spare records and backs up every block before asking to write.
+        if (!match && source->match_old_tail && chunk < NRIO_ASSET_UDISK_CHUNKS) {
+            if (*reservation == TAIL_UNCHECKED)
+                *reservation = nrio_recovery_verify_udisk_reservation(
+                    UDISK_PAYLOAD_NAND_OFFSET + UDISK_BYTES) ? TAIL_VERIFIED : TAIL_UNVERIFIED;
+            if (*reservation == TAIL_VERIFIED) {
+                *reclaim = true;
+                if (log) fprintf(log, "Reserve uDisk expansion at 0x%08lX (outside FTL).\n",
+                                 (unsigned long)(block + offset));
+                continue;
+            }
+        }
         if (!match) {
             region_report("Unmapped uDisk data at %08lX.\n",
                           (unsigned long)(block + offset + dirty * PAGE));
+            const char *reason = source->match_old_tail && chunk < NRIO_ASSET_UDISK_CHUNKS
+                ? "NRIO physical map unverified.\n" : "Boot layout does not prove this range.\n";
+            region_report("%s", reason);
+            if (log) fputs(reason, log);
             if (source->match_old_tail && chunk < NRIO_ASSET_UDISK_CHUNKS) {
                 region_report("Have the previous larger ROM?\n");
                 region_report("Save as udisk-previous.nds\nin nrioFiles and retry.\n");
@@ -570,6 +591,8 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
 
     uint32_t block_count = 0;
     bool leave_padding_erased = false;
+    bool reclaim_tail = false;
+    enum tail_reservation reservation = TAIL_UNCHECKED;
     for (uint32_t i = 0; i < count;) {
         uint32_t lba = patches[i].lba / block_sectors * block_sectors;
         uint32_t end = batch_limit(patches, count, i, lba, block_sectors);
@@ -583,7 +606,8 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
             goto done;
         }
         if (xulu && xulu->table_label && i < xulu->payload_sectors &&
-            !check_custom_tail(xulu, lba * SECTOR, (end - i) * SECTOR, snapshot, bios_data, log))
+            !check_custom_tail(xulu, lba * SECTOR, (end - i) * SECTOR,
+                               snapshot, bios_data, log, &reservation, &reclaim_tail))
             goto done;
         const bool preflight = bios && lba >= UDISK_SECONDARY_MAP_NAND_OFFSET / SECTOR
             ? nrio_recovery_patch_udisk_snapshot(lba, snapshot, patches + i, end - i, false)
@@ -659,6 +683,12 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
     if (root) region_report("Saved %lu block(s) to\n%s\n", (unsigned long)block_count, directory);
     else region_report("%s\n", "No separate backup storage.\nOnly in-memory checks.\nKeep power on during update.");
     if (leave_padding_erased) puts("Page 0xE will be left erased.");
+    if (reclaim_tail) {
+        const char *message = "Extra uDisk blocks backed up.\n"
+                              "Verified outside FAT data.\n";
+        region_report("%s", message);
+        if (log) fputs(message, log);
+    }
     if (warning) {
         region_report("%s\n", warning);
         if (log) fprintf(log, "%s\n", warning);
@@ -2088,7 +2118,7 @@ static void install_compact_udisk(const char *root, const struct nrio_raw_info *
     // the rest of an existing secondary table, including its footer.
     _Static_assert((XULU_BYTES / MAP_BYTES + 1) * sizeof(uint32_t) <= SECTOR,
                    "Custom uDisk entries and terminator must fit the first sector");
-    const uint32_t map_sectors = direct ? NRIO_RAW_TABLE_BYTES / SECTOR
+    const uint32_t map_sectors = direct && !replace_runtime ? NRIO_RAW_TABLE_BYTES / SECTOR
                                : seed_secondary ? UDISK_ALLOCATION_BYTES / SECTOR : 1;
     uint32_t end = UDISK_PAYLOAD_NAND_OFFSET + payload_sectors * SECTOR;
     if (!direct && !map_disjoint(NRIO_RAW_PRIMARY_TABLE, primary, info->sectors,
@@ -2107,7 +2137,10 @@ static void install_compact_udisk(const char *root, const struct nrio_raw_info *
     }
 
     input.mapped_bytes = old_chunks * MAP_BYTES;
-    input.match_old_tail = safe && primary.address == 0x20000 && !direct && replace_runtime;
+    // The live contiguous firmware may be reached through either table.
+    // If the primary boots the runtime directly, require an erased secondary.
+    input.match_old_tail = replace_runtime &&
+        (direct ? secondary.kind == NRIO_BOOT_ERASED : safe);
     if (input.match_old_tail && input.mapped_bytes < payload_sectors * SECTOR) {
         snprintf(path, sizeof(path), "%s/udisk-previous.nds", root);
         previous.file = fopen(path, "rb");
@@ -2157,7 +2190,7 @@ static void install_compact_udisk(const char *root, const struct nrio_raw_info *
         puts("Secondary table area not blank.");
         goto done;
     }
-    if (!direct && !seed_secondary) {
+    if (!seed_secondary && (!direct || replace_runtime)) {
         // Replace the active entries and the first unused entry. The block
         // rewrite preserves all other main/spare records from the snapshot.
         const uint32_t per_allocation = UDISK_ALLOCATION_BYTES / MAP_BYTES;
@@ -2168,8 +2201,20 @@ static void install_compact_udisk(const char *root, const struct nrio_raw_info *
     }
     patches = malloc((payload_sectors + map_sectors) * sizeof(*patches));
     if (!patches) goto done;
-    for (uint32_t i = 0; i < payload_sectors; ++i)
-        patches[i] = (struct nrio_sector_patch){UDISK_PAYLOAD_NAND_OFFSET / SECTOR + i,
+    // Stage complete new erase blocks first. If staging stops early, the
+    // current compact image and its table still point to the original ROM.
+    const uint32_t mapped_sectors = input.mapped_bytes / SECTOR;
+    const uint32_t first_new_block = (mapped_sectors + block_sectors - 1) /
+                                     block_sectors * block_sectors;
+    uint32_t first = payload_sectors;
+    if (input.match_old_tail && first_new_block < payload_sectors)
+        first = first_new_block;
+    uint32_t planned = 0;
+    for (uint32_t i = first; i < payload_sectors; ++i)
+        patches[planned++] = (struct nrio_sector_patch){UDISK_PAYLOAD_NAND_OFFSET / SECTOR + i,
+            buffer + i % block_sectors * SECTOR, NULL};
+    for (uint32_t i = 0; i < first; ++i)
+        patches[planned++] = (struct nrio_sector_patch){UDISK_PAYLOAD_NAND_OFFSET / SECTOR + i,
             buffer + i % block_sectors * SECTOR, NULL};
     for (uint32_t i = 0; i < map_sectors; ++i)
         patches[payload_sectors + i] = (struct nrio_sector_patch){map_address / SECTOR + i,

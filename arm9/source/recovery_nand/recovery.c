@@ -2,6 +2,7 @@
 #include "raw_nand.h"
 #include "banner_plan.h"
 #include "recovery.h"
+#include "udisk/runtime.h"
 
 static struct nand_geometry geometry;
 static enum nrio_raw_mode active_mode;
@@ -75,6 +76,65 @@ bool nrio_recovery_get_info(struct nrio_raw_info *info)
     info->workspace_bytes = writable_mode() ? geometry.pages_per_block * PAGE_RECORD_SIZE : 0;
     info->nand_id = geometry.id;
     return true;
+}
+
+static bool read_ftl_table_page(uint32_t page, uint8_t data[PAGE_SIZE])
+{
+    uint8_t spare[SPARE_SIZE];
+    if (!nand_load_page(page, true) || !nand_read_spare(spare)) return false;
+    const unsigned markers = (spare[7] == 0xab) + (spare[11] == 0xab) + (spare[15] == 0xab);
+    if (markers < 2 || (spare[0] != 0x55 && spare[2] != 0x55) ||
+        (spare[1] != 0xaa && spare[3] != 0xaa)) return false;
+    return nand_read_main(page * SECTORS_PER_PAGE, SECTORS_PER_PAGE, data);
+}
+
+static uint32_t ftl_decode_address(const uint8_t *entry)
+{
+    return (uint32_t)entry[0] << 24 | (uint32_t)entry[1] << 16;
+}
+
+static bool verify_ftl_table(uint32_t address, uint32_t data_base, uint32_t erase_bytes)
+{
+    const uint32_t first = address / PAGE_SIZE;
+    const uint32_t last = first + UDISK_FTL_TABLE_BYTES / PAGE_SIZE - 1;
+    uint8_t data[PAGE_SIZE], seen[UDISK_FTL_BAD_BITMAP_BYTES] = {0};
+    if (!read_ftl_table_page(last, data)) return false;
+    const uint32_t limit = ftl_decode_address(data + PAGE_SIZE - 2);
+    if (limit <= data_base || limit % erase_bytes ||
+        limit / SECTOR_SIZE > geometry.sectors) return false;
+
+    const uint32_t blocks = (limit - data_base) / erase_bytes;
+    const uint32_t entries = blocks / 64 * 64;
+    if (entries < 64 || blocks > sizeof(seen) * 8) return false;
+    for (uint32_t i = 0; i < entries; ++i) {
+        const uint32_t offset = i * 2;
+        if (!(offset % PAGE_SIZE) &&
+            !read_ftl_table_page(first + offset / PAGE_SIZE, data)) return false;
+        const uint32_t mapped = ftl_decode_address(data + offset % PAGE_SIZE);
+        if (mapped < data_base || mapped >= limit || mapped % erase_bytes) return false;
+        const uint32_t block = (mapped - data_base) / erase_bytes;
+        const uint8_t bit = (uint8_t)(1u << (block % 8));
+        if (seen[block / 8] & bit) return false;
+        seen[block / 8] |= bit;
+    }
+    return true;
+}
+
+bool nrio_recovery_verify_udisk_reservation(uint32_t end)
+{
+    if (!geometry.sectors || end > 0x140000 ||
+        (geometry.pages_per_block != 64 && geometry.pages_per_block != 128)) return false;
+    // Inspect the same on-flash physical table the stock FTL uses.
+    // This proof needs no FAT mount or second card initialization.
+    const uint32_t erase_bytes = geometry.pages_per_block * PAGE_SIZE;
+    const uint32_t data_base = erase_bytes * 64;
+    struct udisk_ftl_metadata meta;
+    if (!udisk_ftl_metadata_ranges(data_base, erase_bytes, &meta) ||
+        end > meta.bad_block_begin || data_base / SECTOR_SIZE >= geometry.sectors)
+        return false;
+    for (uint32_t address = meta.physical_table_begin; address < data_base; address += erase_bytes)
+        if (verify_ftl_table(address, data_base, erase_bytes)) return true;
+    return false;
 }
 
 bool nrio_recovery_bind_workspace(void *buffer, uint32_t size)

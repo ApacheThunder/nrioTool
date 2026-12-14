@@ -23,13 +23,17 @@ When replacing firmware through an existing secondary table, **Install custom uD
 A smaller install can leave bytes from a previous larger uDisk beyond its
 active map. On a verified safe-mode and contiguous secondary uDisk layout,
 the installer can reuse those bytes within the six stock runtime allocations
-when they match the replacement or the bundled stock uDisk. If the tail
-came from a different build, put the exact previously installed larger ROM
-at `nrioFiles/udisk-previous.nds` and retry. It is only a reference, not an
-image to install. The new build still goes at `nrioFiles/udisk-replacement.nds`.
-Unmatched bytes or unexpected spare records still stop the install before
-any NAND is erased. `SESSION.TXT` records any recognized tail, and
-the boot table is updated last.
+when they match the replacement or the bundled stock uDisk. For a different
+build, the tool can verify the live FTL table to establish that the expansion
+is outside filesystem data. It backs up the full main and spare contents,
+shows that it will reuse the extra blocks, and stages complete expansion
+blocks before changing the current payload. The boot table is updated last.
+
+If the FTL cannot be verified, an exact copy of the previously installed
+larger ROM at `nrioFiles/udisk-previous.nds` can still establish ownership
+by matching the leftover bytes. The new build goes at
+`nrioFiles/udisk-replacement.nds`. Unrecognized spare data still stops the
+install before any NAND is erased. `SESSION.TXT` records the decision.
 
 Stock install needs a recognized safe-mode route. If it says the cart
 boots firmware directly, [restore the compatible safe-mode route](safe-mode.md)

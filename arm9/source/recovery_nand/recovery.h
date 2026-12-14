@@ -78,6 +78,7 @@ const char *nrio_recovery_probe_stage(void);
 void nrio_recovery_shutdown(void);
 bool nrio_recovery_select_mode(enum nrio_raw_mode mode);
 bool nrio_recovery_get_info(struct nrio_raw_info *info);
+bool nrio_recovery_verify_udisk_reservation(uint32_t end);
 bool nrio_recovery_bind_workspace(void *buffer, uint32_t size);
 void nrio_recovery_get_write_error(struct nrio_raw_write_error *error);
 bool nrio_recovery_safe_mode_ready(void);

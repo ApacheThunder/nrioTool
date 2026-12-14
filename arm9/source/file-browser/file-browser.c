@@ -1095,7 +1095,7 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
 void nrio_file_browser(bool sd, bool slot2, bool slot1_fat)
 {
     SelectBotConsole();
-    BrowserHelpBegin();
+    TopDebugOverlayBegin();
     struct volume volumes[3];
     unsigned count = 0;
     bool mounted_here = false;
@@ -1111,5 +1111,5 @@ void nrio_file_browser(bool sd, bool slot2, bool slot1_fat)
     if (count) browse(volumes, count, cart_problem, &mounted_here);
     else message(cart_problem ? cart_problem : "No mounted storage.");
     if (mounted_here) nrioTool_unmount_setup_cart();
-    BrowserHelpEnd();
+    TopDebugOverlayEnd();
 }

@@ -14,6 +14,7 @@
 #include "recovery-ui.h"
 #include "diagnostics/boot-report.h"
 #include "ui/button-legend.h"
+#include "ui/ui.h"
 #include "diagnostics/fireline-layout.h"
 #include "boot-spare.h"
 #include "diagnostics/c1-diagnostics.h"
@@ -1095,6 +1096,11 @@ done:
 enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
 {
     struct nrio_raw_info info;
+    const bool show_log = action == 7 || action == 8 || action == 10 || action == 11 || action == 18;
+    if (show_log) {
+        TopDebugOverlayBegin();
+        SelectTopConsole();
+    }
     consoleClear();
     if (action == 5) return check_cart(root);
     enum nrio_recovery_followup next = NRIO_FOLLOWUP_NONE;
@@ -1155,9 +1161,17 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
     puts(next == NRIO_FOLLOWUP_NONE ? "\nA or B Back" : "\nA Setup options  B Back");
     for (;;) {
         swiWaitForVBlank();
-        if (nrio_slot1_changed()) return NRIO_FOLLOWUP_NONE;
+        if (nrio_slot1_changed()) {
+            next = NRIO_FOLLOWUP_NONE;
+            break;
+        }
         scanKeys();
-        if (keysDown() & KEY_B) return NRIO_FOLLOWUP_NONE;
-        if (keysDown() & KEY_A) return next;
+        if (keysDown() & KEY_B) {
+            next = NRIO_FOLLOWUP_NONE;
+            break;
+        }
+        if (keysDown() & KEY_A) break;
     }
+    if (show_log) TopDebugOverlayEnd();
+    return next;
 }

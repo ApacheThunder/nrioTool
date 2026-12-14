@@ -17,7 +17,8 @@ static uint8_t stock[0xc0000], blank_map[UDISK_MAP_BYTES];
 static uint8_t snapshot_buffer[NRIO_RAW_WORKSPACE_BYTES], work[NRIO_RAW_WORKSPACE_BYTES];
 static struct nrio_raw_write_error error;
 static uint32_t pages, loaded, erase_order[12], erases;
-static bool backup_ready, fail_verify, allow_write;
+static bool backup_ready, fail_verify, allow_write, reservation_verified;
+static unsigned reservation_checks;
 
 static uint32_t word(const uint8_t *p)
 {
@@ -67,6 +68,13 @@ bool nrio_recovery_read(uint32_t sector, uint32_t count, void *out)
     }
     return true;
 }
+bool nrio_recovery_verify_udisk_reservation(uint32_t end)
+{
+    assert(end == 0x140000);
+    ++reservation_checks;
+    return reservation_verified;
+}
+
 bool nrio_recovery_read_snapshot(uint32_t lba, void *out, uint32_t bytes)
 {
     assert(lba % (pages * 4) == 0 && bytes == pages * PAGE_RECORD_SIZE);
@@ -420,6 +428,69 @@ int main(int argc, char **argv)
                 assert(nrio_update_crc32(UINT32_MAX, flash + map_start + PAGE_RECORD_SIZE,
                     pages * PAGE_RECORD_SIZE - PAGE_RECORD_SIZE) == before_map_tail);
                 assert(unlink(previous) == 0);
+
+                // Without a matching reference, prove stock FTL bounds,
+                // retain a byte-exact backup, then stage expansion first.
+                erases = 0;
+                copy_image(argv[6], replacement);
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                assert(word(flash + map_start + 32 * 4) == UINT32_MAX);
+                flash[tail] ^= 1;
+                const uint8_t original = flash[tail];
+                copy_image(argv[8], replacement);
+                backup_ready = false;
+                erases = 0;
+                reservation_checks = 0;
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                assert(reservation_checks == 1 && !backup_ready && !erases);
+
+                reservation_verified = true;
+                flash[tail + PAGE_SIZE] = 0;
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                assert(!backup_ready && !erases);
+                flash[tail + PAGE_SIZE] = 0xff;
+
+                allow_write = false;
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                assert(backup_ready && !erases && flash[tail] == original);
+                assert(word(flash + map_start + 32 * 4) == UINT32_MAX);
+                allow_write = true;
+                const unsigned expansion_session = next_region(argv[3]);
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                assert(erases >= 2 && erase_order[0] == 0x100000 &&
+                       erase_order[erases - 1] == 0x40000);
+                assert(word(flash + map_start + 48 * 4) == UINT32_MAX);
+
+                snprintf(log_path, sizeof(log_path), "%s/region-%03u/blocks.bin",
+                         argv[3], expansion_session);
+                FILE *backup = fopen(log_path, "rb");
+                assert(backup);
+                uint8_t header[12 + 16];
+                assert(fread(header, 1, sizeof(header), backup) == sizeof(header));
+                assert(word(header + 12) == 0x100000 / SECTOR_SIZE);
+                assert(fgetc(backup) == original && !fclose(backup));
+
+                // The same runtime can boot via a populated primary
+                // table and an erased secondary table on direct carts.
+                const size_t primary_map = 0x8000 / PAGE_SIZE * PAGE_RECORD_SIZE;
+                erases = 0;
+                copy_image(argv[6], replacement);
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                assert(word(flash + map_start + 32 * 4) == UINT32_MAX);
+                memcpy(flash + primary_map, flash + map_start, SECTOR_SIZE);
+                for (unsigned page = 0; page < 0x4000 / PAGE_SIZE; ++page)
+                    memset(flash + primary_map + page * PAGE_RECORD_SIZE + PAGE_SIZE, 0xff, SPARE_SIZE);
+                memset(flash + map_start, 0xff, (0x4000 / PAGE_SIZE) * PAGE_RECORD_SIZE);
+                copy_image(argv[8], replacement);
+                flash[tail] ^= 1;
+                erases = 0;
+                backup_ready = false;
+                nrio_install_custom_udisk(argv[3], &info, snapshot_buffer);
+                assert(backup_ready && erases >= 2 && erase_order[0] == 0x100000 &&
+                       erase_order[erases - 1] == 0);
+                assert(word(flash + primary_map + 32 * 4) == 0x100000);
+                assert(word(flash + map_start) == UINT32_MAX);
+                reservation_verified = false;
             }
             assert(unlink(replacement) == 0);
         }
@@ -427,5 +498,5 @@ int main(int argc, char **argv)
     puts("Direct-boot conversion replay passed for both erase geometries.");
     if (argc >= 7) puts("Custom uDisk replace preserved the map tail for both erase geometries.");
     if (argc == 8) puts("Mapped padding, untouched NAND tail and unmapped expansion checks passed.");
-    if (argc == 9) puts("Compact-to-full upgrade passed for stock, same ROM, and verified previous ROM tails.");
+    if (argc == 9) puts("Compact-to-full upgrade passed with known tails and staged reserved blocks.");
 }

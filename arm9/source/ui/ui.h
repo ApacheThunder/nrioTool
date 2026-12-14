@@ -19,11 +19,11 @@ void WorkspaceRect(unsigned x, unsigned y, unsigned w, unsigned h, unsigned colo
 void WorkspaceAt(unsigned x, unsigned y);
 void WorkspaceFooter(const char *label);
 void WorkspaceButton(unsigned x, unsigned y, unsigned w, unsigned h, const char *label, bool focused);
-/* Browser-only help replaces the top art temporarily and restores its debug text. */
-void BrowserHelpBegin(void);
+/* Temporarily replace the top art with the debug background and restore it on exit. */
+void TopDebugOverlayBegin(void);
 void BrowserHelp(const char *title, const char *first, const char *second, const char *third,
                  const char *detail, const char *name);
-void BrowserHelpEnd(void);
+void TopDebugOverlayEnd(void);
 /* Menu pickers shade the existing bottom artwork instead of replacing it. */
 void MenuCanvasBegin(void);
 void MenuCanvasEnd(void);
