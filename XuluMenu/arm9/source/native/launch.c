@@ -22,6 +22,8 @@
 #include "../../nrio-driver/card/bus.h"
 #include "../../nrio-driver/nand/page.h"
 
+#include "compact-stdio.h"
+
 static bool read_sector(void *context, uint32_t lba, uint8_t out[512])
 {
     const DISC_INTERFACE *disk = context;

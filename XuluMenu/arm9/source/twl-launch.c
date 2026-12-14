@@ -20,6 +20,8 @@
 #include "slot1/read_card.h"
 #endif
 
+#include "native/compact-stdio.h"
+
 static bool save_writes_enabled;
 static const char *mount_error;
 #ifndef XULU_STANDALONE_TWL

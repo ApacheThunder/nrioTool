@@ -40,8 +40,8 @@ def main():
             if (image[12:16] != b"XUTW" or image[18] != 3
                     or unpack_from("<I", image, 0x210)[0] != len(image)):
                 raise SystemExit("Expected the standalone DSi launcher")
-        elif unpack_from("<2I", image, 0x80) != (len(image), 0x200):
-            raise SystemExit("Expected a compact uDisk image")
+        elif len(image) > 0xc0000 or unpack_from("<2I", image, 0x80) != (len(image), 0x200):
+            raise SystemExit("Expected a compact uDisk image up to 768 KiB")
         for field in ((0x20, 0x30, 0x1c0, 0x1d0) if twl else (0x20, 0x30)):
             offset, _, _, size = unpack_from("<4I", image, field)
             if offset < (0x4000 if twl else 0x200) or not size or offset + size > len(image):

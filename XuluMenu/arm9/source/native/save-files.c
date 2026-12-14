@@ -10,6 +10,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "compact-stdio.h"
+
 static const char journal[] = "fat:/dsystem/lastsave.sdb";
 
 struct save_context {
