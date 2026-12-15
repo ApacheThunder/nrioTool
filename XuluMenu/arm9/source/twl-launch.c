@@ -253,6 +253,52 @@ static bool read_twl_stage(const char *path, struct xulu_twl_staging *stage,
     return ok;
 }
 
+// DS homebrew has no enhanced segments or retail save type. Stage the
+// two binaries while the menu owns the filesystem, then use the DS handoff.
+void xulu_launch_twl_homebrew(const char *path)
+{
+    struct xulu_twl_staging *stage = (struct xulu_twl_staging *)XULU_TWL_STAGE_BASE;
+    struct xulu_twl_segment images[4];
+    struct xulu_twl_layout_mailbox arm7;
+    if (!read_twl_arm7(&arm7) || !arm7.dsi_mode || !(arm7.scfg_ext & BIT(15))) {
+        puts("ARM7 DSi RAM is unavailable.");
+        return;
+    }
+    if (!read_twl_header(path, stage) || !xulu_twl_layout(stage, images, false) ||
+        images[0].target >= 0x023f4000 || ((images[0].length | images[1].length) & 3u)) {
+        puts("Requires DS homebrew (.nds).");
+        return;
+    }
+    char cwd[PATH_MAX];
+    if (!getcwd(cwd, sizeof(cwd))) { puts("Cannot resolve folder."); return; }
+    int n = snprintf((char *)stage->raw_sample, sizeof(stage->raw_sample), "%s%s%s",
+                     cwd, cwd[0] && cwd[strlen(cwd)-1] == '/' ? "" : "/", path);
+    if (n <= 0 || (size_t)n >= sizeof(stage->raw_sample)) {
+        puts("Homebrew path too long.");
+        return;
+    }
+    stage->sample_offset = (uint32_t)n + 1; // bytes in argv[0], including NUL
+    FILE *file = fopen(path, "rb");
+    if (!file) { puts("Cannot open homebrew."); return; }
+    bool ok = true;
+    for (unsigned i = 0; ok && i < 2; ++i) {
+        const struct xulu_twl_segment *img = &images[i];
+        ok = !fseek(file, img->offset, SEEK_SET) &&
+             fread((void *)img->staging, 1, img->length, file) == img->length;
+    }
+    if (fclose(file) || !ok) { puts("Cannot read homebrew."); return; }
+    if (!patchStagedHomebrew((u8 *)images[0].staging, images[0].length, images[0].target)) {
+        puts("Homebrew DLDI patch failed.");
+        return;
+    }
+    for (unsigned i = 0; i < 2; ++i)
+        stage->hashes[i] = xulu_twl_checksum((const u8 *)images[i].staging, images[i].length);
+    stage->magic = XULU_DS_HOMEBREW_MAGIC;
+    // runNativeTwlRetail flushes the entire cache before releasing ARM7.
+    runNativeTwlRetail(XULU_DS_HOMEBREW_SLOT, stage->size,
+                       xulu_twl_checksum(stage->header, 0x160), false);
+}
+
 void xulu_launch_twl(const char *path, bool enhanced)
 {
     struct xulu_twl_layout_mailbox arm7;

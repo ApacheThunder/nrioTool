@@ -48,7 +48,7 @@ enum nrio_launch_chain_result xulu_collect_rom_lbas(nrio_launch_read read,
 }
 
 enum nrio_launch_chain_result xulu_resolve_rom_map(xulu_physical_sector physical,
-    void *io, uint32_t *map, struct xulu_native_map *out)
+    xulu_equal_range equal, void *io, uint32_t *map, struct xulu_native_map *out)
 {
     if (!physical || !map || !out || !out->entries || out->entries > XULU_MAP_MAX)
         return NRIO_LAUNCH_CHAIN_INVALID;
@@ -56,26 +56,48 @@ enum nrio_launch_chain_result xulu_resolve_rom_map(xulu_physical_sector physical
     out->entries = 0;
     for (uint32_t entry = 0; entry < needed; ++entry) {
         const uint32_t lba = map[entry];
-        uint32_t first = 0;
-        // Check each sector. Matching endpoints alone cannot certify the
-        // middle of a chunk when a NAND block is being replaced.
+        uint32_t first = 0, second = 0, split = 0;
         for (uint32_t i = 0; i < SECTORS_PER_MAP_ENTRY; ++i) {
             uint32_t address = 0;
-            enum xulu_map_failure failure = XULU_MAP_NO_FAILURE;
-            if (!physical(io, lba + i, &address))
-                failure = XULU_MAP_UNMAPPED;
-            else if (i == 0 && (address & (NRIO_LAUNCH_CHUNK - 1)))
-                failure = XULU_MAP_UNALIGNED;
-            else if (i && address != first + i * 512)
-                failure = XULU_MAP_SPLIT;
-            if (failure != XULU_MAP_NO_FAILURE) {
-                out->failure = failure;
-                out->failed_lba = lba + i;
+            const uint32_t offset = i * 512;
+            const uint32_t expected = (split ? second : first) + offset;
+            if (!physical(io, lba + i, &address)) {
+                out->failure = XULU_MAP_UNMAPPED;
+            } else if (i == 0) {
+                first = address;
+                if (!(address & (NRIO_LAUNCH_CHUNK - 1))) continue;
+                out->failure = XULU_MAP_UNALIGNED;
+            } else if (address == expected) {
+                continue;
+            } else if (equal && !split && !(offset % 2048) && address >= offset &&
+                       !((address - offset) & (NRIO_LAUNCH_CHUNK - 1))) {
+                // A pending block can divide one chunk into two page runs.
+                // Check the entire second run before considering either copy.
+                second = address - offset;
+                split = offset;
+                continue;
+            } else {
+                out->failure = XULU_MAP_SPLIT;
+            }
+            out->failed_lba = lba + i;
+            out->failed_entry = entry;
+            out->failed_address = address;
+            out->expected_address = expected;
+            return NRIO_LAUNCH_CHAIN_INVALID;
+        }
+        if (split) {
+            // The prefix lives in the replacement block, the suffix in the
+            // original. Use one address only if its missing part is identical.
+            if (equal(io, first, second, split)) {
+                first = second;
+            } else if (!equal(io, second + split, first + split, NRIO_LAUNCH_CHUNK - split)) {
+                out->failure = XULU_MAP_SPLIT;
                 out->failed_entry = entry;
-                out->failed_address = address;
+                out->failed_lba = lba + split / 512;
+                out->expected_address = first + split;
+                out->failed_address = second + split;
                 return NRIO_LAUNCH_CHAIN_INVALID;
             }
-            if (i == 0) first = address;
         }
         map[entry] = first;
     }
@@ -99,5 +121,5 @@ enum nrio_launch_chain_result xulu_build_rom_map(nrio_launch_read read,
     enum nrio_launch_chain_result status = xulu_collect_rom_lbas(
         read, context, first_cluster, bytes, map, capacity, out);
     return status == NRIO_LAUNCH_CHAIN_OK
-         ? xulu_resolve_rom_map(physical, context, map, out) : status;
+         ? xulu_resolve_rom_map(physical, NULL, context, map, out) : status;
 }

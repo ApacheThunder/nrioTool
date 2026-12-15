@@ -95,8 +95,10 @@ int FileBrowser() {
 			const XuluNdsKind kind = xuluNdsKind(filename.c_str());
 			if (kind == XULU_NDS_TWL_ONLY)
 				puts("DSi-exclusive games are unsupported.");
+			else if (kind == XULU_NDS_HOMEBREW)
+				xulu_launch_twl_homebrew(filename.c_str());
 			else
-				xulu_launch_twl(filename.c_str(), kind != XULU_NDS_RETAIL);
+				xulu_launch_twl(filename.c_str(), kind == XULU_NDS_TWL_ENHANCED);
 			puts("\nA or B Back");
 			do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & (KEY_A | KEY_B));
 			do { swiWaitForVBlank(); scanKeys(); } while (!(keysDown() & (KEY_A | KEY_B)));

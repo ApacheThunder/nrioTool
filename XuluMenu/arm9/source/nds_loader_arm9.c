@@ -131,7 +131,7 @@ static const data_t dldiMagicLoaderString[] = "\xEE\xA5\x8D\xBF Chishm";	// Diff
 
 #define DEVICE_TYPE_DLDI 0x49444C44
 
-static bool dldiPatchLoader (data_t *binData, u32 binSize, bool clearBSS) {
+static bool patchDriver(data_t *binData, u32 binSize, bool clearBSS, u32 target) {
 	addr_t memOffset;			// Offset of DLDI after the file is loaded into memory
 	addr_t patchOffset;			// Position of patch destination in the file
 	addr_t relocationOffset;	// Value added to all offsets within the patch to fix it properly
@@ -148,9 +148,12 @@ static bool dldiPatchLoader (data_t *binData, u32 binSize, bool clearBSS) {
 	size_t dldiFileSize = 0;
 	
 	// Find the DLDI reserved space in the file
-	patchOffset = quickFind (binData, dldiMagicLoaderString, binSize, sizeof(dldiMagicLoaderString));
-
-	if (patchOffset < 0)return false; // does not have a DLDI section
+	// A staged application has the standard signature. Avoid embedding
+	// a second copy of it in XuluMenu itself.
+	const data_t *magic = target ? (const data_t*)io_dldi_data : dldiMagicLoaderString;
+	patchOffset = quickFind(binData, magic, binSize, sizeof(dldiMagicLoaderString));
+	if (patchOffset < 0) return target != 0; // Some homebrew needs no filesystem.
+	if (binSize - patchOffset < 0x80) return false; // does not have a DLDI section
 
 	pDH = (data_t*)(io_dldi_data);
 	
@@ -160,10 +163,13 @@ static bool dldiPatchLoader (data_t *binData, u32 binSize, bool clearBSS) {
 
 	if (pDH[DO_driverSize] > pAH[DO_allocatedSpace])return false; // Not enough space for patch
 	
-	dldiFileSize = 1 << pDH[DO_driverSize];
+	if (pDH[DO_driverSize] > 15) return false;
+	dldiFileSize = 1u << pDH[DO_driverSize];
+	if (dldiFileSize > binSize - patchOffset) return false;
 
 	memOffset = readAddr (pAH, DO_text_start);
 	if (memOffset == 0)memOffset = readAddr (pAH, DO_startup) - DO_code;
+	if (target && (u32)memOffset != target + patchOffset) return false;
 	ddmemOffset = readAddr (pDH, DO_text_start);
 	relocationOffset = memOffset - ddmemOffset;
 
@@ -172,12 +178,15 @@ static bool dldiPatchLoader (data_t *binData, u32 binSize, bool clearBSS) {
 	ddmemEnd = ddmemStart + ddmemSize;
 
 	// Remember how much space is actually reserved
-	pDH[DO_allocatedSpace] = pAH[DO_allocatedSpace];
+	const u8 capacity = pAH[DO_allocatedSpace];
 	// Copy the DLDI patch into the application
-	vramcpy (pAH, pDH, dldiFileSize);
+	if (target) memcpy(pAH, pDH, dldiFileSize);
+	else vramcpy(pAH, pDH, dldiFileSize);
+	// VRAM writes must be at least halfword wide.
+	((u16*)pAH)[7] = pDH[DO_fixSections] | ((u16)capacity << 8);
 
 	// Fix the section pointers in the header
-	writeAddr (pAH, DO_text_start, readAddr (pAH, DO_text_start) + relocationOffset);
+	writeAddr (pAH, DO_text_start, memOffset);
 	writeAddr (pAH, DO_data_end, readAddr (pAH, DO_data_end) + relocationOffset);
 	writeAddr (pAH, DO_glue_start, readAddr (pAH, DO_glue_start) + relocationOffset);
 	writeAddr (pAH, DO_glue_end, readAddr (pAH, DO_glue_end) + relocationOffset);
@@ -229,6 +238,14 @@ static bool dldiPatchLoader (data_t *binData, u32 binSize, bool clearBSS) {
 }
 
 
+
+static bool dldiPatchLoader(data_t *image, u32 size, bool clearBSS) {
+	return patchDriver(image, size, clearBSS, 0);
+}
+
+bool patchStagedHomebrew(u8 *image, u32 size, u32 target) {
+	return patchDriver(image, size, true, target);
+}
 
 /* The legacy loader expects an uncompressed SRL at TMP_DATA. Only the
  * build-time packing differs from the original recovery path. */

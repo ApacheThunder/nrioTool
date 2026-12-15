@@ -12,6 +12,9 @@ enum {
     XULU_TWL_STAGE_END = 0x02a00000,
     XULU_TWL_RAM_BEGIN = 0x02004000,
     XULU_TWL_RAM_END = 0x02ff4000,
+    // Reserved handoff marker, outside the valid physical B7 slot range.
+    XULU_DS_HOMEBREW_SLOT = 1,
+    XULU_DS_HOMEBREW_MAGIC = 0x58484231,
     XULU_TWL_NATIVE_MAGIC = 0x5854574c,
 };
 

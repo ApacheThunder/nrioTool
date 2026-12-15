@@ -512,6 +512,33 @@ static void install_ds_header(u32 *header, u32 entry)
     }
 }
 
+static unsigned load_ds_homebrew(void)
+{
+    struct xulu_twl_staging *s = (struct xulu_twl_staging *)XULU_TWL_STAGE_BASE;
+    struct xulu_twl_segment images[4];
+    if (s->magic != XULU_DS_HOMEBREW_MAGIC || s->size != retailSize ||
+        xulu_twl_checksum(s->header, 0x160) != retailHeaderHash ||
+        !xulu_twl_layout(s, images, false) || images[0].target >= 0x023f4000 ||
+        !s->sample_offset || s->sample_offset > sizeof(s->raw_sample) ||
+        s->raw_sample[s->sample_offset-1]) return 0x12;
+    for (unsigned i = 0; i < 2; ++i) {
+        const struct xulu_twl_segment *img = &images[i];
+        if ((img->length & 3) ||
+            xulu_twl_checksum((const u8 *)img->staging, img->length) != s->hashes[i])
+            return 0x13;
+        copyLoop((u32 *)img->target, (const u32 *)img->staging, img->length);
+    }
+    install_ds_header((u32 *)s->header, images[0].entry);
+    // Reserved space above both executables, below the ARM9 transition stub.
+    char *cmd = (char *)0x023f4000;
+    copyLoop((u32 *)cmd, (const u32 *)s->raw_sample, s->sample_offset);
+    __system_argv->argvMagic = ARGV_MAGIC;
+    __system_argv->commandLine = cmd;
+    __system_argv->length = s->sample_offset;
+    clear_words(XULU_TWL_STAGE_BASE, XULU_TWL_STAGE_END);
+    return 0;
+}
+
 static unsigned load_native_retail(void)
 {
     u32 header[128], reply;
@@ -699,10 +726,12 @@ int main (void) {
         while (ARM9_START_FLAG != 0);
         if (ds_from_dsi) {
             clear_words(0x037f8000, 0x03800000);
-            clear_words(XULU_TWL_STAGE_BASE, XULU_TWL_STAGE_END);
+            if (retailSlot != XULU_DS_HOMEBREW_SLOT)
+                clear_words(XULU_TWL_STAGE_BASE, XULU_TWL_STAGE_END);
         }
         // XMenu hands ARM7 the selected NAND map for both DS binaries.
-        const unsigned error = ds_from_dsi ? load_native_retail() : load_native_twl();
+        const unsigned error = !ds_from_dsi ? load_native_twl() :
+            retailSlot == XULU_DS_HOMEBREW_SLOT ? load_ds_homebrew() : load_native_retail();
         if (!error) {
             if (ds_from_dsi) {
                 prepare_dsi_nds_peripherals();

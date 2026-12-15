@@ -52,6 +52,47 @@ static bool read_slot_page(void *context, uint32_t address, uint32_t *data, uint
     return !nrio_bus_fault;
 }
 
+static bool equal_pending_pages(void *context, uint32_t source, uint32_t candidate, uint32_t bytes)
+{
+    static uint32_t data[2][XULU_MAP_PAGE_BYTES / 4];
+    uint32_t spare[2][XULU_MAP_PAGE_SPARE / 4];
+    const uint32_t block_size = nrio_pages_per_block * XULU_MAP_PAGE_BYTES;
+    if (nrio_bus_fault || (block_size != 0x20000 && block_size != 0x40000) ||
+        nrio_pending_logical_block >= 62 ||
+        nrio_pending_physical_block >= 64 || nrio_old_physical_block >= 64 ||
+        source < nrio_nand_data_base || candidate < nrio_nand_data_base ||
+        (uint64_t)source + bytes > nrio_nand_end ||
+        (uint64_t)candidate + bytes > nrio_nand_end) return false;
+
+    const uint32_t boundary = nrio_pending_page_count * XULU_MAP_PAGE_BYTES;
+    const uint32_t pending = nrio_physical_block_table[nrio_pending_physical_block];
+    const uint32_t old = nrio_physical_block_table[nrio_old_physical_block];
+    const uint32_t from = (source - nrio_nand_data_base) / block_size;
+    const uint32_t to = (candidate - nrio_nand_data_base) / block_size;
+    const uint32_t offset = source % block_size;
+    if (offset != candidate % block_size || offset + bytes > block_size) return false;
+    const bool prefix = from == pending && to == old && offset + bytes == boundary;
+    const bool suffix = from == old && to == pending && offset == boundary;
+    if (!prefix && !suffix) return false;
+
+    // Direct page reads invalidate the driver's cached NAND row.
+    nrio_cached_logical_page = UINT32_MAX;
+    for (uint32_t at = 0; at < bytes; at += XULU_MAP_PAGE_BYTES) {
+        if (!read_slot_page(context, source + at, data[0], spare[0]) ||
+            !read_slot_page(context, candidate + at, data[1], spare[1]) ||
+            memcmp(data[0], data[1], sizeof(data[0]))) return false;
+        // ARM7 uses the ECC bytes at +8 when it loads executable sectors.
+        for (unsigned i = 0; i < 4; ++i)
+            if ((spare[0][i * 4 + 2] ^ spare[1][i * 4 + 2]) & 0xffffff) return false;
+        // Require a real source page, not two floating-bus FF replies.
+        const uint8_t *marker = (const uint8_t *)spare[0];
+        if (marker[11] != nrio_pending_logical_block ||
+            (marker[0] != 0x55 && marker[2] != 0x55) ||
+            (marker[1] != 0xaa && marker[3] != 0xaa)) return false;
+    }
+    return true;
+}
+
 static bool write_slot_page(void *context, uint32_t address, const uint32_t *data)
 {
     (void)context;
@@ -257,7 +298,7 @@ static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mou
             puts("NRIO read differs from file.");
             goto done;
         }
-        status = xulu_resolve_rom_map(physical_sector, NULL, map, &result);
+        status = xulu_resolve_rom_map(physical_sector, equal_pending_pages, NULL, map, &result);
         if (status == NRIO_LAUNCH_CHAIN_OK) {
             // Keep the regular NRIO card timing used by the mounted DSi driver.
             // In DS mode, match the stock XMenu raw map transactions.
@@ -290,6 +331,16 @@ static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mou
             puts(result.failure == XULU_MAP_UNMAPPED ? "Sector has no NAND address." :
                  result.failure == XULU_MAP_UNALIGNED ? "NAND not 16 KiB aligned." :
                  "ROM chunk splits across NAND.");
+            if (result.failure == XULU_MAP_SPLIT) {
+                iprintf("ROM %08lX LBA %08lX\n", (unsigned long)result.failed_entry * NRIO_LAUNCH_CHUNK,
+                        (unsigned long)result.failed_lba);
+                iprintf("Expected %08lX got %08lX\n", (unsigned long)result.expected_address,
+                        (unsigned long)result.failed_address);
+                iprintf("Zone %u pending %u/%u pages\n", nrio_current_zone,
+                        nrio_pending_page_count, nrio_pages_per_block);
+                iprintf("Old %u new %u fault %lu\n", nrio_old_physical_block,
+                        nrio_pending_physical_block, (unsigned long)nrio_bus_fault);
+            }
             break;
     }
 done:

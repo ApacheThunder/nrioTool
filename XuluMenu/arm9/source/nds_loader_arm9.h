@@ -38,6 +38,7 @@ typedef enum {
 
 #define LOAD_DEFAULT_NDS 0
 
+bool patchStagedHomebrew(u8 *image, u32 size, u32 target);
 void runNativeRetail(uint32_t slot, uint32_t size, uint32_t headerHash);
 void runNativeTwlRetail(uint32_t slot, uint32_t size, uint32_t headerHash, bool enhanced);
 int runSRLbinary(int srlType);
