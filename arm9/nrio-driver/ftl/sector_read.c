@@ -2,6 +2,14 @@
 #include "mapping.h"
 #include "zone_math.h"
 #include "../nand/page.h"
+#include "../nand/checked_read.h"
+
+#ifdef ARM9
+#include "../../source/file-browser/copy-index.h"
+#endif
+bool nrio_browser_ecc;
+u32 nrio_browser_corrected;
+
 /* A NAND page holds four sectors. Resolve the page and load spare once,
  * then use its selected row for each raw sector read. */
 void nrio_read_sector_with_mapping(void)
@@ -39,5 +47,25 @@ read_page:
         nrio_page_operation(NRIO_PAGE_READ_SPARE);
     }
     nrio_sector_in_page = sector & 3;
-    nrio_page_operation(NRIO_PAGE_READ_RAW_SECTOR);
+    if (nrio_bus_fault) return;
+    for (unsigned attempt = 0; attempt < 3; ++attempt) {
+        nrio_page_operation(NRIO_PAGE_READ_RAW_SECTOR);
+        if (nrio_bus_fault || !nrio_browser_ecc) return;
+        int status = nrio_check_sector(nrio_read_buffer, nrio_spare + 16 * nrio_sector_in_page);
+        if (status < 3) {
+#ifdef ARM9
+            if (nrio_observer.count)
+                copy_observe(&nrio_observer,nrio_current_sector,
+                    nrio_nand_address+nrio_sector_in_page*512, status || attempt);
+#endif
+            if (status == 1) ++nrio_browser_corrected;
+            return;
+        }
+        // Repeat the NAND page selection, including its spare codes.
+        if (attempt < 2) {
+            nrio_page_operation(NRIO_PAGE_READ_SPARE);
+            if (nrio_bus_fault) return;
+        }
+    }
+    nrio_latch_bus_fault();
 }

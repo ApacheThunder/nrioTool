@@ -138,3 +138,26 @@ The recovery features were developed with assistance from AI language models. So
 
 - lifehackerhansol for improvements to file read logic.
 - SylverReZ for troubleshooting bugs.
+
+### Retrying interrupted browser copies
+
+When copying from the DSi SD to the mounted N-Card, paste the same files
+or folder into the same destination again. The browser keeps a .PRT data
+file and .RSM ownership record for transfers from 1 MiB through 2 GiB
+minus one byte. Leave both files together. The browser checks retained
+data against the source before reusing it. Folder paste skips files
+already present under their final names. Use individual Copy and Replace
+to recheck a specific existing file. A partial from an older build without
+a matching record cannot be resumed.
+
+Reads and writes use 32 KiB chunks with up to three retries. Large SD to
+cart copies sync at 1 MiB intervals. A separate verification pass compares
+the closed and reopened file against the source. A persistent mismatch
+can be rewritten after checking that the source is stable. Any repairs
+during verification trigger another read-only pass. A move keeps the
+source until publication succeeds.
+
+The browser checks spare ECC on the linked N-Card driver. Corrected reads
+do not scrub NAND or guarantee clean raw B7 access. A latched bus failure
+still stops the transfer. Remount before retrying. Run
+`sh tests/copy-retry.sh` for the host regressions.

@@ -16,6 +16,7 @@
 #include "cart/launch-check.h"
 #include "file-browser.h"
 #include "file-transfer.h"
+#include "../../nrio-driver/ftl/state.h"
 #include "save-export.h"
 #include "folder-copy.h"
 #include "folder-delete.h"
@@ -445,7 +446,8 @@ static bool progress(void *context, bool verify, uint64_t done, uint64_t total)
         consoleClear();
         printf("File %u of %u  %s\n\n%s\n", p->file, p->count,
                verify ? "Verifying" : "Copying", display(p->name, 30));
-        WorkspaceAt(8, 160);
+        // The legend supplies its own one-column margin on every row.
+        WorkspaceAt(0, 160);
         nrio_button_legend("B Stop batch", NULL);
     }
     if (!done || percent != p->last || (unsigned)verify != p->phase) {
@@ -457,9 +459,28 @@ static bool progress(void *context, bool verify, uint64_t done, uint64_t total)
         bar[n++] = ']';
         bar[n] = 0;
         MenuProgressQueue(88, bar);
+        WorkspaceAt(8, 112);
+        printf("Reused %lu KiB         ", (unsigned long)(nrio_transfer.resumed / 1024));
+        WorkspaceAt(8, 128);
+        printf("Retry %u   ECC %lu      ", nrio_transfer.retries,
+               (unsigned long)nrio_browser_corrected);
     }
     scanKeys();
     return !(keysHeld() & KEY_B);
+}
+
+static void transfer_failure(bool cancelled, const char *name)
+{
+    char detail[192];
+    snprintf(detail, sizeof(detail),
+             "%s\n%.30s\n%s at %lu KiB\nRetries %u   ECC %lu\n\n%s",
+             cancelled ? "Transfer stopped" : "Transfer failed", display(name,30),
+             nrio_transfer.phase ? nrio_transfer.phase : "Copy",
+             (unsigned long)(nrio_transfer.offset / 1024), nrio_transfer.retries,
+             (unsigned long)nrio_browser_corrected,
+             nrio_transfer.retained ? "Partial kept. Paste the same\nitem here again to resume."
+                                     : "Source kept.");
+    message(detail);
 }
 
 static void show_path(const char *path)
@@ -619,10 +640,13 @@ static bool paste(const struct volume *volumes, unsigned count, unsigned volume,
             replace = choice == REPLACE;
         } else if (errno != ENOENT) { ++failed; ++i; continue; }
         struct transfer_status status = {completed + skipped + failed + 1, total, 0, 0, name};
+        nrio_transfer = (struct nrio_transfer_info){0};
         if (!progress(&status, false, 0, 1)) { stopped = true; break; }
         enum nrio_file_result result = nrio_file_transfer(source, dest, clip->mode == CUTTING,
                                                          replace, progress, &status);
         MenuProgressCancel();
+        if (result == NRIO_FILE_FAILED || (result == NRIO_FILE_CANCELLED && nrio_transfer.retained))
+            transfer_failure(result == NRIO_FILE_CANCELLED, name);
         if (result == NRIO_FILE_CANCELLED) { stopped = true; break; }
         if (result == NRIO_FILE_OK || result == NRIO_FILE_SOURCE_KEPT || result == NRIO_FILE_OLD_KEPT) {
             if (result == NRIO_FILE_SOURCE_KEPT) {
@@ -657,6 +681,7 @@ static bool paste(const struct volume *volumes, unsigned count, unsigned volume,
              "%s\n\nCompleted: %u of %u\nSkipped:   %u\nFailed:    %u\nWarnings:  %u\nStill queued: %u",
              stopped ? "Transfer stopped" : "Transfer finished", completed, total,
              skipped, failed, warnings, clip->count);
+    if (nrio_indexed_chunks) snprintf(summary+strlen(summary),sizeof(summary)-strlen(summary),"\nB7 indexed %u chunks",nrio_indexed_chunks);
     transfer_summary(summary, done_names, completed);
     return true;
 }
@@ -671,7 +696,10 @@ static bool folder_poll(void *unused)
 static void folder_next_file(void *context, const char *name, unsigned index)
 {
     struct transfer_status *status = context;
-    status->name = name;
+    // The folder walk frees its path storage before the result dialog.
+    static char current[256];
+    snprintf(current,sizeof(current),"%s",name);
+    status->name = current;
     status->file = index;
 }
 
@@ -720,6 +748,7 @@ static bool paste_folder(const char *dir, const char *label, struct clipboard *c
     }
 
     struct transfer_status status = {0, stats.files, 0, 0, name};
+    nrio_transfer = (struct nrio_transfer_info){0};
     result = nrio_folder_copy(source, dest, &stats, folder_poll,
                               folder_next_file, folder_progress, &status);
     MenuProgressCancel();
@@ -727,11 +756,14 @@ static bool paste_folder(const char *dir, const char *label, struct clipboard *c
         message("Can't copy a folder onto\nitself or into its own tree.");
         return false;
     }
+    if (nrio_transfer.retained && result != NRIO_FOLDER_OK)
+        transfer_failure(result == NRIO_FOLDER_CANCELLED, status.name);
     char summary[128];
     snprintf(summary, sizeof(summary), "%s\n\nCopied:  %u\nSkipped: %u\nSource kept.",
              result == NRIO_FOLDER_OK ? "Folder copy finished." :
              result == NRIO_FOLDER_CANCELLED ? "Folder copy stopped." :
              "Folder copy failed.", stats.copied, stats.skipped);
+    if (nrio_indexed_chunks) snprintf(summary+strlen(summary),sizeof(summary)-strlen(summary),"\nB7 indexed %u chunks",nrio_indexed_chunks);
     if (result == NRIO_FOLDER_OK) clear_picks(clip);
     message(summary);
     return true;
@@ -740,6 +772,7 @@ static bool paste_folder(const char *dir, const char *label, struct clipboard *c
 static bool paste_items(const struct volume *volumes, unsigned count, unsigned vol,
                         const char *dir, struct clipboard *clip)
 {
+    nrio_indexed_chunks = 0;
     return clip->folder ? paste_folder(dir, volumes[vol].label, clip) :
                           paste(volumes, count, vol, dir, clip);
 }
@@ -1094,6 +1127,8 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
 
 void nrio_file_browser(bool sd, bool slot2, bool slot1_fat)
 {
+    nrio_browser_ecc = true;
+    nrio_browser_corrected = 0;
     SelectBotConsole();
     TopDebugOverlayBegin();
     struct volume volumes[3];
@@ -1111,5 +1146,6 @@ void nrio_file_browser(bool sd, bool slot2, bool slot1_fat)
     if (count) browse(volumes, count, cart_problem, &mounted_here);
     else message(cart_problem ? cart_problem : "No mounted storage.");
     if (mounted_here) nrioTool_unmount_setup_cart();
+    nrio_browser_ecc = false;
     TopDebugOverlayEnd();
 }

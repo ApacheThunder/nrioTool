@@ -11,6 +11,16 @@ enum nrio_file_result {
 typedef bool (*nrio_file_progress)(void *context, bool verifying,
                                   uint64_t complete, uint64_t total);
 
+// Synchronous browser operations expose progress without changing the callback ABI.
+struct nrio_transfer_info {
+    const char *phase;
+    uint64_t offset, resumed;
+    unsigned retries;
+    bool retained;
+};
+extern struct nrio_transfer_info nrio_transfer;
+extern unsigned nrio_indexed_chunks;
+
 bool nrio_file_valid_name(const char *name);
 enum nrio_file_result nrio_file_transfer(const char *source, const char *dest,
                                         bool move, bool replace,
