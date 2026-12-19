@@ -23,9 +23,10 @@ def stage(root):
     if output.exists():
         shutil.rmtree(output)
     shutil.copytree(source, output, ignore=lambda folder, names:
-                    {"GM9Nrio.nds"} if Path(folder) == source else set())
+                    {n for n in names if n.lower() in ("xulumenu.nds", "xulumenu.bin", "udisk-replacement.nds", "udisk-bridge.nds")
+                     or (Path(folder) == source and n == "GM9Nrio.nds")})
     (output / "GM9Nrio.z").write_bytes(packed)
-    for name in ("xulumenu.dsi", "xulumenu.nds"):
+    for name in ("xulumenu.dsi", "xmenu.dat"):
         shutil.copyfile(root / "XuluMenu" / name, output / name)
     print(f"GodMode9Nrio: {len(payload):,} → {len(packed):,} bytes")
 

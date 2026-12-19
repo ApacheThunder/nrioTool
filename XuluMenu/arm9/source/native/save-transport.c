@@ -76,6 +76,9 @@ bool xulu_sram_read(const struct xulu_sram_bus *bus, uint8_t *data)
     // A disconnected save interface can return a complete erased image.
     for (unsigned i = 0; i < XULU_STOCK_SRAM_BYTES; ++i)
         if (data[i] != 0xff) return true;
+#ifdef XULU_MENU
+    if (!isDSiMode()) return true;
+#endif
     return eeprom_ready();
 #else
     return true;

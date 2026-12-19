@@ -21,6 +21,7 @@
 ------------------------------------------------------------------*/
 #include <nds.h>
 #include <stdio.h>
+#include <errno.h>
 #include <fat.h>
 #include <sys/stat.h>
 #include <limits.h>
@@ -59,6 +60,7 @@ void InitGUI (bool recovery=false) {
     keysSetRepeat(19,3);
 }
 
+#ifndef XULU_BRIDGE
 static bool ConfirmTwlFallback() {
 	ui::clearConsole();
 	puts("DSi-only header detected.\n");
@@ -94,7 +96,11 @@ int FileBrowser() {
 		do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & (KEY_A | KEY_B));
 	}
 #endif
+#ifdef XULU_MENU
+	if (!(dsiMode ? xulu_finish_twl_save() : xulu_finish_pending_native_save())) {
+#else
 	if (dsiMode && !xulu_finish_twl_save()) {
+#endif
 		puts("Previous save writeback failed.\nPower off and retry.");
 		for (;;) swiWaitForVBlank();
 	}
@@ -153,6 +159,9 @@ int FileBrowser() {
 }
 
 
+#endif
+
+#ifndef XULU_MENU
 int RecoveryPrompt(bool mountFailed) {
 	InitGUI(true);
 	puts("Stock uDisk recovery");
@@ -169,7 +178,35 @@ int RecoveryPrompt(bool mountFailed) {
 	}
 }
 
+#endif
+
+#ifdef XULU_BRIDGE
+// Only our own file menu is a known homebrew target. Stock XMenu and
+// numbered slots require the mapper and save commands in stock uDisk.
+enum class FileMenu { Missing, Stock, Xulu, Invalid };
+static FileMenu identifyMenu() {
+	struct stat st;
+	if (stat("/xmenu.dat",&st)) return errno==ENOENT ? FileMenu::Missing : FileMenu::Invalid;
+	if (!S_ISREG(st.st_mode) || st.st_size<0x214) return FileMenu::Invalid;
+	FILE *file=fopen("/xmenu.dat","rb");
+	if (!file) return FileMenu::Invalid;
+	uint32_t header[0x214/4];
+	bool read=fread(header,1,sizeof(header),file)==sizeof(header);
+	if (fclose(file) || !read) return FileMenu::Invalid;
+	if (memcmp(header,"XULUMENU",8)) return FileMenu::Stock;
+	if (memcmp(header+3,"XUFM01\2",7) || header[0x210/4]!=(uint32_t)st.st_size)
+		return FileMenu::Invalid;
+	for (int i : {0x20,0x30,0x1c0,0x1d0}) {
+		const uint32_t *section=header+i/4;
+		if (section[0]<0x4000 || section[0]>=header[0x210/4] || !section[3] ||
+		    section[3]>header[0x210/4]-section[0]) return FileMenu::Invalid;
+	}
+	return FileMenu::Xulu;
+}
+#endif
+
 int main(void) {
+#ifndef XULU_BRIDGE
 	// The DSi entry mounts the N-Card directly through the linked driver.
 	if (isDSiMode()) {
 		if (xulu_mount_twl_cart()) {
@@ -181,6 +218,17 @@ int main(void) {
 		puts("Power off to exit.");
 		for (;;) swiWaitForVBlank();
 	}
+#endif
+#ifdef XULU_MENU
+	// We are already the selected file. Never dispatch back to uDisk.
+	if (xulu_stock_browser_init() && fatInitDefault()) {
+		browser::readState();
+		return FileBrowser();
+	}
+	InitGUI(true);
+	puts("N-Card setup failed.");
+	for (;;) swiWaitForVBlank();
+#else
 	// Keep the recovery and Slot-2 paths ahead of the filesystem.
 	scanKeys();
 	u32 KeysHeld = keysHeld();
@@ -197,6 +245,35 @@ int main(void) {
 	const bool ready=xulu_stock_browser_init();
 	if (!fatInitDefault()) return RecoveryPrompt(true);
 	browser::readState();
+#ifdef XULU_BRIDGE
+	const bool bypass=KeysHeld & KEY_B;
+	const char *target=nullptr;
+	bool stock=false;
+	if (!bypass) {
+		if (!access("/boot.nds", F_OK)) target="/boot.nds";
+		else if (!access("/udisk.nds", F_OK)) target="/udisk.nds";
+		else stock=!access("/autorun1.nds", F_OK) || !access("/autorun2.nds", F_OK) ||
+			!access("/autorun3.nds", F_OK);
+	}
+	bool fileMenu=false;
+	if (!target && !stock) {
+		const FileMenu menu=identifyMenu();
+		fileMenu=menu==FileMenu::Xulu;
+		if (fileMenu) target="/xmenu.dat";
+		stock=!bypass && menu==FileMenu::Stock && browser::prefs.value[browser::AutoXMenu];
+	}
+	InitGUI(true);
+	if (!target && !stock) puts("Check xmenu.dat or Auto XMenu.");
+	// The new menu commits the pending save itself on both DS and DSi.
+	else if (!ready || (!fileMenu && !xulu_finish_pending_native_save())) puts("Save or cart check failed.");
+	else {
+		if (target) runNdsFile(target,0,NULL);
+		else runSRLbinary(0);
+		puts("Could not start menu.");
+	}
+	puts("L+R at boot for recovery.");
+	for (;;) swiWaitForVBlank();
+#else
 	if (!(KeysHeld & KEY_B)) {
 		const char *overridePath = !access("/boot.nds", F_OK) ? "/boot.nds" :
 			!access("/udisk.nds", F_OK) ? "/udisk.nds" : nullptr;
@@ -216,5 +293,6 @@ int main(void) {
 		}
 	}
 	return FileBrowser();
+#endif
+#endif
 }
-

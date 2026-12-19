@@ -53,7 +53,7 @@ data:
 
 .PHONY: xulu-menu
 xulu-menu:
-	$(MAKE) -C XuluMenu all dsi
+	$(MAKE) -C XuluMenu dsi xmenu.dat
 
 bundle: xulu-menu
 	python3 embed_bundle.py "$(CURDIR)"

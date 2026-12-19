@@ -1099,15 +1099,16 @@ static void RunColdRecovery() {
 }
 
 void RunXuluSettings();
+void InstallXuluMenu();
 
 enum class MenuAction {
 	Back, CartChanged,
 	Utility, Dldi, FileBrowser,
 	DumpMain, DumpStage2, DumpUdisk, DumpFireline, DumpBanner, DumpCartRom, Dumps, QuickNandDump, FullNandDump, UdiskMapDump,
-	BootCart, XuluSettings, InstallRetailXulu, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
+	BootCart, InstallFileMenu, XuluSettings, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
 	CheckCart, ColdRecovery, ExportRecovery, ExportSupport, CompareC1, SaveBlock0, Advanced, BuildUpdate,
 	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, RepairBootPadding, ReplaceSafeMode, ConvertDirectBoot, PreviewConversion, UndoConversion, RepairUdisk, UdiskSetup, QuickFormat, FullFormat, Format32kTest,
-	InstallUdisk, InstallCustomUdisk, InstallXulu, SetupStockMenu, CopyXMenu, RemoveUpdater,
+	InstallUdisk, InstallCustomUdisk, SetupStockMenu, CopyXMenu, RemoveUpdater,
 	DumpFatSector, RestoreFatSector, DumpFatImage, FormatHelp,
 };
 
@@ -1326,8 +1327,6 @@ static void RunUdiskSetupMenu(const char *backupRoot) {
 		{MenuAction::FullFormat, "Full Format N-Card", canFormat},
 		{MenuAction::Format32kTest, "Format 32 KiB (experimental)", canFormat},
 		{MenuAction::FormatHelp, "Format unavailable", !canFormat},
-		{MenuAction::InstallRetailXulu, "Install retail XuluMenu", backupRoot && sdMounted && nitroFSMounted},
-		{MenuAction::InstallXulu, "Install xulumenu.bin"},
 		{MenuAction::InstallUdisk, "Install stock uDisk 1.45"},
 		{MenuAction::RepairUdisk, "Repair stock uDisk", backupRoot != nullptr},
 		{MenuAction::InstallCustomUdisk, "Install custom uDisk", backupRoot != nullptr},
@@ -1348,9 +1347,7 @@ static void RunUdiskSetupMenu(const char *backupRoot) {
 				break;
 			case MenuAction::InstallUdisk: nrioTool_sd_recovery(8, backupRoot); break;
 			case MenuAction::RepairUdisk: nrioTool_sd_recovery(7, backupRoot); break;
-			case MenuAction::InstallRetailXulu: nrioTool_sd_recovery(18, backupRoot); break;
 			case MenuAction::InstallCustomUdisk: nrioTool_sd_recovery(11, backupRoot); break;
-			case MenuAction::InstallXulu: nrioTool_sd_recovery(10, backupRoot); break;
 			case MenuAction::SetupStockMenu: nrioTool_udisk_setup(NRIO_UDISK_STOCK_MENU, backupRoot); break;
 			case MenuAction::CopyXMenu: nrioTool_udisk_setup(NRIO_UDISK_COPY_MENU, backupRoot); break;
 			case MenuAction::RemoveUpdater: nrioTool_udisk_setup(NRIO_UDISK_REMOVE_UPDATER, backupRoot); break;
@@ -1455,6 +1452,7 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 			{MenuAction::ExportRecovery, "Export recovery bundle", recoveryAvailable && !foreign},
 			{MenuAction::Diagnostics, "Advanced diagnostics", !foreign && (recoveryAvailable || dsiToolsAvailable)},
 			{MenuAction::BootCart, "Open XuluMenu file browser", dsiToolsAvailable && nrio_slot1_allowed()},
+			{MenuAction::InstallFileMenu, "Install XuluMenu (file)", dsiToolsAvailable && sdMounted && nitroFSMounted && nrio_slot1_allowed()},
 			{MenuAction::XuluSettings, "XuluMenu settings", dsiToolsAvailable && nrio_slot1_allowed()},
 			{MenuAction::BootGm9, "Boot GodMode9Nrio", dsiToolsAvailable},
 			{MenuAction::BuildUpdate, "Build Update File", !recoveryOnly || foreign},
@@ -1491,6 +1489,7 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 				}
 				break;
 			case MenuAction::BootCart: DoCartBoot(); break;
+			case MenuAction::InstallFileMenu: InstallXuluMenu(); break;
 			case MenuAction::XuluSettings: RunXuluSettings(); break;
 			case MenuAction::Diagnostics: RunDiagnosticsMenu(startupRecoveryRoot); break;
 			case MenuAction::BootGm9: SetSCFG(); DoGM9iBoot(); break;

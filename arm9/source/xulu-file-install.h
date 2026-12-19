@@ -1,0 +1,152 @@
+#pragma once
+#include "xulu-config.h"
+#include "common/assets/bundle-assets.h"
+extern "C" {
+#include "udisk/menu/udisk-setup-io.h"
+uint32_t nrio_update_crc32(uint32_t, const uint8_t *, size_t);
+}
+
+// Filesystem operations only. Never call the NAND installer or format paths.
+namespace filemenu {
+constexpr const char *live="cart:/xmenu.dat", *backup="cart:/DSYSTEM/XMENU.BAK";
+constexpr const char *source="nitro:/xmenu.dat", *staged="cart:/XULU.NEW";
+constexpr const char *previous="cart:/XULU.OLD", *sdBackup="sd:/nrioFiles/XMENU.BAK";
+constexpr const char *testBoot="cart:/boot.nds", *parked="cart:/XULU.BOT";
+constexpr size_t limit=0x200000;
+
+inline int present(const char *path) {
+    struct stat st;
+    if (stat(path,&st)) return errno==ENOENT ? 0 : -1;
+    return S_ISREG(st.st_mode) ? 1 : -1;
+}
+inline bool same(nrio_file_id a,nrio_file_id b) {
+    return a.bytes==b.bytes && a.crc==b.crc;
+}
+inline bool directory(const char *path) {
+    if (!mkdir(path,0777)) return true;
+    struct stat st;
+    return errno==EEXIST && !stat(path,&st) && S_ISDIR(st.st_mode);
+}
+
+// Match the three resources required by bank_try_patch, even on a
+// differently skinned stock menu. Never treat an arbitrary .dat as stock.
+inline bool stock(const char *path) {
+    static const struct Part { long offset; size_t bytes; uint32_t crc; } parts[]={
+        {0x4559c,0x314,0x39f3fd0c}, {0x88e50,0x1f4,0xa6926f0e}, {0x891d8,0x1960,0x8c36de51}
+    };
+    FILE *f=fopen(path,"rb");
+    if (!f) return false;
+    uint8_t buf[256];
+    // Reject XuluMenu before checking resources, even if a future build
+    // happens to include identical stock data at those offsets.
+    if (fread(buf,1,16,f)!=16 || !memcmp(buf,"XULUMENU",8) ||
+        !memcmp(buf+12,"XUFM",4) || !memcmp(buf+12,"XUTW",4)) {
+        fclose(f);
+        return false;
+    }
+    bool ok=true;
+    for (const auto &part:parts) {
+        if (fseek(f,part.offset,SEEK_SET)) { ok=false; break; }
+        uint32_t crc=UINT32_MAX;
+        for (size_t left=part.bytes;left;) {
+            size_t n=left<sizeof(buf)?left:sizeof(buf);
+            if (fread(buf,1,n,f)!=n) { ok=false; break; }
+            crc=nrio_update_crc32(crc,buf,n);
+            left-=n;
+        }
+        if (!ok || (crc^UINT32_MAX)!=part.crc) { ok=false; break; }
+    }
+    return !fclose(f) && ok;
+}
+inline bool xulu(const char *path,size_t bytes) {
+    FILE *f=fopen(path,"rb");
+    if (!f) return false;
+    uint32_t h[0x214/4];
+    bool ok=fread(h,1,sizeof(h),f)==sizeof(h);
+    if (fclose(f) || !ok || memcmp(h,"XULUMENU\0\0\0\0XUFM01\2",19) || h[0x210/4]!=bytes)
+        return false;
+    const unsigned fields[]={0x20,0x30,0x1c0,0x1d0};
+    size_t end=0x4000;
+    for (unsigned offset:fields) {
+        auto part=h+offset/4;
+        if (part[0]<end || part[0]>=bytes || !part[3] || part[3]>bytes-part[0]) return false;
+        end=part[0]+part[3];
+    }
+    return true;
+}
+inline bool bundled(void *,FILE *out) { return nrio_asset_stream(NRIO_ASSET_XMENU,out); }
+
+inline const char *install(nrio_file_id menu) {
+    static XuluConfig config{};
+    if (!nrio_file_matches(source,menu) || !xulu(source,menu.bytes)) return "Bundled menu check failed.";
+    const int exists=present(live);
+    nrio_file_id old={}, original={};
+    if (exists<0 || (exists && !nrio_file_identify(live,limit,&old)))
+        return "Cannot read menu files.";
+    // A repeat selection ends here, before any backup, directory, setting
+    // or override changes. Check the card every time, including after swaps.
+    if (exists && same(old,menu)) return "XuluMenu already installed.";
+    const bool updating=exists && xulu(live,old.bytes);
+    const bool fromStock=exists && !updating && stock(live);
+    if (exists && !updating && !fromStock) return "Unknown xmenu.dat kept.";
+    const int saved=present(backup);
+    if (saved<0) return "Cannot read XMENU.BAK.";
+    if (updating && !saved) return "Update needs stock XMENU.BAK.";
+    if (!config.load()) return "Check XULU.INI or XULU.CBK.";
+    if (saved) {
+        if (!nrio_file_identify(backup,limit,&original) || !stock(backup))
+            return "Invalid XMENU.BAK kept.";
+        if (fromStock && !same(original,old)) return "Different XMENU.BAK kept.";
+    } else if (fromStock) original=old;
+    else if (!nrio_asset_info(NRIO_ASSET_XMENU,&original.bytes,&original.crc))
+        return "No stock resources available.";
+
+    if (!directory("cart:/DSYSTEM") || !directory("sd:/nrioFiles")) return "Check DSYSTEM and SD space.";
+    puts("Verifying stock backups...");
+    if (!saved) {
+        auto result=fromStock ?
+            nrio_copy_new_file(live,backup,"cart:/DSYSTEM/XMB.TMP",original) :
+            nrio_write_new_file(backup,"cart:/DSYSTEM/XMB.TMP",original,bundled,nullptr);
+        if (result!=NRIO_FILE_OK || !nrio_file_matches(backup,original) || !stock(backup))
+            return "Stock backup failed.";
+    }
+    if (!present(sdBackup) &&
+        nrio_copy_new_file(backup,sdBackup,"sd:/nrioFiles/XMB.TMP",original)!=NRIO_FILE_OK)
+        return "SD backup failed.";
+    if (!nrio_file_matches(sdBackup,original)) return "Check SD nrioFiles/XMENU.BAK.";
+
+    puts("Preparing xmenu.dat...");
+    // Resume a verified staged image after an interrupted rename.
+    if (exists && present(previous)!=0) return "Check XULU.OLD on cart.";
+    if (!present(staged) &&
+        nrio_copy_new_file(source,staged,"cart:/XULU.TMP",menu)!=NRIO_FILE_OK)
+        return "Menu staging failed.";
+    if (!nrio_file_matches(staged,menu)) return "Check XULU.NEW on cart.";
+    if (exists && (!nrio_file_matches(live,old) || rename(live,previous)))
+        return "Cannot preserve old menu.";
+    if (present(live)!=0 || rename(staged,live)) {
+        if (exists && (present(live)!=0 || rename(previous,live))) return "Recover cart:/XULU.OLD.";
+        return "Could not publish menu.";
+    }
+    if (!nrio_file_matches(live,menu)) {
+        if (rename(live,staged) || (exists && rename(previous,live))) return "Check XULU.OLD and XULU.NEW.";
+        return "Menu verification failed.";
+    }
+    if (exists && (!nrio_file_matches(previous,old) || unlink(previous)))
+        return "Installed. Check XULU.OLD.";
+    if (!config.prefs.value[browser::AutoXMenu]) {
+        config.prefs.value[browser::AutoXMenu]=1;
+        if (config.save()) return "Installed. Enable Auto XMenu.";
+    }
+    // Only park a byte-matched test launcher. Preserve all unrelated overrides.
+    if (present(testBoot) && nrio_file_matches(testBoot,menu) && !present(parked)) {
+        if (rename(testBoot,parked)) return "Installed. Check boot.nds.";
+    }
+    const char *overrides[]={testBoot,"cart:/udisk.nds","cart:/autorun1.nds","cart:/autorun2.nds","cart:/autorun3.nds"};
+    for (auto path:overrides) if (present(path)) {
+        printf("Higher priority: %s\n",path+6);
+        return "Menu installed. Override kept.";
+    }
+    return "XuluMenu installed and verified.";
+}
+}

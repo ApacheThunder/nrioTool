@@ -1,6 +1,7 @@
 // Stock XMenu's selector-4 patch layout, with all offsets checked before use.
 // The two payloads are read from the user's own stock menu at launch time.
 #include "banked.h"
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -401,14 +402,25 @@ enum bank_patch_result bank_try_patch(uint8_t image[BANK_BYTES], const struct ba
     uint8_t *resources = malloc(0x314 + SHIM_SIZE);
     if (!resources)
         return BANK_PATCH_ERROR;
+#if defined(XULU_MENU) || defined(XULU_STANDALONE_TWL)
+    // Prefer the preserved original. For a side-by-side test the root
+    // may still contain stock XMenu. Both paths require all three CRCs.
+    FILE *f = fopen("fat:/DSYSTEM/XMENU.BAK", "rb");
+    if (!f && errno==ENOENT) f=fopen("fat:/xmenu.dat","rb");
+#else
     FILE *f = fopen("fat:/xmenu.dat", "rb");
+#endif
     bool ok = f && stock(f, PATTERNS, resources, 0x314, 0x39f3fd0c) &&
               stock(f, 0x88c50, resources + 0x314, SHIM_SIZE, 0xa6926f0e) &&
               stock(f, 0x88fd8, image + 0x200, WORKER_SIZE, 0x8c36de51);
     if (f && fclose(f))
         ok = false;
     if (!ok)
+#if defined(XULU_MENU) || defined(XULU_STANDALONE_TWL)
+        puts("Need stock DSYSTEM/XMENU.BAK.");
+#else
         puts("Need stock xmenu.dat.");
+#endif
     if (ok) {
         // Only the stock reference checker models XMenu's IRQ forwarder.
         // Our loader needs the game's native interrupt vector.

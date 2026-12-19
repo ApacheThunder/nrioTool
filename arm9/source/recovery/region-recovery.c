@@ -328,13 +328,11 @@ static void report_boot_tail_hint(void)
     }
 }
 
-enum { XULU_CHUNKS = 8, XULU_BYTES = XULU_CHUNKS * UDISK_ALLOCATION_BYTES,
-       TAGGED_CHUNK = UDISK_ALLOCATION_BYTES / SECTOR * UDISK_PACKED_SECTOR_BYTES };
+enum { MAX_CUSTOM_CHUNKS = 8, MAX_CUSTOM_BYTES = MAX_CUSTOM_CHUNKS * UDISK_ALLOCATION_BYTES };
 
 struct hidden_payload {
     FILE *file;
-    uint8_t *tagged;
-    uint32_t chunks[XULU_CHUNKS];
+    uint32_t chunks[MAX_CUSTOM_CHUNKS];
     uint32_t raw_bytes;
     // Only set by the custom installer, which queues table patches last.
     uint32_t payload_sectors;
@@ -350,35 +348,16 @@ static const char *region_block_label(const struct hidden_payload *source, uint3
     return patch < source->payload_sectors ? "uDisk payload" : source->table_label;
 }
 
-static bool read_xulu_chunk(const struct hidden_payload *source, uint32_t i, uint8_t *buffer)
+static bool read_custom_chunk(const struct hidden_payload *source, uint32_t i, uint8_t *buffer)
 {
-    if (i >= XULU_CHUNKS) return false;
-    if (source->raw_bytes) {
-        uint32_t offset = i * UDISK_ALLOCATION_BYTES;
-        if (offset >= source->raw_bytes) {
-            memset(buffer, 0xff, UDISK_ALLOCATION_BYTES);
-            return true;
-        }
-        if (fseek(source->file, offset, SEEK_SET)) return false;
-        uint32_t bytes = source->raw_bytes - offset;
-        if (bytes > UDISK_ALLOCATION_BYTES) bytes = UDISK_ALLOCATION_BYTES;
-        memset(buffer, 0xff, UDISK_ALLOCATION_BYTES);
-        return fread(buffer, 1, bytes, source->file) == bytes;
-    }
-    if (fseek(source->file, i * TAGGED_CHUNK, SEEK_SET) ||
-        fread(source->tagged, 1, TAGGED_CHUNK, source->file) != TAGGED_CHUNK) return false;
-
-    /* The official payload uses MKR delimiters, not calculated ECC. The
-       last record has a separate end marker. The release CRC covers data. */
-    for (unsigned sector = 0; sector < UDISK_ALLOCATION_BYTES / SECTOR; ++sector) {
-        const uint8_t *record = source->tagged + sector * UDISK_PACKED_SECTOR_BYTES;
-        const bool last = i == XULU_CHUNKS - 1 &&
-                          sector == UDISK_ALLOCATION_BYTES / SECTOR - 1;
-        static const uint8_t end[] = {0xff, 0xff, 0};
-        if (memcmp(record + SECTOR, last ? end : (const uint8_t *)"MKR", 3)) return false;
-        memcpy(buffer + sector * SECTOR, record, SECTOR);
-    }
-    return true;
+    if (!source->raw_bytes || i >= MAX_CUSTOM_CHUNKS) return false;
+    uint32_t offset = i * UDISK_ALLOCATION_BYTES;
+    memset(buffer, 0xff, UDISK_ALLOCATION_BYTES);
+    if (offset >= source->raw_bytes) return true;
+    if (fseek(source->file, offset, SEEK_SET)) return false;
+    uint32_t bytes = source->raw_bytes - offset;
+    if (bytes > UDISK_ALLOCATION_BYTES) bytes = UDISK_ALLOCATION_BYTES;
+    return fread(buffer, 1, bytes, source->file) == bytes;
 }
 
 static bool load_bios_block(uint32_t lba, uint32_t sectors, uint8_t *buffer,
@@ -391,7 +370,7 @@ static bool load_bios_block(uint32_t lba, uint32_t sectors, uint8_t *buffer,
     uint32_t chunk = (address - UDISK_PAYLOAD_NAND_OFFSET) / UDISK_ALLOCATION_BYTES;
     for (uint32_t offset = 0; offset < sectors * SECTOR; offset += UDISK_ALLOCATION_BYTES, ++chunk) {
         if (xulu) {
-            if (!read_xulu_chunk(xulu, chunk, buffer + offset) ||
+            if (!read_custom_chunk(xulu, chunk, buffer + offset) ||
                 (nrio_update_crc32(UINT32_MAX, buffer + offset, UDISK_ALLOCATION_BYTES) ^ UINT32_MAX)
                     != xulu->chunks[chunk]) return false;
         } else if (chunk >= NRIO_ASSET_UDISK_CHUNKS ||
@@ -449,7 +428,7 @@ static bool check_custom_tail(const struct hidden_payload *source, uint32_t bloc
                         same_udisk_main(old, reference, first, last))
                         match = "stock uDisk";
                     else if (source->previous && rom_offset < source->previous->raw_bytes &&
-                             read_xulu_chunk(source->previous, chunk, reference) &&
+                             read_custom_chunk(source->previous, chunk, reference) &&
                              same_udisk_main(old, reference, first, last))
                         match = "previous uDisk";
                     free(reference);
@@ -1893,127 +1872,10 @@ bool nrio_convert_direct_boot(const char *root, const struct nrio_raw_info *info
     return ok;
 }
 
-void nrio_install_hidden_xulu(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot)
-{
-    static const char title[] = "Install XuluMenu to NAND";
-    if (!root) {
-        puts("Independent storage required.\nUsed for payload and backup.");
-        return;
-    }
-    struct nrio_boot_rom primary = nrio_inspect_boot(NRIO_RAW_PRIMARY_TABLE, info->sectors);
-    if (primary.kind != NRIO_BOOT_PATCHED && (primary.kind != NRIO_BOOT_STOCK || isDSiMode())) {
-        puts("Need a verified safe-mode route.\nPatch safe mode on DSi first.");
-        return;
-    }
-    if (!primary.size || primary.size >= NRIO_RAW_SECONDARY_TABLE) return;
-    for (uint32_t at = 0; at < primary.size; at += MAP_BYTES) {
-        uint32_t address;
-        if (!read_mapping(NRIO_RAW_PRIMARY_TABLE, at, &address) ||
-            address < 0x18000 || address > NRIO_RAW_SECONDARY_TABLE - MAP_BYTES ||
-            !full_map_entry(address, info->sectors)) {
-            puts("Safe-mode map leaves its region.\nNo changes made.");
-            return;
-        }
-    }
-
-    const uint32_t pages = nrio_recovery_pages_per_block();
-    if ((pages != 64 && pages != 128) || info->sectors < (0x180000 / SECTOR)) return;
-    const uint32_t block_sectors = pages * PAGE / SECTOR;
-    const uint32_t payload_sectors = XULU_BYTES / SECTOR, map_sectors = UDISK_ALLOCATION_BYTES / SECTOR;
-    struct hidden_payload xulu = {0};
-    uint8_t *source_table = malloc(NRIO_RAW_TABLE_BYTES), *map = malloc(UDISK_ALLOCATION_BYTES);
-    uint8_t *payload = malloc(block_sectors * SECTOR);
-    struct nrio_sector_patch *patches = malloc((payload_sectors + map_sectors) * sizeof(*patches));
-    xulu.tagged = malloc(TAGGED_CHUNK);
-    if (!source_table || !map || !payload || !patches || !xulu.tagged) {
-        puts("Not enough RAM for install.");
-        goto done;
-    }
-    if (!nrio_recovery_read(NRIO_RAW_SECONDARY_TABLE / SECTOR,
-                             NRIO_RAW_TABLE_BYTES / SECTOR, source_table)) goto done;
-    const struct boot_payload_range *existing = bypass_source_payload(info, source_table, false);
-    if (existing == &xulu_releases[2]) {
-        puts("XuluMenu 1.4.1 is already on NAND.");
-        goto done;
-    }
-    if (existing != &stock_payload) {
-        puts("Need verified stock uDisk 1.45.\nNo changes made.");
-        goto done;
-    }
-    struct verified_source source = {.table = source_table, .payload = &stock_payload};
-    uint32_t allocations[UDISK_ALLOCATION_COUNT];
-    for (unsigned i = 0; i < UDISK_ALLOCATION_COUNT; ++i)
-        allocations[i] = i < NRIO_ASSET_UDISK_CHUNKS
-                         ? UDISK_PAYLOAD_NAND_OFFSET + i * UDISK_ALLOCATION_BYTES : UINT32_MAX;
-    udisk_build_secondary_chunk(allocations, map);
-    if (memcmp(source_table, map, NRIO_RAW_TABLE_BYTES)) {
-        puts("Stock map is not contiguous.\nNo changes made.");
-        goto done;
-    }
-    uint8_t sector[SECTOR];
-    for (uint32_t at = NRIO_RAW_TABLE_BYTES; at < UDISK_ALLOCATION_BYTES; at += SECTOR) {
-        if (!nrio_recovery_read((NRIO_RAW_SECONDARY_TABLE + at) / SECTOR, 1, sector) ||
-            (!blank(sector, SECTOR) && memcmp(sector, map + at, SECTOR))) {
-            puts("Unexpected secondary map data.\nNo changes made.");
-            goto done;
-        }
-    }
-    for (uint32_t lba = (UDISK_PAYLOAD_NAND_OFFSET + UDISK_BYTES) / SECTOR;
-         lba < (UDISK_PAYLOAD_NAND_OFFSET + XULU_BYTES) / SECTOR; lba += block_sectors) {
-        if (!nrio_recovery_read_snapshot(lba, snapshot, info->workspace_bytes) ||
-            !blank(snapshot, info->workspace_bytes)) {
-            puts("Extra XuluMenu blocks not blank.\nNo changes made.");
-            goto done;
-        }
-    }
-
-    char path[64];
-    snprintf(path, sizeof(path), "%s/xulumenu.bin", root);
-    xulu.file = fopen(path, "rb");
-    if (!xulu.file || fseek(xulu.file, 0, SEEK_END) || ftell(xulu.file) != XULU_CHUNKS * TAGGED_CHUNK) {
-        puts("Need normal XuluMenu 1.4.1\nxulumenu.bin in nrioFiles.");
-        goto done;
-    }
-    uint32_t crc = UINT32_MAX;
-    for (unsigned i = 0; i < XULU_CHUNKS; ++i) {
-        if (!read_xulu_chunk(&xulu, i, payload)) {
-            puts("XuluMenu payload tags invalid.");
-            goto done;
-        }
-        crc = nrio_update_crc32(crc, payload, UDISK_ALLOCATION_BYTES);
-        xulu.chunks[i] = nrio_update_crc32(UINT32_MAX, payload, UDISK_ALLOCATION_BYTES) ^ UINT32_MAX;
-    }
-    if ((crc ^ UINT32_MAX) != 0x614e2042) {
-        puts("Wrong XuluMenu release data.\nNo changes made.");
-        goto done;
-    }
-
-    for (unsigned i = NRIO_ASSET_UDISK_CHUNKS; i < XULU_CHUNKS; ++i)
-        allocations[i] = UDISK_PAYLOAD_NAND_OFFSET + i * UDISK_ALLOCATION_BYTES;
-    udisk_build_secondary_chunk(allocations, map);
-    for (uint32_t i = 0; i < payload_sectors; ++i)
-        patches[i] = (struct nrio_sector_patch){UDISK_PAYLOAD_NAND_OFFSET / SECTOR + i,
-                                               payload + i % block_sectors * SECTOR, NULL};
-    for (uint32_t i = 0; i < map_sectors; ++i)
-        patches[payload_sectors + i] = (struct nrio_sector_patch){NRIO_RAW_SECONDARY_TABLE / SECTOR + i,
-                                                                 map + i * SECTOR, NULL};
-    run_plan(root, info, snapshot, patches, payload_sectors + map_sectors,
-             title, false, payload, &source, &xulu, NULL, PLAN_WRITE);
-
-done:
-    if (xulu.file) fclose(xulu.file);
-    free(xulu.tagged);
-    free(patches);
-    free(payload);
-    free(map);
-    free(source_table);
-}
-
 /* A raw compact SRL, not a normal .nds or an updater with sector tags. */
-static void install_compact_udisk(const char *root, const struct nrio_raw_info *info,
-                                  uint8_t *snapshot, bool bundled)
+void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot)
 {
-    const char *title = bundled ? "Install retail XuluMenu" : "Install custom uDisk";
+    const char *title = "Install custom uDisk";
     if (!root) {
         puts("Need independent storage\nfor the ROM and backup.");
         return;
@@ -2048,7 +1910,7 @@ static void install_compact_udisk(const char *root, const struct nrio_raw_info *
     }
     uint32_t old_chunks = 0;
     if (replace_runtime) {
-        if (!current.size || current.size > XULU_BYTES) return;
+        if (!current.size || current.size > MAX_CUSTOM_BYTES) return;
         old_chunks = (current.size + MAP_BYTES - 1) / MAP_BYTES;
         for (uint32_t i = 0; i < old_chunks; ++i) {
             uint32_t address;
@@ -2072,7 +1934,7 @@ static void install_compact_udisk(const char *root, const struct nrio_raw_info *
             ++old_chunks;
         }
     } else if (!seed_secondary && !map_disjoint(map_address, current, info->sectors,
-                              UDISK_PAYLOAD_NAND_OFFSET, UDISK_PAYLOAD_NAND_OFFSET + XULU_BYTES)) {
+                              UDISK_PAYLOAD_NAND_OFFSET, UDISK_PAYLOAD_NAND_OFFSET + MAX_CUSTOM_BYTES)) {
         puts("Current ROM overlaps uDisk area.");
         return;
     }
@@ -2082,28 +1944,19 @@ static void install_compact_udisk(const char *root, const struct nrio_raw_info *
     uint8_t *before = malloc(UDISK_ALLOCATION_BYTES);
     struct nrio_sector_patch *patches = NULL;
     char path[64];
-    struct nrio_xulu_manifest manifest = {0};
-    if (bundled) {
-        if (!nrio_asset_expand(NRIO_ASSET_XULU_MANIFEST, &manifest, sizeof(manifest))) {
-            puts("Invalid XuluMenu manifest.");
-            goto done;
-        }
-        input.file = fopen("nitro:/xulumenu.nds", "rb");
-    } else {
-        snprintf(path, sizeof(path), "%s/udisk-replacement.nds", root);
-        input.file = fopen(path, "rb");
-    }
+    snprintf(path, sizeof(path), "%s/udisk-replacement.nds", root);
+    input.file = fopen(path, "rb");
     if (!buffer || !map || !before || !input.file || fseek(input.file, 0, SEEK_END)) {
-        puts(bundled ? "Cannot load bundled XuluMenu." : "Need udisk-replacement.nds\nin nrioFiles and free RAM.");
+        puts("Need udisk-replacement.nds\nin nrioFiles and free RAM.");
         goto done;
     }
     long length = ftell(input.file);
-    if (length < SECTOR || length > XULU_BYTES) {
+    if (length < SECTOR || length > MAX_CUSTOM_BYTES) {
         puts("Custom ROM size is invalid.");
         goto done;
     }
     input.raw_bytes = (uint32_t)length;
-    if (!read_xulu_chunk(&input, 0, buffer)) goto done;
+    if (!read_custom_chunk(&input, 0, buffer)) goto done;
     uint32_t used = word(buffer + 0x80);
     if (used != input.raw_bytes || !replacement_header(buffer, used)) {
         puts("Need a compact ROM whose file\nsize matches its header.");
@@ -2116,7 +1969,7 @@ static void install_compact_udisk(const char *root, const struct nrio_raw_info *
     uint32_t payload_sectors = chunks * UDISK_ALLOCATION_BYTES / SECTOR;
     // Up to 1 MiB of payload needs 64 entries plus the terminator. Keep
     // the rest of an existing secondary table, including its footer.
-    _Static_assert((XULU_BYTES / MAP_BYTES + 1) * sizeof(uint32_t) <= SECTOR,
+    _Static_assert((MAX_CUSTOM_BYTES / MAP_BYTES + 1) * sizeof(uint32_t) <= SECTOR,
                    "Custom uDisk entries and terminator must fit the first sector");
     const uint32_t map_sectors = direct && !replace_runtime ? NRIO_RAW_TABLE_BYTES / SECTOR
                                : seed_secondary ? UDISK_ALLOCATION_BYTES / SECTOR : 1;
@@ -2146,28 +1999,18 @@ static void install_compact_udisk(const char *root, const struct nrio_raw_info *
         previous.file = fopen(path, "rb");
         if (previous.file && !fseek(previous.file, 0, SEEK_END)) {
             const long previous_size = ftell(previous.file);
-            if (previous_size >= SECTOR && previous_size <= XULU_BYTES) {
+            if (previous_size >= SECTOR && previous_size <= MAX_CUSTOM_BYTES) {
                 previous.raw_bytes = (uint32_t)previous_size;
-                if (read_xulu_chunk(&previous, 0, buffer) &&
+                if (read_custom_chunk(&previous, 0, buffer) &&
                     word(buffer + 0x80) == previous.raw_bytes &&
                     replacement_header(buffer, previous.raw_bytes))
                     input.previous = &previous;
             }
         }
     }
-    uint32_t crc = UINT32_MAX;
     for (uint32_t i = 0; i < chunks; ++i) {
-        if (!read_xulu_chunk(&input, i, buffer)) goto done;
-        if (bundled) {
-            uint32_t n = input.raw_bytes - i * UDISK_ALLOCATION_BYTES;
-            if (n > UDISK_ALLOCATION_BYTES) n = UDISK_ALLOCATION_BYTES;
-            crc = nrio_update_crc32(crc, buffer, n);
-        }
+        if (!read_custom_chunk(&input, i, buffer)) goto done;
         input.chunks[i] = nrio_update_crc32(UINT32_MAX, buffer, UDISK_ALLOCATION_BYTES) ^ UINT32_MAX;
-    }
-    if (bundled && (manifest.udisk_bytes != input.raw_bytes || manifest.udisk_crc != (crc ^ UINT32_MAX))) {
-        puts("Bundled XuluMenu failed CRC.");
-        goto done;
     }
     /* A 128-page erase block can include one trailing padding allocation. */
     if (payload_sectors < blocks * block_sectors) {
@@ -2235,16 +2078,6 @@ done:
     free(before);
     free(map);
     free(buffer);
-}
-
-void nrio_install_retail_xulu(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot)
-{
-    install_compact_udisk(root, info, snapshot, true);
-}
-
-void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot)
-{
-    install_compact_udisk(root, info, snapshot, false);
 }
 
 void nrio_install_region(const char *root, const struct nrio_raw_info *info,

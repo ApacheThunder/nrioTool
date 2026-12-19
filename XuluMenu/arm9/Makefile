@@ -31,9 +31,15 @@ CFLAGS   := -g -Wall -Os -ffunction-sections -fdata-sections \
 ifeq ($(BANK_CHECK),1)
 CFLAGS += -DXULU_BANK_CHECK
 endif
+ifneq ($(ROLE),)
+CFLAGS += -DXULU_$(ROLE)
+endif
 CXXFLAGS := $(CFLAGS) -fno-rtti -fno-exceptions
 ASFLAGS  := -g $(ARCH)
 LDFLAGS   = -specs=ds_arm9.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
+ifneq ($(ROLE),)
+LDFLAGS += -Wl,--gc-sections
+endif
 ifeq ($(TWL_BUILD),1)
 SOURCES += source/slot1
 CFLAGS += -DXULU_STANDALONE_TWL

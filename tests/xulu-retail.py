@@ -30,12 +30,17 @@ count = unpack_from("<I", index, 8)[0]
 offset, size, length, crc = unpack_from("<4I", index, 12 + 16 * (count - 1))
 manifest = zlib.decompress(index[offset:offset + size])
 assert len(manifest) == length == 16 and zlib.crc32(manifest) == crc
-for i, name in enumerate(("xulumenu.dsi", "xulumenu.nds")):
+for i, name in enumerate(("xulumenu.dsi", "xmenu.dat")):
     data = files[name]
     assert data == (root / "XuluMenu" / name).read_bytes()
     assert (len(data), zlib.crc32(data)) == unpack_from("<II", manifest, 8 * i)
     print(name, len(data), "bytes verified")
 assert "xBootStrap.nds" not in files
+assert not {"xulumenu.nds", "xulumenu.bin", "udisk-bridge.nds", "udisk-replacement.nds"} & set(files)
+for text in (b"Flash XuluMenu to uDisk", b"Install xulumenu.bin", b"Install XuluMenu to NAND"):
+    assert text not in rom
+assert b"Install XuluMenu (file)" in rom
+print("PASS file-only XuluMenu installation and no legacy firmware images")
 
 loader = (root / "data/load.bin").read_bytes()
 assert loader in rom
@@ -84,6 +89,26 @@ def replay(image, valid):
 
 
 replay(files["xulumenu.dsi"], True)
-replay(files["xulumenu.nds"], False)
+replay(files["xmenu.dat"], False)
 replay(files["xulumenu.dsi"][:-512], False)
-print("DSi handoff copied all four sections and rejected compact and truncated images.")
+print("DSi handoff copied all four sections and rejected file-menu and truncated images.")
+
+# Retired action numbers must return without reaching any hardware,
+# including the dispatcher's default safe-mode installation path.
+arm9 = {w[2]:int(w[0],16) for line in subprocess.check_output(
+    ["arm-none-eabi-nm",root/"arm9/nrioTool.elf"],text=True).splitlines()
+    if len(w:=line.split())==3}
+assert not {"nrio_install_hidden_xulu","nrio_install_retail_xulu"} & arm9.keys()
+assert {"nrio_install_region","nrio_install_custom_udisk"} <= arm9.keys()
+offset, _, base, size = unpack_from("<4I",rom,0x20)
+for action in (10,18):
+    cpu=Uc(UC_ARCH_ARM,UC_MODE_ARM)
+    cpu.mem_map(base,0x400000)
+    cpu.mem_write(base,rom[offset:offset+size])
+    stop=base+0x3f0000
+    cpu.reg_write(UC_ARM_REG_SP,stop-512)
+    cpu.reg_write(UC_ARM_REG_LR,stop|1)
+    cpu.reg_write(UC_ARM_REG_R0,action)
+    cpu.emu_start(arm9["nrioTool_sd_recovery"]|1,stop,count=64)
+    assert cpu.reg_read(UC_ARM_REG_PC)==stop and cpu.reg_read(UC_ARM_REG_R0)==0
+print("PASS retired firmware commands return immediately")

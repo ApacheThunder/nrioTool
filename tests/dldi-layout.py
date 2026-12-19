@@ -30,7 +30,7 @@ def stub(path):
     assert data[identifier + 0x60:identifier + 0x64] == b"DLDI"
     assert identifier + RESERVATION <= len(data)
 
-for name in ("nrioTool.nds", "XuluMenu/xulumenu.dsi", "XuluMenu/xulumenu.nds"):
+for name in ("nrioTool.nds", "XuluMenu/xulumenu.dsi", "XuluMenu/xmenu.dat"):
     rom(name)
 for name in ("data/load.bin", "XuluMenu/data/load.bin"):
     stub(name)

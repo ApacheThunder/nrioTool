@@ -2,7 +2,7 @@
 #include "cart/slot1-watch.h"
 #include "udisk/menu/udisk-setup.h"
 #include "ui/ui.h"
-#include "xulu-config.h"
+#include "xulu-file-install.h"
 
 static const char *editSettings() {
     using namespace browser;
@@ -68,4 +68,26 @@ void RunXuluSettings() {
         do { swiWaitForVBlank(); scanKeys(); }
         while (nrio_slot1_allowed() && !(keysDown()&(KEY_A|KEY_B)));
     }
+}
+
+
+void InstallXuluMenu() {
+    SelectBotConsole();
+    consoleClear();
+    puts("Install XuluMenu (file)\nKeep power connected.\nChecking N-Card...");
+    nrio_xulu_manifest manifest;
+    const char *message="Cannot read bundled menu.";
+    if (nrio_asset_expand(NRIO_ASSET_XULU_MANIFEST,&manifest,sizeof(manifest)) &&
+        manifest.menu_bytes>=0x4000 && manifest.menu_bytes<=filemenu::limit) {
+        message="Cannot mount N-Card.";
+        if (nrioTool_check_cart_filesystem()==NRIO_CART_FS_READY && nrioTool_mount_setup_cart()) {
+            message=filemenu::install({manifest.menu_bytes,manifest.menu_crc});
+            nrioTool_unmount_setup_cart();
+        }
+    }
+    if (!nrio_slot1_allowed()) return;
+    puts(message);
+    puts("uDisk unchanged.\n\nA or B Back");
+    do { swiWaitForVBlank(); scanKeys(); }
+    while (nrio_slot1_allowed() && !(keysDown()&(KEY_A|KEY_B)));
 }

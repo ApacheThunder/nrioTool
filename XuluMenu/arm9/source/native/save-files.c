@@ -10,6 +10,9 @@
 #include "launch-status.h"
 #include <stdlib.h>
 #include <string.h>
+#ifdef XULU_MENU
+#include <nds.h>
+#endif
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -274,7 +277,7 @@ static bool write_sram(void *p, const void *buffer, size_t n)
     return n == XULU_STOCK_SRAM_BYTES && xulu_sram_write(c->bus, buffer);
 }
 
-#ifndef XULU_STANDALONE_TWL
+#if !defined(XULU_STANDALONE_TWL) || defined(XULU_MENU)
 static bool retry_changed(void *p, const void *wanted, const void *actual, size_t n)
 {
     const struct save_context *c = p;
@@ -406,6 +409,7 @@ done:
     return ok;
 }
 
+#ifndef XULU_BRIDGE
 static bool read_bank_image(const char *rom, uint8_t *image)
 {
     FILE *f=fopen(rom,"rb");
@@ -543,6 +547,8 @@ static bool begin_banked(const char *rom, unsigned *overlay)
     return true;
 }
 
+#endif
+
 bool xulu_stage_native_save(const char *rom, const struct xulu_sram_bus *bus, unsigned selector)
 {
     return xulu_stage_game_save(rom, bus, selector, false);
@@ -592,12 +598,16 @@ bool xulu_stage_launch_save(const char *rom, const struct xulu_sram_bus *bus,
         if (!selector) return true;
     }
     if (selector==4) {
+#ifdef XULU_BRIDGE
+        return false; // The bridge can finish saves but never stages a game.
+#else
         if (enhanced) {
             puts("4 Mbit patch needs DS mode.");
             return false;
         }
         if (exists && !xulu_stage_native_save(NULL,bus,0)) return false;
         return begin_banked(rom,overlay);
+#endif
     }
     if (mkdir("fat:/dsystem", 0777) && errno != EEXIST) return false;
     uint8_t *first = malloc(XULU_STOCK_SRAM_BYTES), *second = malloc(XULU_STOCK_SRAM_BYTES);
@@ -623,7 +633,9 @@ bool xulu_stage_launch_save(const char *rom, const struct xulu_sram_bus *bus,
     const struct xulu_save_io io = {
         &c, pending, load_save, write_sram, read_sram, mark_pending,
         publish_save, clear_pending,
-#ifdef XULU_STANDALONE_TWL
+#ifdef XULU_MENU
+        isDSiMode() ? NULL : retry_changed
+#elif defined(XULU_STANDALONE_TWL)
         NULL  // XMenu retries the full 256 KiB on each mismatch.
 #else
         retry_changed

@@ -31,20 +31,15 @@ def main():
         chunks += [archive.read(name) for name in STARTER_FILES]
     # Keep the images in NitroFS so the DS recovery tools retain their heap.
     manifest = bytearray()
-    for name in ("xulumenu.dsi", "xulumenu.nds"):
+    for name in ("xulumenu.dsi", "xmenu.dat"):
         image = (root / "XuluMenu" / name).read_bytes()
-        twl = name.endswith(".dsi")
-        if not 0x4000 <= len(image) <= 0x100000:
-            raise SystemExit(f"Invalid {name} size")
-        if twl:
-            if (image[12:16] != b"XUTW" or image[18] != 3
-                    or unpack_from("<I", image, 0x210)[0] != len(image)):
-                raise SystemExit("Expected the standalone DSi launcher")
-        elif len(image) > 0xc0000 or unpack_from("<2I", image, 0x80) != (len(image), 0x200):
-            raise SystemExit("Expected a compact uDisk image up to 768 KiB")
-        for field in ((0x20, 0x30, 0x1c0, 0x1d0) if twl else (0x20, 0x30)):
+        code, unit = (b"XUFM", 2) if name == "xmenu.dat" else (b"XUTW", 3)
+        if (not 0x4000 <= len(image) <= 0x100000 or image[12:16] != code or
+                image[18] != unit or unpack_from("<I", image, 0x210)[0] != len(image)):
+            raise SystemExit(f"Unexpected launcher: {name}")
+        for field in (0x20, 0x30, 0x1c0, 0x1d0):
             offset, _, _, size = unpack_from("<4I", image, field)
-            if offset < (0x4000 if twl else 0x200) or not size or offset + size > len(image):
+            if offset < 0x4000 or not size or offset + size > len(image):
                 raise SystemExit(f"Invalid {name} executable section")
         manifest += pack("<II", len(image), zlib.crc32(image))
     chunks.append(manifest)

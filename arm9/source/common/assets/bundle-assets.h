@@ -24,7 +24,7 @@ extern "C" {
 
 struct nrio_xulu_manifest {
     uint32_t dsi_bytes, dsi_crc;
-    uint32_t udisk_bytes, udisk_crc;
+    uint32_t menu_bytes, menu_crc;
 };
 
 bool nrio_asset_info(unsigned id, size_t *bytes, uint32_t *crc);

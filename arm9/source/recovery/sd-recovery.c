@@ -1096,7 +1096,9 @@ done:
 enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
 {
     struct nrio_raw_info info;
-    const bool show_log = action == 7 || action == 8 || action == 10 || action == 11 || action == 18;
+    // Retired XuluMenu firmware actions must never fall through to safe mode.
+    if (action < 0 || action > 17 || action == 10) return NRIO_FOLLOWUP_NONE;
+    const bool show_log = action == 7 || action == 8 || action == 11;
     if (show_log) {
         TopDebugOverlayBegin();
         SelectTopConsole();
@@ -1138,12 +1140,8 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
         repair_boot_padding(root, &info);
     } else if (action == 12) {
         patch_main_marker(root, &info);
-    } else if (action == 18) {
-        nrio_install_retail_xulu(root, &info, restore_image);
     } else if (action == 11) {
         nrio_install_custom_udisk(root, &info, restore_image);
-    } else if (action == 10) {
-        nrio_install_hidden_xulu(root, &info, restore_image);
     } else if (action == 9) {
         nrio_bypass_safe_mode(root, &info, restore_image, save_snapshot_block0);
     } else if (action >= 6 && action <= 8) {

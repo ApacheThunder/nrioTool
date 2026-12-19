@@ -22,17 +22,20 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
     nrio_cached_logical_page = UINT32_MAX;
     char file[64];
     bool available = true;
-#ifdef XULU_STANDALONE_TWL
-    (void)refresh;
-    XULU_STEP("Opening SD cache...");
-    const DISC_INTERFACE *sd = get_io_dsisd();
-    const bool mounted = sd && fatMountSimple("sd",sd);
-    available = mounted;
-    const char *root = "sd:/_xulub7";
-    if (available && mkdir(root,0777) && errno != EEXIST) available = false;
-    if (!available) XULU_STEP("No SD cache. Full B7 check.");
-#else
     const char *root = "fat:/dsystem";
+#ifdef XULU_STANDALONE_TWL
+    bool mounted = false;
+    const bool sdCache = isDSiMode();
+    if (sdCache) {
+        XULU_STEP("Opening SD cache...");
+        const DISC_INTERFACE *sd = get_io_dsisd();
+        mounted = sd && fatMountSimple("sd",sd);
+        root = "sd:/_xulub7";
+        available = mounted && (!mkdir(root,0777) || errno == EEXIST);
+        if (!available) XULU_STEP("No SD cache. Full B7 check.");
+    }
+#else
+    const bool sdCache = false;
 #endif
     snprintf(file, sizeof(file), "%s/%08lX.B74", root, (unsigned long)key.header);
     const size_t size = sizeof(struct b7_cache) + key.chunks * sizeof(uint32_t);
@@ -133,11 +136,9 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
     if (ok && (!plan || !plan->count) && cache && (miss || moved || imported || rebuild) && available && can_store) {
         XULU_STEP("Saving B7 cache...");
         cache->checksum = b7_checksum(cache,key.chunks);
-#ifndef XULU_STANDALONE_TWL
         // DS writes go through a separate FAT driver. Even a failed write
         // can move NAND pages. Reopen the linked driver and rebuild the map.
-        *refresh = true;
-#endif
+        if (!sdCache) *refresh = true;
         FILE *out = fopen(file, "wb");
         bool saved = out && fwrite(cache, 1, size, out) == size;
         if (out && fclose(out)) saved = false;

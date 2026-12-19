@@ -58,5 +58,8 @@ desktop.ini
 __pycache__/
 
 /xulumenu.dsi
+/xmenu.dat
+/arm9/build-menu/
+/arm9/build-bridge/
 /arm7/build-twl/
 /arm9/build-twl/

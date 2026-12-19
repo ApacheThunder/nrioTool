@@ -1,6 +1,9 @@
 #include "save-session.h"
 
 #include <string.h>
+#ifdef XULU_MENU
+#include <nds.h>
+#endif
 
 static bool check_buffers(const struct xulu_save_io *io, const uint8_t *a,
                           const uint8_t *b, size_t bytes)
@@ -31,7 +34,9 @@ enum xulu_save_result xulu_save_begin(const struct xulu_save_io *io,
     if (pending) return XULU_SAVE_PENDING;
     if (!io->read_save(io->context, saved, bytes)) return XULU_SAVE_READ_FAILED;
 
-#ifdef XULU_STANDALONE_TWL
+#ifdef XULU_MENU
+    if (!isDSiMode() || erased(saved, bytes))
+#elif defined(XULU_STANDALONE_TWL)
     // For a populated file, stock XMenu goes straight to the full
     // upload/readback pair. A blank file still needs a live bus check.
     if (erased(saved, bytes))
