@@ -5,7 +5,11 @@
 // Keep the status at the left margin and leave errors and prompts below it.
 #ifdef ARM9
 #define XULU_HOME "\x1b[2J"
+#ifdef XULU_BRIDGE
+#define XULU_NEXT() ((void)0)
+#else
 #define XULU_NEXT() xulu_spinner_step()
+#endif
 #define XULU_PRINT iprintf
 #else
 #define XULU_HOME ""

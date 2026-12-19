@@ -29,32 +29,44 @@
 #include <string.h>
 #include <unistd.h>
 
+#ifndef XULU_BRIDGE
 #include "args.h"
 #include "file_browse.h"
-#include "browser-state.h"
-#include "ui-font.h"
 #include "consolebg.h"
 #include "iconTitle.h"
 #include "menu-audio.h"
+#else
+#include <initializer_list>
 #include "nrio_detect.h"
+#endif
+#include "browser-state.h"
+#include "ui-font.h"
 #include "nds_loader_arm9.h"
 #include "retail-header.h"
 #include "native/launch-status.h"
 #include "twl-launch.h"
 #include "native/launch.h"
 
+#ifndef XULU_BRIDGE
 using namespace std;
+#endif
 
-void InitGUI (bool recovery=false) {
+void InitGUI(bool messageOnly=false) {
+#ifdef XULU_BRIDGE
+	// Clear any artwork left by the previous loader. Only the lower
+	// display is needed for recovery and failure messages.
+	videoSetMode(MODE_0_2D);
+	BG_PALETTE[0]=ui::statusBackground;
+#else
 	iconTitleInit();
+#endif
 	videoSetModeSub(MODE_4_2D);
 	vramSetBankC(VRAM_C_SUB_BG);
 	int bgSub = bgInitSub(3, BgType_Bmp16, BgSize_B16_256x256, 2, 0);
-    // Console antialiasing uses one background color. Keep the whole
-    // recovery prompt on that color, including its instructions and errors.
-    if (!recovery) decompress(consolebgBitmap, bgGetGfxPtr(bgSub), LZ77Vram);
-    const unsigned lines=recovery ? 192 : ui::statusHeight;
-    dmaFillHalfWords(ui::statusBackground,bgGetGfxPtr(bgSub),256*lines*2);
+#ifndef XULU_BRIDGE
+    if (!messageOnly) decompress(consolebgBitmap, bgGetGfxPtr(bgSub), LZ77Vram);
+#endif
+    if (messageOnly) dmaFillHalfWords(ui::statusBackground,bgGetGfxPtr(bgSub),256*192*2);
     bgSetPriority(bgSub, 3);
     ui::initConsole();
     keysSetRepeat(19,3);
@@ -96,11 +108,7 @@ int FileBrowser() {
 		do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & (KEY_A | KEY_B));
 	}
 #endif
-#ifdef XULU_MENU
 	if (!(dsiMode ? xulu_finish_twl_save() : xulu_finish_pending_native_save())) {
-#else
-	if (dsiMode && !xulu_finish_twl_save()) {
-#endif
 		puts("Previous save writeback failed.\nPower off and retry.");
 		for (;;) swiWaitForVBlank();
 	}
@@ -158,10 +166,7 @@ int FileBrowser() {
 	}
 }
 
-
-#endif
-
-#ifndef XULU_MENU
+#else
 int RecoveryPrompt(bool mountFailed) {
 	InitGUI(true);
 	puts("Stock uDisk recovery");
@@ -178,9 +183,6 @@ int RecoveryPrompt(bool mountFailed) {
 	}
 }
 
-#endif
-
-#ifdef XULU_BRIDGE
 // Only our own file menu is a known homebrew target. Stock XMenu and
 // numbered slots require the mapper and save commands in stock uDisk.
 enum class FileMenu { Missing, Stock, Xulu, Invalid };
@@ -218,8 +220,6 @@ int main(void) {
 		puts("Power off to exit.");
 		for (;;) swiWaitForVBlank();
 	}
-#endif
-#ifdef XULU_MENU
 	// We are already the selected file. Never dispatch back to uDisk.
 	if (xulu_stock_browser_init() && fatInitDefault()) {
 		browser::readState();
@@ -245,7 +245,6 @@ int main(void) {
 	const bool ready=xulu_stock_browser_init();
 	if (!fatInitDefault()) return RecoveryPrompt(true);
 	browser::readState();
-#ifdef XULU_BRIDGE
 	const bool bypass=KeysHeld & KEY_B;
 	const char *target=nullptr;
 	bool stock=false;
@@ -273,26 +272,5 @@ int main(void) {
 	}
 	puts("L+R at boot for recovery.");
 	for (;;) swiWaitForVBlank();
-#else
-	if (!(KeysHeld & KEY_B)) {
-		const char *overridePath = !access("/boot.nds", F_OK) ? "/boot.nds" :
-			!access("/udisk.nds", F_OK) ? "/udisk.nds" : nullptr;
-		// Stock uDisk selects the first numbered slot and programs its
-		// matching SRAM mode and B7 map. Never chainload xmenu.dat as NDS.
-		if (overridePath || !access("/autorun1.nds", F_OK) ||
-		    !access("/autorun2.nds", F_OK) || !access("/autorun3.nds", F_OK) ||
-		    (browser::prefs.value[browser::AutoXMenu] && !access("/xmenu.dat", F_OK))) {
-			InitGUI(true);
-			if (!ready || !xulu_finish_pending_native_save()) {
-				puts(ready ? "Save pending. Autoboot stopped." : "Cart init failed. Boot stopped.");
-				puts("Hold B at boot for browser.");
-				for (;;) swiWaitForVBlank();
-			}
-			if (overridePath) return runNdsFile(overridePath, 0, NULL);
-			if (runSRLbinary(0) >= 0) return 0;
-		}
-	}
-	return FileBrowser();
-#endif
 #endif
 }

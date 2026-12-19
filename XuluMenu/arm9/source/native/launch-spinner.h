@@ -18,7 +18,7 @@ void xulu_spinner_progress(void);
 }
 #endif
 
-#ifdef ARM9
+#if defined(ARM9) && !defined(XULU_BRIDGE)
 #define XULU_PROGRESS() xulu_spinner_progress()
 #else
 #define XULU_PROGRESS() ((void)0)

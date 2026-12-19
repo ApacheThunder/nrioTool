@@ -29,11 +29,14 @@
 #include <stdio.h>
 
 #include "load_bin.h"
+#ifdef XULU_BRIDGE
 #include "udiskloader_bin.h"
 #include <zlib.h>
 #include "recovery_nriousb_bin.h"
 #include "recovery_stage2_bin.h"
 #include "recovery_udisk_bin.h"
+#define TMP_DATA 0x02300000
+#endif
 
 #ifndef _NO_BOOTSTUB_
 #include "bootstub_bin.h"
@@ -43,8 +46,6 @@
 #include "nds_loader_arm9.h"
 #include "../../common/twl-launch-ipc.h"
 #include "../../common/twl-native-boot.h"
-
-#define TMP_DATA 0x02300000
 
 #define LCDC_BANK_D (u16*)0x06860000
 #define STORED_FILE_CLUSTER (*(((u32*)LCDC_BANK_D) + 1))
@@ -247,6 +248,7 @@ bool patchStagedHomebrew(u8 *image, u32 size, u32 target) {
 	return patchDriver(image, size, true, target);
 }
 
+#ifdef XULU_BRIDGE
 /* The legacy loader expects an uncompressed SRL at TMP_DATA. Only the
  * build-time packing differs from the original recovery path. */
 int runSRLbinary(int srlType)
@@ -294,6 +296,8 @@ int runSRLbinary(int srlType)
 	swiSoftReset();
 	return 0;
 }
+
+#endif
 
 static void stage_native_loader(uint32_t slot, uint32_t size, uint32_t headerHash, unsigned mode)
 {

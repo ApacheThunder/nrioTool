@@ -33,6 +33,7 @@ assert len(manifest) == length == 16 and zlib.crc32(manifest) == crc
 for i, name in enumerate(("xulumenu.dsi", "xmenu.dat")):
     data = files[name]
     assert data == (root / "XuluMenu" / name).read_bytes()
+    assert b"Stock uDisk recovery" not in data
     assert (len(data), zlib.crc32(data)) == unpack_from("<II", manifest, 8 * i)
     print(name, len(data), "bytes verified")
 assert "xBootStrap.nds" not in files

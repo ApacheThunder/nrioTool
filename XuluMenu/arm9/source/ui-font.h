@@ -90,7 +90,7 @@ inline void marquee(uint16_t *screen,int x,int y,int width,const char *s,int off
     }
 }
 
-void consoleInk(uint16_t fg,uint16_t bg);
+void consoleInk(uint16_t fg,uint16_t bg,uint16_t wallpaper);
 void initConsole();
 void clearConsole();
 }

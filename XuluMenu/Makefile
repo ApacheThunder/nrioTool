@@ -17,22 +17,16 @@ include $(DEVKITARM)/ds_rules
 #---------------------------------------------------------------------------------
 # main targets
 #---------------------------------------------------------------------------------
-all: $(TARGET).nds
+all: xmenu.dat xulumenu.dsi
 
 #---------------------------------------------------------------------------------
 checkarm7:
 	$(MAKE) -C arm7
 
 #---------------------------------------------------------------------------------
-checkarm9:
-	$(MAKE) -C arm9
+checkarm9: arm9/xulumenu-twl.elf
 
 #---------------------------------------------------------------------------------
-$(TARGET).nds : arm7/$(TARGET).elf arm9/$(TARGET).elf nrio.dldi nrio-banner.bin Makefile
-	@ndstool	-c $@ -7 arm7/$(TARGET).elf -9 arm9/$(TARGET).elf \
-	-h 0x200 -t nrio-banner.bin
-	@dlditool nrio.dldi $@
-
 # The DSi build uses a standard ARM9 entry and includes both TWL segments.
 dsi: xulumenu.dsi
 
@@ -62,20 +56,15 @@ arm7/xulumenu-twl.elf: arm7/Makefile $(wildcard arm7/source/* arm7/include/* arm
 	$(MAKE) -C arm7 TARGET=xulumenu-twl BUILD=build-twl TWL_BUILD=1
 
 #---------------------------------------------------------------------------------
-arm9/$(TARGET).elf: bootloader udiskloader $(RECOVERY_BIN)
-	$(MAKE) -C arm9
+# Both launchers use the same browser. Only the optional bridge embeds recovery.
+arm9/xulumenu-twl.elf: bootloader
+	$(MAKE) -C arm9 TARGET=xulumenu-twl BUILD=build-menu TWL_BUILD=1 ROLE=MENU
 
-arm9/xulumenu-twl.elf: bootloader udiskloader $(RECOVERY_BIN)
-	$(MAKE) -C arm9 TARGET=xulumenu-twl BUILD=build-twl TWL_BUILD=1
-
-#---------------------------------------------------------------------------------
-# The file menu has a DS-compatible entry and separate DSi segments.
-# Keep the existing all/dsi outputs available for installed carts.
 .PHONY: split
-split: xmenu.dat udisk-bridge.nds
+split: all udisk-bridge.nds
 
-xmenu.dat: arm9/xulu-menu.elf arm7/xulumenu-twl.elf nrio.dldi nrio-banner.bin Makefile
-	@ndstool -c $@ -7 arm7/xulumenu-twl.elf -9 arm9/xulu-menu.elf \
+xmenu.dat: arm9/xulumenu-twl.elf arm7/xulumenu-twl.elf nrio.dldi nrio-banner.bin Makefile
+	@ndstool -c $@ -7 arm7/xulumenu-twl.elf -9 arm9/xulumenu-twl.elf \
 		-t nrio-banner.bin -g XUFM 01 XULUMENU \
 		-u 00030000 -z 80040000 -a 00000138 -p 0001
 	@dlditool nrio.dldi $@
@@ -83,9 +72,6 @@ xmenu.dat: arm9/xulu-menu.elf arm7/xulumenu-twl.elf nrio.dldi nrio-banner.bin Ma
 udisk-bridge.nds: arm9/xulu-bridge.elf arm7/xulumenu.elf nrio.dldi nrio-banner.bin Makefile
 	@ndstool -c $@ -7 arm7/xulumenu.elf -9 arm9/xulu-bridge.elf -h 0x200 -t nrio-banner.bin
 	@dlditool nrio.dldi $@
-
-arm9/xulu-menu.elf: bootloader udiskloader $(RECOVERY_BIN)
-	$(MAKE) -C arm9 TARGET=xulu-menu BUILD=build-menu TWL_BUILD=1 ROLE=MENU
 
 arm9/xulu-bridge.elf: bootloader udiskloader $(RECOVERY_BIN)
 	$(MAKE) -C arm9 TARGET=xulu-bridge BUILD=build-bridge ROLE=BRIDGE

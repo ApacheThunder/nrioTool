@@ -379,8 +379,7 @@ bool browserLibrary(Path &choice) {
 void browserClose() {
     fifoSendValue32(FIFO_USER_02,0);
     memcpy(view->bottom,view->skin.desktop,sizeof(view->skin.bottom));
-    view->bar(view->bottom,0,0,Head,ui::statusHeight);
-    ui::consoleInk(view->ink(HeadText),view->bottom[0]);
+    ui::consoleInk(view->ink(HeadText),view->skin.colors[Head],view->bottom[0]);
     present(Frame::all<<Frame::strips);
     delete[] cache; cache=nullptr;
     delete view;

@@ -79,7 +79,16 @@ CFILES   := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
 CPPFILES := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
 SFILES   := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
 PNGFILES := $(foreach dir,$(GRAPHICS),$(notdir $(wildcard $(dir)/*.png)))
-BINFILES := $(if $(filter 1,$(TWL_BUILD)),menu_dsi.bin,menu_ds.bin) $(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
+ifeq ($(ROLE),BRIDGE)
+# The bridge uses the text console only, without browser artwork or audio.
+PNGFILES :=
+CPPFILES := $(filter-out args.cpp file_browse.cpp iconTitle.cpp,$(CPPFILES))
+CFILES := $(filter-out menu-audio.c launch-spinner.c,$(CFILES))
+BINFILES := load.bin udiskloader.bin recovery_udisk.bin recovery_stage2.bin recovery_nriousb.bin
+else
+CFILES := $(filter-out nrio_detect.itcm.c,$(CFILES))
+BINFILES := menu_dsi.bin load.bin
+endif
 
 #---------------------------------------------------------------------------------
 # use CXX for linking C++ projects, CC for standard C
@@ -131,7 +140,7 @@ else
 #---------------------------------------------------------------------------------
 # main targets
 #---------------------------------------------------------------------------------
-$(ARM9ELF) : $(OFILES)
+$(ARM9ELF) : $(OFILES) ../Makefile
 	@echo linking $(notdir $@)
 	@$(LD)  $(LDFLAGS) -Wl,-T,../nrio-driver/tcm-check.ld $(OFILES) $(LIBPATHS) $(LIBS) -o $@
 
