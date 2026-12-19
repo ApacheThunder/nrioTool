@@ -22,7 +22,8 @@ the game can use the patch. Unit 00 is DS. For an enhanced title (02)
 the patch applies only to the DS-mode cart route. Native enhanced
 execution is unsupported for selector 4.
 
-The checker expects an original `xmenu.dat` at the N-Card root. It reads
+The file menu checks `DSYSTEM/XMENU.BAK` first. If it is missing,
+the original stock `xmenu.dat` at the N-Card root can supply the resources. It reads
 the signature table, save shim and worker from that file and checks the
 three ranges against the traced XMenu revision. Reference file SHA-256
 `e6570e7fe26bebb924993853980c5061cdab4b6cc9eb66027324631e53c270a1`.
@@ -38,24 +39,20 @@ halves, mixed markers, failed transfers or bad ECC are ambiguous.
 If you see an unverified layout or a pending 4 Mbit save, keep the
 original files and SRAM intact and stop after the check.
 
-## Write-enabled builds
+## Testing a game save
 
-The two launchers are for hardware validation. Neither has been tested
-on a physical N-Card. Back up the cart, its hidden boot region, DSYSTEM
-and your saves separately. Verify the test save in stock XMenu first.
-Use a spare cart or expendable progress for initial tests. An ordinary
-file copy cannot preserve uncommitted SRAM.
+Use the [file menu](../docs/update-and-format.md) for DS-mode testing. Keep verified
+copies of the stock menu, save files and DSYSTEM. A normal file copy
+alone cannot preserve uncommitted SRAM. The DSi launcher can run ordinary
+DS titles, but native enhanced execution cannot use this banked path.
 
-- `xulumenu.dsi` runs on the console. It can commit a pending save on
-  entry. Use a DS title for this route.
-- `udisk-replacement.nds` is the compact DS cart build. Installing it
-  through nrioTool changes the cart firmware. It is unnecessary for the
-  initial check. The usual B shortcut opens the browser after installation.
+Record a visible change, save and wait for confirmation. Cold boot through
+the same route. The browser checks the pending record on entry. Verify
+progress, then repeat with a second game in between. If a save is missing,
+stop and follow the [snapshot guide](docs/save-recovery.md).
 
-For a supported title, select the ROM with A. Save a recognizable change,
-wait for the title to finish and reboot into the same test build. In the
-cart browser the pending record is handled on the next launch. Check the
-progress, the 524288-byte .SAV and its backup before switching menus.
+For Diamond and SimCity Creator, see [game-specific validation and stop
+conditions](docs/save-recovery.md#game-specific-checks-for-512-kib-saves).
 
 ## How it works
 
@@ -69,7 +66,14 @@ progress, the 524288-byte .SAV and its backup before switching menus.
   Thumb wrapper layouts. The original ROM stays untouched. XuluMenu
   builds and verifies a replacement SYSTEM.SDB and combines its header
   and ARM7 window with the ROM's B7 map. Only changed chunks are redirected.
-  A layout miss can launch without a patch, with a warning that saving may fail.
+  When the ARM7 layout is unsupported, the menu pauses before preparing
+  this title's banks or creating its pending record. Release the selection
+  button. Press **B** to go directly back to the browser or **A** to launch
+  without the save patch. Progress may be lost if you proceed. Pressing
+  both buttons together cancels. This choice applies to one launch.
+  The menu still processes any previous game's pending save first.
+  Missing bank records, patch errors and native enhanced 4 Mbit launches
+  remain blocked.
 - The raw bank restore can erase and program only the validated stock
   pair, below the physical table and filesystem. The corrected ARM7 worker
   performs its own bank switches during gameplay. A power failure,

@@ -38,7 +38,7 @@ def hook(u, pc, size, data):
     result = stubs[name]
     if name == "fopen":
         assert string(u.reg_read(UC_ARM_REG_R1)) == b"rb"
-    elif name == "printf":
+    elif name == "printf" and "nrio_asset_expand" not in stubs:
         if string(u.reg_read(UC_ARM_REG_R2)) == b"Auto XMenu":
             rows.append(string(u.reg_read(UC_ARM_REG_R3)))
     elif name == "keysDown":
@@ -58,3 +58,45 @@ for presses, expected in [([1, 2], [b"On", b"Off"]), ([2], [b"On"])]:
     assert events.count("fopen") == 2 and events[-1] == "nrioTool_unmount_setup_cart"
     assert rows == expected, rows
 print("PASS linked ARM9 settings entry, toggle, cancel, unmount and reopen")
+
+# Exercise the linked read-only entry independently of the filesystem fixture.
+assert "bank_restore" not in sym
+stubs.update(nrioTool_mount_report_cart=1, nrio_snapshot=1, opendir=0, keysDownRepeat=0, iprintf=0)
+for presses, mounted, captures in [([2048, 2], 1, 0), ([2], 1, 0), ([1, 2], 0, 0), ([1, 2], 1, 1)]:
+    stubs["nrioTool_mount_report_cart"] = mounted
+    events.clear()
+    keys[:] = presses
+    cpu.reg_write(UC_ARM_REG_SP, STOP-512)
+    cpu.reg_write(UC_ARM_REG_LR, STOP | 1)
+    cpu.emu_start(sym["nrio_snapshot_menu"] | 1, STOP, count=50000)
+    assert cpu.reg_read(UC_ARM_REG_PC) == STOP and not keys
+    assert "nrioTool_mount_setup_cart" not in events
+    assert events.count("nrioTool_mount_report_cart") == int(presses[0] == 1)
+    assert events.count("nrio_snapshot") == events.count("nrioTool_unmount_setup_cart") == captures
+print("PASS linked snapshot menu cancel, mount failure, read-only capture entry and unmount")
+
+# Host tests supply one common mount macro. Check the separate ARM9
+# translation units too, since the menu and nrioTool mount different drives.
+for obj in ("save-snapshot", "snapshot-bank-patch", "snapshot-banked"):
+    data = Path("arm9/build/" + obj + ".o").read_bytes()
+    suffix = b"savetype.sdb" if obj == "snapshot-banked" else b"system.sdb"
+    assert b"cart:/dsystem/" + suffix in data, obj
+    assert b"fat:/dsystem/" + suffix not in data, obj
+print("PASS snapshot ARM9 mount paths")
+
+# Replay both successful and failed status checks. No settings or installation calls.
+stubs.update(nrio_asset_expand=1, nrio_file_matches=1, _ZN8filemenu4xuluEPKcj=1,
+             _ZN8filemenu7presentEPKc=0, _ZN10XuluConfig4loadEv=1)
+for bundle, mounted in ((0,1),(1,0),(1,1)):
+    stubs["nrio_asset_expand"] = bundle
+    stubs["nrioTool_mount_report_cart"] = mounted
+    events.clear()
+    keys[:] = [2]
+    cpu.reg_write(UC_ARM_REG_SP, STOP-512)
+    cpu.reg_write(UC_ARM_REG_LR, STOP | 1)
+    cpu.emu_start(sym["_Z10XuluStatusv"] | 1, STOP, count=50000)
+    assert cpu.reg_read(UC_ARM_REG_PC) == STOP and not keys
+    assert "nrioTool_mount_setup_cart" not in events
+    assert events.count("nrioTool_mount_report_cart") == bundle
+    assert events.count("nrioTool_unmount_setup_cart") == bundle*mounted
+print("PASS linked status menu, bundle failure, mount failure and read-only close")

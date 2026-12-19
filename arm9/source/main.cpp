@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "ui/ui.h"
+#include "ui/menu-sound.h"
 #include "cart/nrio_card.h"
 #include "my_sd.h"
 #include "nitrofs.h"
@@ -25,6 +26,7 @@
 #include "dump-cart/nand-dump.h"
 #include "cart/slot2-usb.h"
 #include "cart/slot1-watch.h"
+#include "../nrio-driver/ftl/read-stats.h"
 #include "udisk/menu/udisk-setup.h"
 #include "file-browser/file-browser.h"
 #include "udisk/update-file.h"
@@ -43,8 +45,6 @@ extern "C" {
 extern "C" const u8 usb_mount_bin[] __attribute__((weak));
 extern "C" const u8 usb_mount_bin_end[] __attribute__((weak));
 
-#define NDS_HEADER 0x02FFFE00
-#define DSI_HEADER 0x02FFE000
 #define MAXFILESIZE (u32)0x00200000
 
 #define INITBUFFER  0x02000000
@@ -61,9 +61,9 @@ extern "C" const u8 usb_mount_bin_end[] __attribute__((weak));
 #define FALLBACKSIZE 20000
 
 
-tNDSHeader* ndsHeader = (tNDSHeader*)NDS_HEADER;
-tDSiHeader* cartHeader = (tDSiHeader*)DSI_HEADER;
-
+// libnds ARM7 reads the running DSi header's appflags while polling
+// touch. Do not use either live application header as cartridge scratch.
+alignas(32) static sNDSHeaderExt cartHeader;
 
 DTCM_DATA ALIGN(4) u8 ReadBuffer[SECTOR_SIZE];
 DTCM_DATA ALIGN(4) u8 FATBuffer[2048];
@@ -111,12 +111,6 @@ u64 getBytesFree(const char* drivePath) {
     struct statvfs st;
     statvfs(drivePath, &st);
     return (u64)st.f_bsize * (u64)st.f_bavail;
-}
-
-static tNDSHeader* loadHeader(tDSiHeader* twlHeaderTemp) {
-	tNDSHeader* ntrHeader = (tNDSHeader*)NDS_HEADER;
-	*ntrHeader = twlHeaderTemp->ndshdr;
-	return ntrHeader;
 }
 
 void DoWait(int waitTime = 30) {
@@ -171,16 +165,15 @@ u32 CardInit(bool Silent = true, bool SkipSlotReset = false) {
 		}
 	}
 	if (!nrio_slot1_allowed()) return 1;
-	const u32 status = cardInit((sNDSHeaderExt*)cartHeader, SkipSlotReset);
+	const u32 status = cardInit(&cartHeader, SkipSlotReset);
 	nrio_note_rom_probe(status);
 	if (status == CARD_INIT_NOT_NCARD) nrio_cart_probe_note_foreign();
 	if (status) return status;
 	char gameCode[7] = {0};
-	tonccpy(gameTitle, cartHeader->ndshdr.gameTitle, 12);
-	tonccpy(gameCode, cartHeader->ndshdr.gameCode, 6);
-	ndsHeader = loadHeader(cartHeader); // copy twlHeaderTemp to ndsHeader location
-	u32 CardType = *(u32*)(DSI_HEADER + 0x08);
-	// Set up the cart after ROM init so the raw NAND backend can probe it.
+	tonccpy(gameTitle, cartHeader.gameTitle, 12);
+	tonccpy(gameCode, cartHeader.gameCode, 6);
+	u32 CardType;
+	memcpy(&CardType,cartHeader.gameTitle + 8,sizeof CardType);
 	InitCartNandReadMode(CardType);
 	DoWait();
 	if (!Silent) {
@@ -806,6 +799,7 @@ static bool WaitForStartupCart(bool &recover) {
 }
 
 static void ForgetCartState() {
+	nrio_reads = {};
 	nrio_recovery_shutdown();
 	rawNandAvailable = false;
 	srlLayout = nrio_srl_layout{};
@@ -1098,14 +1092,16 @@ static void RunColdRecovery() {
 	EndColdDiagnostics();
 }
 
+extern "C" void nrio_snapshot_menu(void);
 void RunXuluSettings();
 void InstallXuluMenu();
+void XuluStatus();
 
 enum class MenuAction {
 	Back, CartChanged,
 	Utility, Dldi, FileBrowser,
 	DumpMain, DumpStage2, DumpUdisk, DumpFireline, DumpBanner, DumpCartRom, Dumps, QuickNandDump, FullNandDump, UdiskMapDump,
-	BootCart, InstallFileMenu, XuluSettings, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
+	BootCart, XuluStatus, InstallFileMenu, SaveSnapshot, XuluSettings, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
 	CheckCart, ColdRecovery, ExportRecovery, ExportSupport, CompareC1, SaveBlock0, Advanced, BuildUpdate,
 	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, RepairBootPadding, ReplaceSafeMode, ConvertDirectBoot, PreviewConversion, UndoConversion, RepairUdisk, UdiskSetup, QuickFormat, FullFormat, Format32kTest,
 	InstallUdisk, InstallCustomUdisk, SetupStockMenu, CopyXMenu, RemoveUpdater,
@@ -1193,6 +1189,7 @@ static MenuAction PickAction(const char *title, const MenuItem (&items)[count], 
 		const u32 keys = keysDown();
 		if (keys & KEY_B) break;
 		if (!visibleCount) continue;
+		const size_t previousSelection = selected;
 		if (keys & KEY_UP) {
 			selected = selected ? selected - 1 : visibleCount - 1;
 			redraw = true;
@@ -1225,6 +1222,7 @@ static MenuAction PickAction(const char *title, const MenuItem (&items)[count], 
 				redraw = true;
 			}
 		}
+		if (selected != previousSelection) nrioMenuClick();
 	}
 	MenuCanvasEnd();
 	return result;
@@ -1452,7 +1450,9 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 			{MenuAction::ExportRecovery, "Export recovery bundle", recoveryAvailable && !foreign},
 			{MenuAction::Diagnostics, "Advanced diagnostics", !foreign && (recoveryAvailable || dsiToolsAvailable)},
 			{MenuAction::BootCart, "Open XuluMenu file browser", dsiToolsAvailable && nrio_slot1_allowed()},
+			{MenuAction::XuluStatus, "XuluMenu status", dsiToolsAvailable && nitroFSMounted && nrio_slot1_allowed()},
 			{MenuAction::InstallFileMenu, "Install XuluMenu (file)", dsiToolsAvailable && sdMounted && nitroFSMounted && nrio_slot1_allowed()},
+			{MenuAction::SaveSnapshot, "Save snapshot (read only)", dsiToolsAvailable && sdMounted && nrio_slot1_allowed()},
 			{MenuAction::XuluSettings, "XuluMenu settings", dsiToolsAvailable && nrio_slot1_allowed()},
 			{MenuAction::BootGm9, "Boot GodMode9Nrio", dsiToolsAvailable},
 			{MenuAction::BuildUpdate, "Build Update File", !recoveryOnly || foreign},
@@ -1489,7 +1489,9 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 				}
 				break;
 			case MenuAction::BootCart: DoCartBoot(); break;
+			case MenuAction::XuluStatus: XuluStatus(); break;
 			case MenuAction::InstallFileMenu: InstallXuluMenu(); break;
+			case MenuAction::SaveSnapshot: nrio_snapshot_menu(); break;
 			case MenuAction::XuluSettings: RunXuluSettings(); break;
 			case MenuAction::Diagnostics: RunDiagnosticsMenu(startupRecoveryRoot); break;
 			case MenuAction::BootGm9: SetSCFG(); DoGM9iBoot(); break;
@@ -1696,10 +1698,10 @@ int main(int argc, char **argv) {
 		if (cardStatus == CARD_INIT_NOT_NCARD) {
 			PrintToTop("This is not an N-Card.\n", -1, true);
 		} else if (cardStatus == CARD_INIT_HEADER_CRC) {
-			const auto *header = reinterpret_cast<const sNDSHeaderExt *>(cartHeader);
+			const auto *header = &cartHeader;
 			PrintToTop("Slot-1 header CRC error (16)\n", -1, true);
 			PrintToTop("Header CRC %04X\n", header->headerCRC16, false);
-			PrintToTop("Read CRC   %04X\n", swiCRC16(0xFFFF, cartHeader, 0x15E), false);
+			PrintToTop("Read CRC   %04X\n", swiCRC16(0xFFFF, &cartHeader, 0x15E), false);
 		} else {
 			PrintToTop("Slot-1 init error: %02X\n", (int)cardStatus, true);
 		}
@@ -1725,6 +1727,7 @@ int main(int argc, char **argv) {
 	
 	if (wasDSi) { if(access("sd:/nrioFiles", F_OK) != 0)mkdir("sd:/nrioFiles", 0777); } else { if(access("fat:/nrioFiles", F_OK) != 0)mkdir("fat:/nrioFiles", 0777); }
 	
+	if (!ErrorState) nrioMenuChime();
 	while(1) {
 		if (ErrorState) {
 			consoleClear();

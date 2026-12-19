@@ -1,6 +1,7 @@
 #include "save-files.h"
 #include "banked.h"
 #include "city-integrity.h"
+#include "diamond-integrity.h"
 #include "save-record.h"
 #include "save-session.h"
 
@@ -17,9 +18,19 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static const char journal[] = "fat:/dsystem/lastsave.sdb";
+#define JOURNAL_PATH "fat:/dsystem/lastsave.sdb"
+static const char journal[] = JOURNAL_PATH;
+
+// Stock can leave padding beyond the three record copies. Bind the
+// transaction to the file length and all bytes the decoder can consume.
+struct journal_snapshot {
+    off_t size;
+    uint8_t bytes[XULU_SAVE_RECORD_BYTES];
+};
 
 struct save_context {
+    struct journal_snapshot owner;
+    bool bound;
     const struct xulu_sram_bus *bus;
     char path[XULU_SAVE_PATH_BYTES];
     const char *seed;
@@ -136,48 +147,71 @@ bool xulu_create_fix(const char *name, const uint8_t *data, unsigned bytes)
     return publish_file(name,data,bytes,false) && matches_file(name,data,bytes,NULL);
 }
 
+static size_t record_bytes(const struct journal_snapshot *r)
+{
+    return r->size > (off_t)sizeof(r->bytes) ? sizeof(r->bytes) : (size_t)r->size;
+}
+
+static bool read_record(struct journal_snapshot *r)
+{
+    struct stat st;
+    if (stat(journal,&st) || !S_ISREG(st.st_mode) || st.st_size < 0) return false;
+    r->size=st.st_size;
+    size_t n=record_bytes(r);
+    FILE *file=fopen(journal,"rb");
+    if (!file) return false;
+    bool ok=fread(r->bytes,1,n,file)==n &&
+        (r->size>(off_t)n || fgetc(file)==EOF) && !ferror(file);
+    return !fclose(file) && ok;
+}
+
+static bool same_record(const struct save_context *c)
+{
+    struct journal_snapshot now;
+    return c->bound && read_record(&now) && c->owner.size==now.size &&
+           !memcmp(c->owner.bytes,now.bytes,record_bytes(&now));
+}
+
 static bool pending(void *p, bool *exists)
 {
-    (void)p;
-    if (!regular_or_missing(journal, exists)) return false;
+    struct save_context *c=p;
+    if (c->bound) {
+        *exists=true;
+        return same_record(c);
+    }
+    // No normal launch rotates an active journal. Never supersede a
+    // stranded old record, even if the live filename is absent.
+    bool old;
+    if (!regular_or_missing(JOURNAL_PATH ".xulu-old",&old) || old ||
+        !regular_or_missing(journal,exists)) return false;
     if (!*exists) return true;
-
-    // XMenu marks a completed save with a zero-filled 512-byte
-    // lastsave.sdb. It does not always remove the file.
-    FILE *file = fopen(journal, "rb");
-    if (!file) return false;
-    uint8_t data[512];
-    size_t size = fread(data, 1, sizeof(data), file);
-    bool ok = !ferror(file);
-    if (fclose(file)) ok = false;
-    if (!ok) return false;
-    if (size == 0 || size == sizeof(data)) {
-        size_t i = 0;
-        while (i < size && data[i] == 0) ++i;
-        if (i == size) {
-            // Remove only the confirmed empty marker so the next
-            // verified journal can use the stock filename directly.
-            if (unlink(journal)) return false;
-            *exists = false;
-        }
+    if (!read_record(&c->owner)) return false;
+    c->bound=true;
+    // Stock completion markers are empty or exactly one zero sector.
+    // A partial read or a longer file with a blank prefix is ambiguous.
+    size_t n=record_bytes(&c->owner);
+    size_t i=0;
+    while (i<n && i<512 && !c->owner.bytes[i]) ++i;
+    if (i==n || i==512) {
+        if ((c->owner.size!=0 && c->owner.size!=512) ||
+            !same_record(c) || unlink(journal)) return false;
+        c->bound=false;
+        *exists=false;
     }
     return true;
 }
 
-static bool stock_record_path(char path[XULU_SAVE_PATH_BYTES], bool *banked)
+static bool release_owner(struct save_context *c, const char *archive)
 {
-    *banked=true; // Preserve unreadable records.
-    uint8_t record[XULU_SAVE_RECORD_BYTES];
-    FILE *file = fopen(journal, "rb");
-    if (!file) return false;
-    size_t n = fread(record, 1, sizeof(record), file);
-    bool ok = !ferror(file) && n>0;
-    if (fclose(file)) ok = false;
-    return ok && xulu_parse_record(record, n, path, banked);
+    if (!same_record(c)) return false;
+    if (archive ? rename(journal,archive) : unlink(journal)) return false;
+    c->bound=false;
+    return true;
 }
 
-static bool keep_unmatched_save(const struct xulu_sram_bus *bus, uint8_t *first, uint8_t *second)
+static bool keep_unmatched_save(struct save_context *c, uint8_t *first, uint8_t *second)
 {
+    const struct xulu_sram_bus *bus=c->bus;
     if (!xulu_sram_read(bus, first) || !xulu_sram_read(bus, second) ||
         memcmp(first, second, XULU_STOCK_SRAM_BYTES)) return false;
     char folder[48], save[64], record[64];
@@ -192,7 +226,7 @@ static bool keep_unmatched_save(const struct xulu_sram_bus *bus, uint8_t *first,
         // Move the complete original record only after the SRAM backup
         // passed readback. Never guess which .SAV would belong to it.
         if (!publish_file(save, first, XULU_STOCK_SRAM_BYTES, false) ||
-            rename(journal, record)) return false;
+            !release_owner(c,record)) return false;
         printf("Previous SRAM backed up.\nDSYSTEM/xulu-recovery-%03u\n", i);
         return true;
     }
@@ -287,12 +321,20 @@ static bool retry_changed(void *p, const void *wanted, const void *actual, size_
 
 #endif
 
+static bool create_record(const uint8_t *record, size_t bytes)
+{
+    bool found;
+    return bytes && regular_or_missing(journal,&found) && !found &&
+           regular_or_missing(JOURNAL_PATH ".xulu-old",&found) && !found &&
+           publish_file(journal,record,bytes,false);
+}
+
 static bool mark_pending(void *p)
 {
     const struct save_context *c = p;
     uint8_t record[XULU_SAVE_RECORD_BYTES];
     size_t n = xulu_stock_save_record(c->path, record);
-    return n && publish_file(journal, record, n, false);
+    return create_record(record,n);
 }
 
 static bool publish_save(void *p, const void *data, size_t bytes)
@@ -300,20 +342,34 @@ static bool publish_save(void *p, const void *data, size_t bytes)
     const struct save_context *c = p;
     char target[XULU_SAVE_PATH_BYTES + 4];
     snprintf(target, sizeof(target), "fat:%s", c->path);
+    if (!same_record(c)) return false;
     // Do not replace an existing disk save with an erased SRAM image
     // after a dead battery or a loss of power to the save chip.
     if (blank_image(data, bytes)) {
         bool exists;
-        if (!regular_or_missing(target, &exists)) return false;
-        if (exists) return true;
+        if (!recover_previous(target,&exists)) return false;
+        // A blank window cannot validate a partially published replacement.
+        char side[XULU_SAVE_PATH_BYTES + 24];
+        bool found;
+        snprintf(side,sizeof(side),"%s.xulu-old",target);
+        if (!regular_or_missing(side,&found) || found) return false;
+        snprintf(side,sizeof(side),"%s.xulu-new",target);
+        if (!regular_or_missing(side,&found) || found) return false;
+        if (exists) {
+            struct stat st;
+            if (stat(target,&st) || st.st_size<=0) return false;
+            FILE *file=fopen(target,"rb");
+            if (!file) return false;
+            bool ok=save_tail(target,0,file,true);
+            return !fclose(file) && ok;
+        }
     }
     return publish_file(target, data, bytes, true);
 }
 
 static bool clear_pending(void *p)
 {
-    (void)p;
-    return unlink(journal) == 0;
+    return release_owner(p,NULL);
 }
 
 // The stock pair belongs to the cart. SYSTEM.SDB is executable launch
@@ -358,6 +414,54 @@ static bool bank_snapshot(const struct bank_device *d, const struct bank_pair *p
 }
 
 
+enum save_game { SAVE_GENERIC, SAVE_DIAMOND, SAVE_CITY };
+
+static enum save_game game_code(const uint8_t *code)
+{
+    if (!memcmp(code,"ADAE",4)) return SAVE_DIAMOND;
+    if (!memcmp(code,"YC2P",4)) return SAVE_CITY;
+    return SAVE_GENERIC;
+}
+
+// The stock journal records the save path, not the game code. Read the
+// sibling header, including for renamed ROMs. Do not trust a stale overlay.
+static bool pending_game(const char *path, enum save_game *game)
+{
+    char rom[XULU_SAVE_PATH_BYTES+4];
+    strcpy(rom,path);
+    const char *ext[]={".NDS",".DSI",".APP",".SRL"};
+    for (unsigned i=0; i<sizeof(ext)/sizeof(ext[0]); ++i) {
+        strcpy(rom+strlen(rom)-4,ext[i]);
+        FILE *f=fopen(rom,"rb");
+        if (!f) {
+            if (errno==ENOENT) continue;
+            return false;
+        }
+        uint8_t header[16];
+        bool ok=fread(header,1,sizeof(header),f)==sizeof(header) && !ferror(f);
+        if (fclose(f) || !ok) return false;
+        *game=game_code(header+12);
+        return true;
+    }
+    // Preserve checks for the original test files even after ROM removal.
+    *game=!strcasecmp(path,"fat:/BANKTEST/BYC2P.SAV") ? SAVE_CITY :
+          !strcasecmp(path,"fat:/BANKTEST/BADAE.SAV") ? SAVE_DIAMOND : SAVE_GENERIC;
+    return true;
+}
+
+static bool check_image(enum save_game game, const uint8_t *data, struct diamond_slot slots[2])
+{
+    if (game==SAVE_GENERIC || blank_image(data,BANK_SAVE_BYTES)) return true;
+    if (game==SAVE_CITY) {
+        if (city_valid(data)) return true;
+        puts("City checksum failed.");
+    } else {
+        if (diamond_valid(data,slots)) return true;
+        puts("Diamond save check failed.");
+    }
+    return false;
+}
+
 static bool finish_banked(struct save_context *c)
 {
     XULU_STEP("Saving both banks...");
@@ -376,16 +480,15 @@ static bool finish_banked(struct save_context *c)
     // when the worker also agrees with the registered physical pair.
     if (ok && active>=0) ok=verified_overlay(&pair);
     if (!ok) { puts("Cannot verify both save banks."); goto done; }
-    // Limit this experimental guard to the paired test file. A stable
-    // but corrupt snapshot must not replace a good save or its backup.
-    const bool city = !strcasecmp(c->path, "/BANKTEST/BYC2P.SAV");
-    if (city && !blank_image(data, BANK_SAVE_BYTES) && !city_valid(data)) {
-        puts("City checksum failed.\nDisk and journal kept.");
+    enum save_game game;
+    struct diamond_slot next[2]={0};
+    if (!pending_game(path,&game) || !check_image(game,data,next)) {
+        puts("Disk and journal kept.");
         ok=false;
         goto done;
     }
     bool present;
-    ok=recover_previous(path,&present);
+    ok=same_record(c) && recover_previous(path,&present);
     if (ok && present) {
         struct stat st;
         ok=!stat(path,&st) && st.st_size==BANK_SAVE_BYTES &&
@@ -398,10 +501,32 @@ static bool finish_banked(struct save_context *c)
             for (unsigned i=0;i<2;i++)
                 if (blank_image(data+i*BANK_BYTES,BANK_BYTES) &&
                     !blank_image(check+i*BANK_BYTES,BANK_BYTES)) ok=false;
-            if (ok) ok=publish_file(backup,check,BANK_SAVE_BYTES,false);
+            // Check the previous image before rotating the backup. A
+            // checksum alone does not distinguish old and new captures.
+            if (ok && game!=SAVE_GENERIC && !blank_image(check,BANK_SAVE_BYTES)) {
+                struct diamond_slot prior[2]={0};
+                ok=check_image(game,check,prior);
+                if (ok && game==SAVE_DIAMOND && (!next[0].data || !diamond_advances(next,prior))) {
+                    puts("Diamond save conflict.\nCheck trainer and counters.");
+                    ok=false;
+                }
+                // Freeplay has no verified monotonic counter. Only flag
+                // an exact return to the previous, different disk image.
+                if (ok && game==SAVE_CITY && matches_file(backup,data,BANK_SAVE_BYTES,NULL)) {
+                    puts("City matches older backup.\nCheck save before retry.");
+                    ok=false;
+                }
+            }
+            // If a prior rename left both versions, do not rotate a
+            // possibly torn live image over the verified backup.
+            char old[XULU_SAVE_PATH_BYTES+24];
+            bool prior;
+            snprintf(old,sizeof(old),"%s.xulu-old",path);
+            if (ok) ok=regular_or_missing(old,&prior) && !prior &&
+                       publish_file(backup,check,BANK_SAVE_BYTES,false);
         }
     }
-    if (ok) ok=publish_file(path,data,BANK_SAVE_BYTES,false) &&
+    if (ok) ok=same_record(c) && publish_file(path,data,BANK_SAVE_BYTES,false) &&
                matches_file(path,data,BANK_SAVE_BYTES,NULL) && clear_pending(c);
 done:
     free(check);
@@ -465,20 +590,23 @@ void xulu_bank_check(const char *rom)
     char name[XULU_SAVE_PATH_BYTES];
     if (!regular_or_missing(journal,&exists)) puts("Journal read error");
     else if (!exists) puts("No pending record");
-    else if (stock_record_path(name,&banked))
-        puts(banked?"Pending 4 Mbit save":"Pending ordinary save");
-    else puts("Empty or unknown record");
+    else {
+        struct journal_snapshot owner;
+        if (read_record(&owner) && xulu_parse_record(owner.bytes,record_bytes(&owner),name,&banked))
+            puts(banked?"Pending 4 Mbit save":"Pending ordinary save");
+        else puts("Empty or unknown record");
+    }
     free(image);
 }
 #endif
 
-static bool begin_banked(const char *rom, unsigned *overlay)
+static enum xulu_stage_result begin_banked(const char *rom, unsigned *overlay)
 {
     XULU_STEP("Preparing 4 Mbit save...");
     char name[XULU_SAVE_PATH_BYTES], path[XULU_SAVE_PATH_BYTES+4];
-    if (!xulu_stock_save_path(rom,name)) return false;
+    if (!xulu_stock_save_path(rom,name)) return XULU_STAGE_ERROR;
     uint8_t *image=malloc(BANK_BYTES);
-    if (!image) return false;
+    if (!image) return XULU_STAGE_ERROR;
     bool ok=read_bank_image(rom,image);
     struct bank_device d;
     struct bank_pair pair;
@@ -490,7 +618,13 @@ static bool begin_banked(const char *rom, unsigned *overlay)
         bool present;
         ok=regular_or_missing(BANK_OVERLAY,&present) && (!present || verified_overlay(&pair));
     }
-    if (!ok) { free(image); puts("4 Mbit patch unavailable."); return false; }
+    if (!ok) { free(image); puts("4 Mbit patch unavailable."); return XULU_STAGE_ERROR; }
+    // A layout miss is the one recoverable case. Ask before recovering
+    // files, changing the pair, or publishing the new owner's journal.
+    if (patch==BANK_PATCH_MISS && !xulu_confirm_unpatched()) {
+        free(image);
+        return XULU_STAGE_CANCELLED;
+    }
     snprintf(path,sizeof(path),"fat:%s",name);
     bool present;
     struct stat st;
@@ -502,11 +636,10 @@ static bool begin_banked(const char *rom, unsigned *overlay)
            read_save_prefix(path,save,BANK_SAVE_BYTES) && matches_file(path,save,BANK_SAVE_BYTES,NULL);
         if (!ok) puts("Need a 512 KiB save.");
     } else if (ok) memset(save,0xff,BANK_SAVE_BYTES);
-    if (ok && present && !strcasecmp(name, "/BANKTEST/BYC2P.SAV") &&
-        !memcmp(image+12, "YC2P", 4) && !blank_image(save, BANK_SAVE_BYTES) &&
-        !city_valid(save)) {
-        puts("City checksum failed.\nLaunch stopped.");
-        ok=false;
+    if (ok && present) {
+        struct diamond_slot slots[2];
+        ok=check_image(game_code(image+12),save,slots);
+        if (!ok) puts("Launch stopped.");
     }
     // Do not replace the old overlay until the backing data also checks out.
     if (ok) {
@@ -538,13 +671,12 @@ static bool begin_banked(const char *rom, unsigned *overlay)
     }
     free(check);
     free(save);
-    if (!ok) { puts("4 Mbit setup failed."); return false; }
+    if (!ok) { puts("4 Mbit setup failed."); return XULU_STAGE_ERROR; }
     uint8_t record[XULU_SAVE_RECORD_BYTES];
     const size_t size=xulu_bank_record(name,record);
-    if (!size || !publish_file(journal,record,size,false)) return false;
+    if (!create_record(record,size)) return XULU_STAGE_ERROR;
     *overlay=mask;
-    if (!*overlay) puts("No ARM7 save patch.\nProgress may be lost.");
-    return true;
+    return XULU_STAGE_READY;
 }
 
 #endif
@@ -558,10 +690,10 @@ bool xulu_stage_game_save(const char *rom, const struct xulu_sram_bus *bus,
                           unsigned selector, bool enhanced)
 {
     unsigned overlay;
-    return xulu_stage_launch_save(rom,bus,selector,enhanced,&overlay);
+    return xulu_stage_launch_save(rom,bus,selector,enhanced,&overlay)==XULU_STAGE_READY;
 }
 
-bool xulu_stage_launch_save(const char *rom, const struct xulu_sram_bus *bus,
+enum xulu_stage_result xulu_stage_launch_save(const char *rom, const struct xulu_sram_bus *bus,
                             unsigned selector, bool enhanced, unsigned *overlay)
 {
     XULU_STEP("Checking save files...");
@@ -570,7 +702,7 @@ bool xulu_stage_launch_save(const char *rom, const struct xulu_sram_bus *bus,
     char selected[XULU_SAVE_PATH_BYTES];
     if (standard && !xulu_stock_save_path(rom, selected)) {
         puts("Invalid game save path.");
-        return false;
+        return XULU_STAGE_ERROR;
     }
     struct save_context c = {.bus = bus};
     char original[XULU_SAVE_PATH_BYTES];
@@ -578,44 +710,55 @@ bool xulu_stage_launch_save(const char *rom, const struct xulu_sram_bus *bus,
         const size_t length = strlen(selected);
         if (length + 4 >= sizeof(selected)) {
             puts("DSi save path too long.");
-            return false;
+            return XULU_STAGE_ERROR;
         }
         strcpy(original, selected);
         strcpy(selected + length - 4, ".dsi.SAV");
         c.seed = original;
     }
     bool exists;
-    if (!pending(&c, &exists)) return false;
-    if (!exists && selector == 0) return true;
+    if (!pending(&c, &exists)) return XULU_STAGE_ERROR;
+    if (!exists && selector == 0) return XULU_STAGE_READY;
     bool banked=false;
-    const bool unmatched = exists && !stock_record_path(c.path,&banked);
+    const bool unmatched = exists && !xulu_parse_record(c.owner.bytes,record_bytes(&c.owner),c.path,&banked);
+    // A torn header can end before the first slash. It has no reliable
+    // type, so do not move it into single-window recovery.
+    if (unmatched) {
+        const uint8_t *b=c.owner.bytes;
+        unsigned len=b[0] | (unsigned)b[1]<<8;
+        if (c.owner.size<6 || (len && len<=XULU_SAVE_PATH_BYTES && !memcmp(b,b+2,2) &&
+            !memcmp(b,b+4,2) && c.owner.size<(off_t)(12+3*len))) {
+            puts("Incomplete save record.");
+            return XULU_STAGE_ERROR;
+        }
+    }
     if (banked) {
         if (unmatched || !finish_banked(&c)) {
             puts("4 Mbit save still pending.");
-            return false;
+            return XULU_STAGE_ERROR;
         }
         exists=false;
-        if (!selector) return true;
+        if (!selector) return XULU_STAGE_READY;
     }
     if (selector==4) {
 #ifdef XULU_BRIDGE
-        return false; // The bridge can finish saves but never stages a game.
+        return XULU_STAGE_ERROR; // The bridge can finish saves but never stages a game.
 #else
         if (enhanced) {
             puts("4 Mbit patch needs DS mode.");
-            return false;
+            return XULU_STAGE_ERROR;
         }
-        if (exists && !xulu_stage_native_save(NULL,bus,0)) return false;
+        if (exists && !xulu_stage_native_save(NULL,bus,0)) return XULU_STAGE_ERROR;
         return begin_banked(rom,overlay);
 #endif
     }
-    if (mkdir("fat:/dsystem", 0777) && errno != EEXIST) return false;
+    if (mkdir("fat:/dsystem", 0777) && errno != EEXIST) return XULU_STAGE_ERROR;
     uint8_t *first = malloc(XULU_STOCK_SRAM_BYTES), *second = malloc(XULU_STOCK_SRAM_BYTES);
     if (!first || !second) {
         free(first);
         free(second);
         puts("Not enough memory for save.");
-        return false;
+        return XULU_STAGE_ERROR;
     }
     enum xulu_save_result result;
     const char *phase = "save writeback";
@@ -628,7 +771,7 @@ bool xulu_stage_launch_save(const char *rom, const struct xulu_sram_bus *bus,
         puts("Could not initialize menu save mode.");
         free(first);
         free(second);
-        return false;
+        return XULU_STAGE_ERROR;
     }
     const struct xulu_save_io io = {
         &c, pending, load_save, write_sram, read_sram, mark_pending,
@@ -650,14 +793,15 @@ bool xulu_stage_launch_save(const char *rom, const struct xulu_sram_bus *bus,
         size_t i = 0;
         while (i < XULU_STOCK_SRAM_BYTES && first[i] == 0xff) ++i;
         if (i != XULU_STOCK_SRAM_BYTES) {
+            bool ok=same_record(&c);
             free(first);
             free(second);
-            return true;
+            return ok ? XULU_STAGE_READY : XULU_STAGE_ERROR;
         }
     }
     if (unmatched) {
         phase = "SRAM recovery backup";
-        result = keep_unmatched_save(bus, first, second)
+        result = keep_unmatched_save(&c, first, second)
                  ? XULU_SAVE_OK : XULU_SAVE_COMMIT_FAILED;
     } else {
         if (exists) XULU_STEP("Writing previous save...");
@@ -685,5 +829,5 @@ bool xulu_stage_launch_save(const char *rom, const struct xulu_sram_bus *bus,
     else if (result != XULU_SAVE_OK) printf("Could not complete %s.\n", phase);
     free(first);
     free(second);
-    return result == XULU_SAVE_OK;
+    return result == XULU_SAVE_OK ? XULU_STAGE_READY : XULU_STAGE_ERROR;
 }

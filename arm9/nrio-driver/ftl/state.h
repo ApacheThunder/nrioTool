@@ -39,7 +39,7 @@ extern u8 nrio_new_sector_request;
 extern u32 nrio_sector_count;
 extern u32 nrio_zone_map_fingerprints[256];
 extern bool nrio_browser_ecc;
-extern u32 nrio_browser_corrected;
+#include "read-stats.h"
 extern u32 nrio_bus_fault;
 /* A short or stalled transfer invalidates the mount and suppresses further I/O
  * until startup can cleanly validate the cart again. */

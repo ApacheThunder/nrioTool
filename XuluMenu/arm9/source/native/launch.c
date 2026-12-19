@@ -580,12 +580,32 @@ void xulu_launch_homebrew(const char *path, int argc, const char **argv)
     }
 }
 
-bool xulu_prepare_retail_save(const char *path, unsigned save_type, bool enhanced, unsigned *overlay)
+#ifndef XULU_BRIDGE
+bool xulu_confirm_unpatched(void)
+{
+    XULU_STEP("Unsupported save layout");
+    puts("4 Mbit ARM7 patch unavailable.\n"
+         "This game may launch, but\n"
+         "saving may not work.\n\n"
+         "A  Launch anyway\n"
+         "B  Return to browser");
+    // A held from the file picker is not consent. Prefer Back on a chord
+    // and consume the release so the browser does not also go up a folder.
+    const unsigned buttons = KEY_A | KEY_B;
+    do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & buttons);
+    unsigned choice;
+    do { swiWaitForVBlank(); scanKeys(); choice = keysDown() & buttons; } while (!choice);
+    do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & buttons);
+    return choice == KEY_A;
+}
+#endif
+
+enum xulu_stage_result xulu_prepare_retail_save(const char *path, unsigned save_type, bool enhanced, unsigned *overlay)
 {
     const bool was_arm7 = (REG_EXMEMCNT & ARM7_OWNS_CARD) != 0;
     const struct xulu_sram_bus bus = {NULL, save_transfer, save_write_stripe};
     sysSetCardOwner(BUS_OWNER_ARM9);
-    const bool ok = xulu_stage_launch_save(path, &bus, save_type, enhanced, overlay);
+    const enum xulu_stage_result ok = xulu_stage_launch_save(path, &bus, save_type, enhanced, overlay);
     sysSetCardOwner(was_arm7 ? BUS_OWNER_ARM7 : BUS_OWNER_ARM9);
     return ok;
 }
@@ -606,7 +626,9 @@ void xulu_launch_native_game(const char *path)
     }
     bytes = st.st_size;
     unsigned overlay=0;
-    if (!xulu_prepare_retail_save(path, save_type, false, &overlay)) goto prompt;
+    const enum xulu_stage_result saved = xulu_prepare_retail_save(path, save_type, false, &overlay);
+    if (saved == XULU_STAGE_CANCELLED) return;
+    if (saved != XULU_STAGE_READY) goto prompt;
     stock_slot = prepare_b7_map(path, &st, false, overlay);
     if (stock_slot) {
         // Stock selects the verified map and final save mode on ARM9,

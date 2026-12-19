@@ -62,8 +62,8 @@ stop the conversion.
 This replaces the old direct-boot ROM route and can overwrite parts of its
 ROM. It does not format the filesystem. Power loss before completion can
 still interrupt the conversion, so keep the backup on independent storage.
-After verifying normal boot, you can install XuluMenu to NAND using the
-separate **uDisk setup** menu.
+After verifying normal boot, choose **Utility Menu → Install XuluMenu (file)**
+to install the file menu while keeping the working firmware.
 
 Apache Thunder reported four successful direct-boot bootleg conversions.
 On the Layton cart, safe mode and stock uDisk both booted without a

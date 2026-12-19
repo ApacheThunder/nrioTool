@@ -8,7 +8,7 @@
 #include "../../source/file-browser/copy-index.h"
 #endif
 bool nrio_browser_ecc;
-u32 nrio_browser_corrected;
+struct nrio_read_stats nrio_reads;
 
 /* A NAND page holds four sectors. Resolve the page and load spare once,
  * then use its selected row for each raw sector read. */
@@ -52,13 +52,16 @@ read_page:
         nrio_page_operation(NRIO_PAGE_READ_RAW_SECTOR);
         if (nrio_bus_fault || !nrio_browser_ecc) return;
         int status = nrio_check_sector(nrio_read_buffer, nrio_spare + 16 * nrio_sector_in_page);
+        if (!attempt) ++nrio_reads.checked;
+        else ++nrio_reads.retries;
         if (status < 3) {
 #ifdef ARM9
             if (nrio_observer.count)
                 copy_observe(&nrio_observer,nrio_current_sector,
                     nrio_nand_address+nrio_sector_in_page*512, status || attempt);
 #endif
-            if (status == 1) ++nrio_browser_corrected;
+            if (status == 1) ++nrio_reads.corrected;
+            if (status == 2) ++nrio_reads.code_bits;
             return;
         }
         // Repeat the NAND page selection, including its spare codes.
@@ -67,5 +70,6 @@ read_page:
             if (nrio_bus_fault) return;
         }
     }
+    ++nrio_reads.failed;
     nrio_latch_bus_fault();
 }

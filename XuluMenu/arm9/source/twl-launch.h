@@ -12,7 +12,8 @@ bool xulu_browser_writes(bool enable);
 bool xulu_finish_twl_save(void);
 const char *xulu_twl_mount_error(void);
 void xulu_launch_twl_homebrew(const char *path);
-void xulu_launch_twl(const char *path, bool enhanced);
+enum xulu_twl_result { XULU_TWL_FAILED, XULU_TWL_CANCELLED };
+enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced);
 
 #ifdef __cplusplus
 }

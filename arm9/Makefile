@@ -55,6 +55,7 @@ ifneq ($(BUILD),$(notdir $(CURDIR)))
 #---------------------------------------------------------------------------------
 
 export ARM9ELF := $(CURDIR)/$(TARGET).elf
+export XULU_NATIVE := $(CURDIR)/../XuluMenu/arm9/source/native
 export NRIO_DRIVER := $(CURDIR)/nrio-driver
 
 export VPATH := $(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
@@ -93,7 +94,7 @@ export OFILES_SOURCES := $(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(SFILES:.s=.o)
 export OFILES_NRIO := $(patsubst nrio-driver/%.c,nrio/%.itcm.o,\
                       $(wildcard nrio-driver/card/*.c nrio-driver/dldi/*.c \
                                  nrio-driver/ftl/*.c nrio-driver/nand/*.c))
-export OFILES := $(BMPFILES:.bmp=.o) $(OFILES_BIN) $(OFILES_SOURCES) $(OFILES_NRIO)
+export OFILES := snapshot-banked.o snapshot-save-record.o snapshot-bank-patch.o $(BMPFILES:.bmp=.o) $(OFILES_BIN) $(OFILES_SOURCES) $(OFILES_NRIO)
 
 export HFILES := $(BMPFILES:.bmp=.h) $(addsuffix .h,$(subst .,_,$(BINFILES)))
 
@@ -126,6 +127,10 @@ $(ARM9ELF) : $(OFILES) ../nrio-driver/tcm-check.ld
 	@$(LD)  $(LDFLAGS) -Wl,-T,../nrio-driver/tcm-check.ld $(OFILES) $(LIBPATHS) $(LIBS) -o $@
 
 #---------------------------------------------------------------------------------
+# Reuse the menu's journal, bank ECC and overlay checks on the guarded cart mount.
+snapshot-%.o: $(XULU_NATIVE)/%.c ../Makefile
+	@$(CC) $(CFLAGS) -DXULU_BRIDGE -DXULU_BANK_ROOT='"cart:/dsystem/"' -ffunction-sections -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
+
 # devkitARM places code from *.itcm.o in ARM9 ITCM. Keep ARM mode for
 # the two bus hot paths, as in the standalone BlocksDS driver.
 nrio/card/bus.itcm.o nrio/card/fifo.itcm.o: NRIO_MODE := -marm

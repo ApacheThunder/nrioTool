@@ -10,7 +10,10 @@ enum {
     BANK_FIRST = 0x400000,
     BANK_LIMIT = 0x600000
 };
-#define BANK_OVERLAY "fat:/dsystem/system.sdb"
+#ifndef XULU_BANK_ROOT
+#define XULU_BANK_ROOT "fat:/dsystem/"
+#endif
+#define BANK_OVERLAY XULU_BANK_ROOT "system.sdb"
 struct bank_pair {
     uint32_t addr[2], pages;
 };

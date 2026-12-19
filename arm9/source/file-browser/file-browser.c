@@ -463,7 +463,7 @@ static bool progress(void *context, bool verify, uint64_t done, uint64_t total)
         printf("Reused %lu KiB         ", (unsigned long)(nrio_transfer.resumed / 1024));
         WorkspaceAt(8, 128);
         printf("Retry %u   ECC %lu      ", nrio_transfer.retries,
-               (unsigned long)nrio_browser_corrected);
+               (unsigned long)nrio_reads.corrected);
     }
     scanKeys();
     return !(keysHeld() & KEY_B);
@@ -477,7 +477,7 @@ static void transfer_failure(bool cancelled, const char *name)
              cancelled ? "Transfer stopped" : "Transfer failed", display(name,30),
              nrio_transfer.phase ? nrio_transfer.phase : "Copy",
              (unsigned long)(nrio_transfer.offset / 1024), nrio_transfer.retries,
-             (unsigned long)nrio_browser_corrected,
+             (unsigned long)nrio_reads.corrected,
              nrio_transfer.retained ? "Partial kept. Paste the same\nitem here again to resume."
                                      : "Source kept.");
     message(detail);
@@ -1128,7 +1128,7 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
 void nrio_file_browser(bool sd, bool slot2, bool slot1_fat)
 {
     nrio_browser_ecc = true;
-    nrio_browser_corrected = 0;
+    nrio_reads = (struct nrio_read_stats){0};
     SelectBotConsole();
     TopDebugOverlayBegin();
     struct volume volumes[3];

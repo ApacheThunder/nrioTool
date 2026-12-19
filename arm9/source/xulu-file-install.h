@@ -19,6 +19,18 @@ inline int present(const char *path) {
     if (stat(path,&st)) return errno==ENOENT ? 0 : -1;
     return S_ISREG(st.st_mode) ? 1 : -1;
 }
+constexpr const char *overrides[]={testBoot,"cart:/udisk.nds","cart:/autorun1.nds",
+                                   "cart:/autorun2.nds","cart:/autorun3.nds"};
+// These describe file priority, not which hidden firmware the cart runs.
+inline const char *firstBootFile(bool stockFirmware) {
+    for (unsigned i=stockFirmware ? 2 : 0; i<sizeof(overrides)/sizeof(*overrides); ++i) {
+        int found=present(overrides[i]);
+        if (found<0) return "check failed";
+        if (found) return overrides[i]+6;
+    }
+    int found=present(live);
+    return found<0 ? "check failed" : found ? "xmenu.dat" : "none";
+}
 inline bool same(nrio_file_id a,nrio_file_id b) {
     return a.bytes==b.bytes && a.crc==b.crc;
 }
@@ -75,6 +87,16 @@ inline bool xulu(const char *path,size_t bytes) {
     return true;
 }
 inline bool bundled(void *,FILE *out) { return nrio_asset_stream(NRIO_ASSET_XMENU,out); }
+
+inline const char *menuStatus(nrio_file_id menu, nrio_file_id &installed) {
+    installed={};
+    int found=present(live);
+    if (!found) return "No xmenu.dat";
+    if (found<0 || !nrio_file_identify(live,limit,&installed)) return "Cannot read xmenu.dat";
+    if (same(menu,installed)) return "Matches bundle";
+    if (xulu(live,installed.bytes)) return "Different XuluMenu build";
+    return stock(live) ? "Stock XMenu" : "Unknown menu";
+}
 
 inline const char *install(nrio_file_id menu) {
     static XuluConfig config{};
@@ -151,7 +173,7 @@ inline const char *install(nrio_file_id menu) {
         if (rename(testBoot,parked)) return "Installed. Check boot.nds.";
     }
     puts(saved ? "Cart XMENU.BAK unchanged." : "Cart XMENU.BAK rechecked.");
-    const char *overrides[]={testBoot,"cart:/udisk.nds","cart:/autorun1.nds","cart:/autorun2.nds","cart:/autorun3.nds"};
+
     for (auto path:overrides) if (present(path)) {
         printf("Higher priority: %s\n",path+6);
         return updating ? "Menu updated. Override kept." : "Menu installed. Override kept.";

@@ -24,7 +24,7 @@ bool bank_layout(const struct bank_device *d, const struct bank_pair *p)
 
 bool bank_lookup(const struct bank_device *d, struct bank_pair *p)
 {
-    FILE *f = fopen("fat:/dsystem/savetype.sdb", "rb");
+    FILE *f = fopen(XULU_BANK_ROOT "savetype.sdb", "rb");
     if (!f)
         return false;
     *p = (struct bank_pair){{0, 0}, d->pages};

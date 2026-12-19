@@ -3,6 +3,7 @@
 #include <string.h>
 #include "my_sdmmc.h"
 #include "../../common/card-init-ipc.h"
+#include "../../common/menu-sound.h"
 
 extern u32 nrio_card_init_arm7(void);
 
@@ -30,6 +31,17 @@ void ReturntoDSiMenu() {
 		readCommand |= BIT(0);
 		writePowerManagement(0x10, readCommand);*/
 	}
+}
+
+static void playMenuSound(void *address, void *context) {
+    const int channel = context ? 1 : 0;
+    const unsigned bytes = context ? NRIO_CLICK_BYTES : NRIO_CHIME_BYTES;
+    SCHANNEL_CR(channel) = 0;
+    SCHANNEL_SOURCE(channel) = (u32)address;
+    SCHANNEL_TIMER(channel) = SOUND_FREQ(NRIO_SAMPLE_RATE);
+    SCHANNEL_LENGTH(channel) = bytes / 4;
+    SCHANNEL_CR(channel) = SCHANNEL_ENABLE | SOUND_FORMAT_8BIT | SOUND_ONE_SHOT |
+                           SOUND_VOL(76) | SOUND_PAN(64);
 }
 
 void powerButtonCB() { exitflag = true; }
@@ -66,6 +78,9 @@ int main() {
 	initClockIRQ();
 	if (UnlockedSCFG)touchInit();
 	fifoInit();
+	installSoundFIFO();
+	fifoSetAddressHandler(NRIO_CHIME_FIFO, playMenuSound, NULL);
+	fifoSetAddressHandler(NRIO_CLICK_FIFO, playMenuSound, (void *)1);
 	SetYtrigger(80);
 	if (UnlockedSCFG) { my_installSystemFIFO(); } else { installSystemFIFO(); }
 	irqSet(IRQ_VCOUNT, VcountHandler);

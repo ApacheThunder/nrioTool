@@ -34,6 +34,39 @@ It checks the NAND, boot spare records, boot tables, and filesystem without writ
 | Fix safe mode for DSi, replace a safe-mode ROM, or undo a bypass | [Patch, replace, or bypass safe mode](docs/safe-mode.md) |
 | Update stock uDisk, install XuluMenu, or rebuild the filesystem | [Update, format, and set up a cart](docs/update-and-format.md) |
 
+## Inspect a cart before updating
+
+Choose **Utility Menu → XuluMenu status** on DSi. The report reads the
+cart without installing anything. Compare installed and bundled CRC32
+build IDs. A difference alone cannot establish release order. The backup
+check verifies stock patch resources. Keep an independent full backup.
+
+The two boot rows show the first file for each firmware family. Stock
+tries numbered autoruns 1–3 before xmenu.dat. Xulu replacements check
+boot.nds and udisk.nds first. The Xulu row shows file priority assuming
+the menu is enabled. Check Auto XMenu separately on older replacements.
+These rows do not identify the hidden firmware or account for held keys.
+
+The last File Browser session counts checked NRIO sector reads, corrected
+data, ECC-bit events, extra reads and checks that exhausted all attempts.
+These are events, not unique bad blocks or lifetime wear. A copy retry can
+span many sectors. Reopening File Browser or changing carts resets the
+counts. For a physical sample, open **Check Cart → Y**. The
+[health scan](docs/diagnose-and-back-up.md#check-nand-health) reads
+block zero and samples other blocks without programming NAND.
+
+## Menu audio
+
+A two-note chime plays when the main menu opens. Moving the selection
+with **D-pad Up/Down** or touch plays a short click. The clips are
+generated in memory. No audio files are needed on the SD.
+
+nrioTool keeps the cartridge header in a private buffer. During DSi
+startup, libnds on ARM7 still consults the running application's header
+to choose the touchscreen and audio codec interface. Keeping that header
+intact preserved sound through cartridge setup, XuluMenu and Pokémon
+Diamond on the test DSi.
+
 ## Usage
 
 1. On DSi, put `nrioTool.nds` and a folder named `nrioFiles` on the SD card. Launch with DSi SD access, for example from Unlaunch. Recovery inputs and backups go in `sd:/nrioFiles`.
@@ -101,7 +134,7 @@ save files and pending save records untouched.
   needed.
 
 **Utility Menu → XuluMenu settings** on DSi edits the N-Card's
-`DSYSTEM/XULU.INI`. Use Up and Down to select an option, Left and Right
+`DSYSTEM/XULU.INI`. Use **D-pad Up/Down** to select an option, **D-pad Left/Right**
 to change it, START to save and B to cancel. Saving verifies a temporary
 copy, rotates the previous settings to `XULU.CBK` and checks the final file.
 Choose the theme in XuluMenu. The editor preserves the theme and unknown keys.
@@ -201,3 +234,44 @@ The browser checks spare ECC on the linked N-Card driver. Corrected reads
 do not scrub NAND or guarantee clean raw B7 access. A latched bus failure
 still stops the transfer. Remount before retrying. Run
 `sh tests/copy-retry.sh` for the host regressions.
+
+## Read-only save snapshots
+
+Launch nrioTool directly from the DSi SD with the N-Card inserted, before
+booting the cart's menu. Choose **Utility Menu → Save snapshot (read only)**.
+Use **A** to capture the pending save. If the journal is missing, use **X**
+to choose a comparison `.SAV` or **A** to capture raw memory alone. A valid
+pending record takes precedence over the comparison file.
+
+Each run creates a new `sd:/SNAP000`, `SNAP001`, etc. Keep the entire folder.
+`REPORT.TXT` describes the capture. `SAVE00.BIN` and `SAVE01.BIN` are copies
+of the existing save and 4 Mbit backup when present. `LOW`, `HIGH` and
+`SRAM` files preserve the repeated reads. Invalid or unavailable banks
+may have no capture. An incomplete run can leave partial files on SD.
+
+`EXPORT.SAV` is a separate 512 KiB candidate. It requires a verified banked
+journal, matching overlay and stable memory reads. With one erased bank,
+the export combines SRAM with the populated bank. With two populated
+banks, the export is an exact disk copy only if both banks together match
+the disk and SRAM matches one of them. Verification checks the copied bytes, not game-specific
+progress. A raw-only result can still contain newer progress. Do not
+replace the cart save based on file size alone. This action never commits
+a pending save or restores data to the N-Card.
+
+### Compare captured saves on the DSi
+
+In **Save snapshot (read only)** press **Y** for saved captures. The
+reviewer reads the SD directly. **D-pad Left/Right** cycles through `DIA00` to
+`DIA99` and `SNAP000` to `SNAP999`. It starts at the highest numbered
+SNAP folder. **B** returns without creating a file.
+
+Diamond comparisons use trainer data, general record checksums, counters
+and play time. A newer SRAM record can be a normal pending save. When
+the existing export already matches, keep it. Other games may show only
+a byte match or no supported comparison.
+
+For an eligible Diamond snapshot with a blank disk half, **X** opens a
+second review. **A** creates a verified `sd:/RECnnn/COPY.SAV` in a new
+folder. **B** cancels. A missing journal leaves ownership unconfirmed.
+Keep the original capture and test a duplicate before relying on the copy.
+The reviewer does not install saves or change the N-Card.

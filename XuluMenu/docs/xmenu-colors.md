@@ -144,6 +144,20 @@ G9=31
 B9=31
 ```
 
+## Test the example
+
+Save the INI block above as plain text in `DSYSTEM/THEMES/Slate/GLOBAL.INI`.
+Use copies of the starter C_FILE.BMP and DESKTOP.BMP. A wallpaper pixel
+with channels (12, 20, 28) becomes (7, 15, 23) in the header and
+(5, 13, 21) in the footer. The center loading dot should be white.
+In XuluMenu, add a different DESKTOP2.BMP to exercise page changes.
+Leave the original skin untouched and use **B** to cancel the preview.
+
+The comparison test reads this page's INI block directly. It checks the
+18 color values, both decoded images and three shaded panels against
+the stock ARM9 routines. Run the browser tests as well for transparent
+icons, corrupt banner fallbacks and animated folder art.
+
 ## Verification
 
 The comparison uses the stock xmenu.dat shipped with the nrioTool

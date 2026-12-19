@@ -2,6 +2,7 @@
 #define XULU_NATIVE_SAVE_FILES_H
 
 #include "save-transport.h"
+#include "launch.h"
 
 bool xulu_create_fix(const char *, const uint8_t *, unsigned);
 bool xulu_write_fix(const char *, const uint8_t *, unsigned);
@@ -14,7 +15,7 @@ bool xulu_stage_game_save(const char *rom, const struct xulu_sram_bus *bus,
                           unsigned selector, bool enhanced);
 
 // The overlay decision belongs to this launch only. Never infer it from a stale file.
-bool xulu_stage_launch_save(const char *rom, const struct xulu_sram_bus *bus,
+enum xulu_stage_result xulu_stage_launch_save(const char *rom, const struct xulu_sram_bus *bus,
                             unsigned selector, bool enhanced, unsigned *overlay);
 
 #endif

@@ -12,7 +12,9 @@ enum xulu_slot1_init { XULU_SLOT1_INIT_SKIPPED, XULU_SLOT1_INIT_OK, XULU_SLOT1_I
 enum xulu_slot1_init xulu_stock_slot1_init(bool from_nand);
 bool xulu_stock_stage1_commands(uint32_t setup_word);
 bool xulu_finish_pending_native_save(void);
-bool xulu_prepare_retail_save(const char *path, unsigned save_type, bool enhanced, unsigned *overlay);
+enum xulu_stage_result { XULU_STAGE_ERROR, XULU_STAGE_READY, XULU_STAGE_CANCELLED };
+bool xulu_confirm_unpatched(void);
+enum xulu_stage_result xulu_prepare_retail_save(const char *path, unsigned save_type, bool enhanced, unsigned *overlay);
 bool xulu_select_twl_rom_map(const char *path, uint32_t bytes, unsigned save_type,
                              bool enhanced, unsigned overlay, uint32_t *selected);
 void xulu_launch_homebrew(const char *path, int argc, const char **argv);

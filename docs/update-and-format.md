@@ -7,6 +7,10 @@ any files you want to keep to separate storage. Hidden uDisk or XuluMenu
 firmware and the `xmenu.dat` menu file are different things. If the
 firmware works and only the files are missing, skip the firmware install.
 
+Before installing, check **Utility Menu → XuluMenu status**. Preserve
+unrelated launchers before moving them. If progress is missing, follow
+the [save snapshot guide](../XuluMenu/docs/save-recovery.md) first.
+
 For XuluMenu, choose **Utility Menu → Install XuluMenu (file)** in DSi
 mode. It updates `xmenu.dat` and keeps the stock resources in
 `DSYSTEM/XMENU.BAK`. Leave working uDisk firmware in place.
@@ -74,8 +78,10 @@ or change the boot tables.
 For XuluMenu itself, use the file installer and boot `xmenu.dat`. On one
 N-Card with an older XuluMenu uDisk replacement, Pokémon Diamond lost
 progress when launched through a test `boot.nds`. The pending record
-disappeared during startup without updating the save file. The cause is
-still under investigation. With the override removed, `xmenu.dat` kept
+disappeared during startup without updating the save file. In the matching Autoboot Compact firmware replay,
+the old homebrew launcher moved the banked record into
+`DSYSTEM/xulu-recovery-NNN/` with a 256 KiB SRAM copy. Preserve any such
+folders. The SRAM copy alone is incomplete for 4 Mbit saves. With the override removed, `xmenu.dat` kept
 progress across both a cold boot and a switch to Zelda and back.
 
 After verification, check the **N-Card root** for overrides. The installer

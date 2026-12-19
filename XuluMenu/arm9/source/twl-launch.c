@@ -169,12 +169,12 @@ bool xulu_finish_twl_save(void)
     return saved;
 }
 
-static bool prepare_twl_save(const char *path, unsigned save_type, bool enhanced, unsigned *overlay)
+static enum xulu_stage_result prepare_twl_save(const char *path, unsigned save_type, bool enhanced, unsigned *overlay)
 {
     char cwd[PATH_MAX];
     if (!getcwd(cwd, sizeof(cwd))) {
         puts("Could not resolve N-Card folder.");
-        return false;
+        return XULU_STAGE_ERROR;
     }
     // The browser returns a filename relative to the selected folder.
     // The stock save journal needs a path rooted on the N-Card.
@@ -184,13 +184,13 @@ static bool prepare_twl_save(const char *path, unsigned save_type, bool enhanced
     const int written = snprintf(absolute, sizeof(absolute), "%s%s%s", cwd, separator, path);
     if (written < 0 || (size_t)written >= sizeof(absolute)) {
         puts("Game save path is too long.");
-        return false;
+        return XULU_STAGE_ERROR;
     }
     save_writes_enabled = true;
-    const bool saved = xulu_prepare_retail_save(absolute, save_type, enhanced, overlay);
+    const enum xulu_stage_result saved = xulu_prepare_retail_save(absolute, save_type, enhanced, overlay);
     save_writes_enabled = false;
 #ifndef XULU_STANDALONE_TWL
-    if (!saved) {
+    if (saved == XULU_STAGE_ERROR) {
         if (slot1_init == XULU_SLOT1_INIT_SKIPPED) puts("Stock Slot-1 setup skipped.");
         if (slot1_init == XULU_SLOT1_INIT_OK)
             puts(slot1_header_from_nand ? "Stock setup sent via NAND header." : "Stock Slot-1 setup sent.");
@@ -334,19 +334,19 @@ void xulu_launch_twl_homebrew(const char *path)
                        xulu_twl_checksum(stage->header, 0x160), false);
 }
 
-void xulu_launch_twl(const char *path, bool enhanced)
+enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
 {
     XULU_STEP("Reading game header...");
     struct xulu_twl_layout_mailbox arm7;
     if (!read_twl_arm7(&arm7) || !arm7.dsi_mode || !(arm7.scfg_ext & BIT(15))) {
         puts("ARM7 DSi RAM is unavailable.");
-        return;
+        return XULU_TWL_FAILED;
     }
     struct xulu_twl_staging *stage = (struct xulu_twl_staging *)XULU_TWL_STAGE_BASE;
     struct xulu_twl_segment images[4];
     if (!read_twl_header(path, stage) || !xulu_twl_layout(stage, images, enhanced)) {
         puts("Could not prepare game header.");
-        return;
+        return XULU_TWL_FAILED;
     }
     const uint8_t *header = stage->header;
     unsigned save_type = 0;
@@ -354,14 +354,16 @@ void xulu_launch_twl(const char *path, bool enhanced)
     if (!enhanced) {
         // Keep the stock DS save sequence ahead of bulk ROM reads.
         save_type = xulu_launch_selector(path, header + 0x0c);
-        if (!prepare_twl_save(path, save_type, enhanced, &overlay)) {
+        const enum xulu_stage_result saved = prepare_twl_save(path, save_type, enhanced, &overlay);
+        if (saved == XULU_STAGE_CANCELLED) return XULU_TWL_CANCELLED;
+        if (saved != XULU_STAGE_READY) {
             puts("Could not prepare game save.");
-            return;
+            return XULU_TWL_FAILED;
         }
     }
     if (enhanced && !read_twl_stage(path, stage, images)) {
         puts("Could not stage game.");
-        return;
+        return XULU_TWL_FAILED;
     }
     if (enhanced) {
         const u32 arm9[] = {REG_MBK6, REG_MBK7, REG_MBK8};
@@ -369,30 +371,33 @@ void xulu_launch_twl(const char *path, bool enhanced)
             if (arm9[i] != read_le32(header + 0x194 + 4 * i) ||
                 arm7.mbk[i] != read_le32(header + 0x1a0 + 4 * i)) {
                 puts("Game needs other DSi memory banks.");
-                return;
+                return XULU_TWL_FAILED;
             }
         }
         const volatile u32 *bank = (const volatile u32 *)REG_MBK1;
         for (unsigned i = 0; i < 5; ++i) {
             if (bank[i] != read_le32(header + 0x180 + 4 * i)) {
                 puts("Shared DSi memory differs.");
-                return;
+                return XULU_TWL_FAILED;
             }
         }
         save_type = xulu_save_type(header + 0x0c);
-        if (!prepare_twl_save(path, save_type, enhanced, &overlay)) {
+        const enum xulu_stage_result saved = prepare_twl_save(path, save_type, enhanced, &overlay);
+        if (saved == XULU_STAGE_CANCELLED) return XULU_TWL_CANCELLED;
+        if (saved != XULU_STAGE_READY) {
             puts("Could not prepare game save.");
-            return;
+            return XULU_TWL_FAILED;
         }
     }
 
     uint32_t slot;
     if (!xulu_select_twl_rom_map(path, stage->size, save_type, enhanced, overlay, &slot)) {
         puts("Could not prepare game map.");
-        return;
+        return XULU_TWL_FAILED;
     }
     stage->magic = XULU_TWL_NATIVE_MAGIC;
     DC_FlushRange(stage, sizeof(*stage));
     xulu_start_status(save_type, overlay);
     runNativeTwlRetail(slot, stage->size, xulu_twl_checksum(header, 0x160), enhanced);
+    return XULU_TWL_FAILED;
 }

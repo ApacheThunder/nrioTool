@@ -17,8 +17,7 @@ loads both executables from mapped NAND on ARM7. DSi-enhanced games
 use four staged binaries and a B7 sample check.
 
 The DSi build needs a DSi-mode entry and a compatible memory-bank
-layout for DSi-enhanced games. The installed uDisk build still starts
-through the cart's DS boot path. DSi-exclusive games and DSiWare are
+layout for DSi-enhanced games. The root file menu starts through the cart’s DS boot path. DSi-exclusive games and DSiWare are
 outside this launch path.
 
 ## NAND map publication
@@ -36,24 +35,21 @@ the replacement with explicit `FF` spare data.
 ## Verification
 
 The hardware-tested development build launched retail games directly on
-the project carts. The release candidate keeps that path while restoring
-all three bundled recovery payloads and removing the temporary handoff
-and probe menus. Retest the final candidate on hardware before publishing it
+the project carts. Only XuluDisk includes the three recovery payloads. Retest the final candidate on hardware before publishing it
 as a stable release.
 
-The commands below assume a completed build, Python with Unicorn installed,
+The commands below assume a completed `make split` build, Python with Unicorn installed,
 and local reference ROMs. The ROMs are only read.
 
 ```sh
 sh tests/run-host-tests.sh
-python3 tests/boot-routing.py arm9/xulumenu.elf xulumenu.nds
-python3 tests/boot-routing.py arm9/xulumenu-twl.elf xulumenu.dsi
+python3 tests/boot-routing.py --split
 python3 tests/twl-packaging.py xulumenu.dsi arm9/xulumenu-twl.elf arm7/xulumenu-twl.elf
 python3 tests/native-twl-handoff.py bootloader/load.elf data/load.bin enhanced-game.nds
-python3 tests/native-browser-init.py arm9/xulumenu.elf xulumenu.nds
-python3 tests/native-save-stripe.py arm9/xulumenu.elf xulumenu.nds
-python3 tests/recovery-payloads.py arm9/xulumenu.elf xulumenu.nds
-python3 tests/native-map-program-bus.py stock-xmenu.dat arm9/xulumenu.elf xulumenu.nds
+python3 tests/native-browser-init.py arm9/xulumenu-twl.elf xmenu.dat
+python3 tests/native-save-stripe.py arm9/xulumenu-twl.elf xmenu.dat
+python3 tests/recovery-payloads.py arm9/xulu-bridge.elf XuluDisk.nds
+python3 tests/native-map-program-bus.py stock-xmenu.dat arm9/xulumenu-twl.elf xmenu.dat
 python3 tests/native-retail-boot.py bootloader/load.elf data/load.bin game.nds stock-xmenu.dat
 ```
 
@@ -63,7 +59,5 @@ python3 tests/native-retail-boot.py bootloader/load.elf data/load.bin game.nds s
 - The recovery test stages each original payload from the built application
   and checks that a malformed compressed stream stops before reset.
 - On hardware, test an existing save and a fresh save by switching between
-  two games and rebooting. Verify one homebrew launch, the built-in uDisk
-  recovery prompt, and USB if the writer is available. Try native launch
-  with `xmenu.dat` renamed and no root autoboot override to rule out a
-  stock handoff. There is no need to format or recopy a working ROM.
+  two games and rebooting. Verify one homebrew launch. Test recovery and USB only on XuluDisk. For a normal cart test, keep `xmenu.dat`
+  in place and check that no higher-priority test override is active. There is no need to format or recopy a working ROM.
