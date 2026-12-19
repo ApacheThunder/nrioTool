@@ -8,10 +8,11 @@ using std::string;
 static string original,menu;
 static nrio_file_id id;
 static int fault;
-static bool readOnly;
+static bool readOnly, denyBackupRead;
 extern "C" FILE *__real_fopen(const char *,const char *);
 extern "C" FILE *__wrap_fopen(const char *path,const char *mode) {
     assert(!readOnly || !strcmp(mode,"rb"));
+    if (denyBackupRead && !strcmp(path,backup)) { errno=EIO;return nullptr; }
     return __real_fopen(path,mode);
 }
 extern "C" int __real_mkdir(const char *,mode_t);
@@ -29,6 +30,7 @@ extern "C" int __wrap_rename(const char *from,const char *to) {
     assert(!readOnly);
     if (!strcmp(from,staged) && !strcmp(to,live)) {
         if (fault==1) {errno=EIO;return -1;}
+        if (fault==3) denyBackupRead=true;
         if (fault==2) assert(!truncate(staged,1024));
     }
     return __real_rename(from,to);
@@ -54,7 +56,7 @@ static void fresh(const char *name) {
     assert(!chdir("..") && !mkdir(name,0777) && !chdir(name));
     for (auto dir:{"sd:","cart:","cart:/DSYSTEM","nitro:","sd:/nrioFiles"}) assert(!mkdir(dir,0777));
     put(source,menu);
-    fault=0;
+    fault=0;denyBackupRead=false;
 }
 static void run(const char *msg) {
     const char *result=install(id);
@@ -108,7 +110,17 @@ int main(int argc,char **argv) {
     assert(readFile(testBoot)=="other");
     fresh("update");string prior=menu;prior.back()^=1;put(live,prior);put(backup,original);
     fault=1;run("Could not publish menu.");assert(readFile(live)==prior && readFile(staged)==menu);
-    fault=0;run("XuluMenu installed and verified.");assert(readFile(live)==menu);
+    fault=0;run("XuluMenu updated and verified.");assert(readFile(live)==menu);
+    assert(readFile(backup)==original && readFile(sdBackup)==original);
+    fresh("manual-upgrade");put(live,prior);put(backup,original);
+    run("XuluMenu updated and verified.");
+    assert(readFile(backup)==original && readFile(sdBackup)==original);
+    repeat();
+    fresh("postcheck");put(live,prior);put(backup,original);fault=3;
+    run("Cart XMENU.BAK recheck failed.\nKeep SD backup and XULU.OLD.");
+    denyBackupRead=false;
+    assert(readFile(previous)==prior && readFile(sdBackup)==original);
+    puts("PASS manual upgrade, distinct result and backup recheck failure");
     fresh("damaged");fault=2;put(live,original);run("Menu verification failed.");
     assert(readFile(live)==original && readFile(backup)==original);
     fresh("stale");put(live,original);put(staged,"not ours");run("Check XULU.NEW on cart.");

@@ -563,6 +563,11 @@ static unsigned load_native_retail(void)
         if (!retail_read(images[i].source, (u8 *)images[i].destination, images[i].length))
             return 0x13;
 
+    // In DS mode the libnds transfer region aliases the SDK's cached
+    // cart header at 027ff000. Button state at +0x0c looks like a game
+    // code. Release the cache so the game can populate it from NDS_HEAD.
+    // DSi-hosted DS launches already clear the low RAM mirror at reset.
+    if (!dsiMode) clear_words(0x02fff000, 0x02fff160);
     install_ds_header(header, images[0].entry);
     return 0;
 }

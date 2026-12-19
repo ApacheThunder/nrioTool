@@ -72,6 +72,10 @@ games use `.dsi.SAV`. Reopen the browser after playing to write back SRAM.
 
 ### Install or update the file menu
 
+Use the N-Card's root `xmenu.dat` for XuluMenu. Leave working uDisk firmware
+in place. Check for a [legacy boot override](docs/update-and-format.md#boot-a-launcher-automatically)
+if Pokémon Diamond loads older progress.
+
 Run `sd:/nrioTool.nds` in DSi mode with the N-Card inserted. Choose
 **Utility Menu → Install XuluMenu (file)** once. The bundled menu installs
 immediately. Keep power connected until the result appears. This operation

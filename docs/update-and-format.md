@@ -71,7 +71,20 @@ or change the boot tables.
 
 ## Boot a launcher automatically
 
-With hidden XuluMenu installed, put a compatible DS launcher at
+For XuluMenu itself, use the file installer and boot `xmenu.dat`. On one
+N-Card with an older XuluMenu uDisk replacement, Pokémon Diamond lost
+progress when launched through a test `boot.nds`. The pending record
+disappeared during startup without updating the save file. The cause is
+still under investigation. With the override removed, `xmenu.dat` kept
+progress across both a cold boot and a switch to Zelda and back.
+
+After verification, check the **N-Card root** for overrides. The installer
+can park a matching test launcher as `XULU.BOT` if that name is free.
+An already-installed result leaves overrides untouched. Back up and move
+aside any remaining test launcher, then check **Auto XMenu** on the older
+replacement. Leave the DSi SD's boot files alone.
+
+For other DS launchers with hidden XuluMenu installed, put the launcher at
 `boot.nds` in the **N-Card root**. No installer or numbered forwarder is
 needed. Hold **B** at startup to open XuluMenu's browser instead.
 

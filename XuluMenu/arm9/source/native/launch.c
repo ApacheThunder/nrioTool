@@ -394,7 +394,8 @@ rebuild: ;
                 0, modified, banked};
             bool refresh = false;
             if (banked && (nrio_bus_fault || !verify_repairs(map, copies, &fix, key,
-                    (force && !second) || (created && !second), &refresh, !second,
+                    second ? B7_AUTO : force ? B7_MANUAL : created ? B7_AFTER_FIX : B7_AUTO,
+                    &refresh, !second,
                     logical ? &plan : NULL, &carry))) {
                 free(plan.data);
                 free(logical);

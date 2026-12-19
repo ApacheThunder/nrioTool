@@ -1,5 +1,7 @@
+enum b7_scan { B7_AUTO, B7_MANUAL, B7_AFTER_FIX };
+
 static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_map *fix,
-                           struct b7_key key, bool force, bool *refresh, bool can_store,
+                           struct b7_key key, enum b7_scan force, bool *refresh, bool can_store,
                            struct b7_plan *plan, struct b7_cache **carry)
 {
     key.fix_map = b7_hash(copies, fix->entries * sizeof(*copies));
@@ -77,7 +79,7 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
             miss = "cache open";
         }
     }
-    if (force && !rebuild) miss = "manual";
+    if (force && !rebuild) miss = force==B7_MANUAL ? "manual" : "new FIX";
     unsigned used = 0, moved = 0, total = 0;
     bool ok = true;
     if (!miss) {
@@ -96,7 +98,9 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
         bool split = map[i] == UINT32_MAX;
         if (!split && !miss && cache->tag[i] == tag) continue;
         if (miss && !(i % 128)) {
-            XULU_COUNT("B7 check %u/%lu\n", i, (unsigned long)key.chunks);
+            // The first progress tick replaces the reason before the next VBlank.
+            XULU_COUNT("B7 %s %u/%lu\n", force==B7_MANUAL ? "manual" : "check",
+                       i, (unsigned long)key.chunks);
             fflush(stdout);
         }
         unsigned sector = 0, before = used;

@@ -30,14 +30,17 @@ checkarm9: arm9/xulumenu-twl.elf
 # The DSi build uses a standard ARM9 entry and includes both TWL segments.
 dsi: xulumenu.dsi
 
-xulumenu.dsi: arm7/xulumenu-twl.elf arm9/xulumenu-twl.elf nrio.dldi nrio-banner.bin Makefile
+xulumenu.dsi: arm7/xulumenu-twl.elf arm9/xulumenu-twl.elf nrio.dldi data/xulumenu-banner.bin Makefile
 	@ndstool -c $@ -7 arm7/xulumenu-twl.elf -9 arm9/xulumenu-twl.elf \
-		-t nrio-banner.bin -g XUTW 01 XULUMENU \
+		-t data/xulumenu-banner.bin -g XUTW 01 XULUMENU \
 		-u 00030004 -z 80040000 -a 00000138 -p 0001
 	@dlditool nrio.dldi $@
 
 data:
 	@mkdir -p data
+
+data/xulumenu-banner.bin: arm9/source/xulumenu-icon.inc tools/build-banner.py | data
+	$(PYTHON) tools/build-banner.py XuluMenu "$<" "$@"
 
 data/recovery_%.bin: arm9/binaries/%.srl tools/pack-recovery.py | data
 	$(PYTHON) tools/pack-recovery.py "$<" "$@"
@@ -63,14 +66,14 @@ arm9/xulumenu-twl.elf: bootloader
 .PHONY: split
 split: all udisk-bridge.nds
 
-xmenu.dat: arm9/xulumenu-twl.elf arm7/xulumenu-twl.elf nrio.dldi nrio-banner.bin Makefile
+xmenu.dat: arm9/xulumenu-twl.elf arm7/xulumenu-twl.elf nrio.dldi data/xulumenu-banner.bin Makefile
 	@ndstool -c $@ -7 arm7/xulumenu-twl.elf -9 arm9/xulumenu-twl.elf \
-		-t nrio-banner.bin -g XUFM 01 XULUMENU \
+		-t data/xulumenu-banner.bin -g XUFM 01 XULUMENU \
 		-u 00030000 -z 80040000 -a 00000138 -p 0001
 	@dlditool nrio.dldi $@
 
-udisk-bridge.nds: arm9/xulu-bridge.elf arm7/xulumenu.elf nrio.dldi nrio-banner.bin Makefile
-	@ndstool -c $@ -7 arm7/xulumenu.elf -9 arm9/xulu-bridge.elf -h 0x200 -t nrio-banner.bin
+udisk-bridge.nds: arm9/xulu-bridge.elf arm7/xulumenu.elf nrio.dldi data/xulumenu-banner.bin Makefile
+	@ndstool -c $@ -7 arm7/xulumenu.elf -9 arm9/xulu-bridge.elf -h 0x200 -t data/xulumenu-banner.bin
 	@dlditool nrio.dldi $@
 
 arm9/xulu-bridge.elf: bootloader udiskloader $(RECOVERY_BIN)
