@@ -1,3 +1,4 @@
+#include "launch-spinner.h"
 #include "save-transport.h"
 
 #include <string.h>
@@ -67,6 +68,7 @@ bool xulu_sram_read(const struct xulu_sram_bus *bus, uint8_t *data)
             data[i + j * 2] = fifo[j];
             data[i + j * 2 + 1] = fifo[j] >> 16;
         }
+        if (ok) XULU_PROGRESS();
     }
     // Attempt to restore normal addressing even after a short transfer.
     if (!set_window(bus, 0x0d210000) || !ok) return false;
@@ -103,6 +105,7 @@ static bool upload(const struct xulu_sram_bus *bus, const uint8_t *data, const u
             ok = bus->transfer(bus->context, XULU_SRAM_REPLY, first, 0xaf000000, &reply, 1) &&
                  bus->transfer(bus->context, XULU_SRAM_WRITE, rest, 0xe9000000, fifo, 128);
         }
+        if (ok) XULU_PROGRESS();
     }
     // Diagnostic only. Sample the first previously mismatched byte while
     // the window is still open, then leave the ordinary readback intact.

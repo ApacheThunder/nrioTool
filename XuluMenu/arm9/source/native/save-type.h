@@ -4,5 +4,6 @@
 #include <stdint.h>
 
 unsigned xulu_save_type(const uint8_t code[4]);
+unsigned xulu_launch_selector(const char *path, const uint8_t code[4]);
 
 #endif

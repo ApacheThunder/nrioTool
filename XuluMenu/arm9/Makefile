@@ -26,8 +26,11 @@ GRAPHICS	:= gfx
 #---------------------------------------------------------------------------------
 ARCH := -mthumb -mthumb-interwork -march=armv5te -mtune=arm946e-s
 
-CFLAGS   := -g -Wall -Os \
+CFLAGS   := -g -Wall -Os -ffunction-sections -fdata-sections \
             $(ARCH) $(INCLUDE) -DARM9 -D_NO_BOOTSTUB_
+ifeq ($(BANK_CHECK),1)
+CFLAGS += -DXULU_BANK_CHECK
+endif
 CXXFLAGS := $(CFLAGS) -fno-rtti -fno-exceptions
 ASFLAGS  := -g $(ARCH)
 LDFLAGS   = -specs=ds_arm9.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
@@ -60,7 +63,7 @@ ifneq ($(BUILD),$(notdir $(CURDIR)))
 export ARM9ELF := $(CURDIR)/$(TARGET).elf
 export NRIO_DRIVER := $(CURDIR)/nrio-driver
 
-export VPATH := $(foreach dir,$(SOURCES),$(CURDIR)/$(dir))\
+export VPATH := $(CURDIR)/audio $(foreach dir,$(SOURCES),$(CURDIR)/$(dir))\
                 $(foreach dir,$(DATA),$(CURDIR)/$(dir))\
                 $(foreach dir,$(GRAPHICS),$(CURDIR)/$(dir))
 
@@ -70,7 +73,7 @@ CFILES   := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
 CPPFILES := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
 SFILES   := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
 PNGFILES := $(foreach dir,$(GRAPHICS),$(notdir $(wildcard $(dir)/*.png)))
-BINFILES := $(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
+BINFILES := $(if $(filter 1,$(TWL_BUILD)),menu_dsi.bin,menu_ds.bin) $(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
 
 #---------------------------------------------------------------------------------
 # use CXX for linking C++ projects, CC for standard C

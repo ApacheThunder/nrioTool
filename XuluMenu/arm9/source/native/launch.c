@@ -1,4 +1,11 @@
 #include "launch.h"
+#include "banked.h"
+#include "b7-repair.h"
+#include "b7-cache.h"
+#include "b7-auto.h"
+#include <fat.h>
+#include <errno.h>
+#include "../../nrio-driver/nand/checked_read.h"
 #include "rom-map.h"
 #include "retail-map.h"
 #include "retail-slot.h"
@@ -12,6 +19,7 @@
 #include <nds.h>
 #include <nds/arm9/dldi.h>
 #include <stdio.h>
+#include "compact-stdio.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -21,8 +29,6 @@
 #include "../../nrio-driver/ftl/state.h"
 #include "../../nrio-driver/card/bus.h"
 #include "../../nrio-driver/nand/page.h"
-
-#include "compact-stdio.h"
 
 static bool read_sector(void *context, uint32_t lba, uint8_t out[512])
 {
@@ -49,6 +55,7 @@ static bool read_slot_page(void *context, uint32_t address, uint32_t *data, uint
     nrio_read_nand_spare(spare);
     for (unsigned i = 0; i < 4 && !nrio_bus_fault; ++i)
         nrio_read_nand_sector(data + i * 128, i);
+    if (!nrio_bus_fault) XULU_PROGRESS();
     return !nrio_bus_fault;
 }
 
@@ -247,7 +254,7 @@ static bool game_header_hash(const char *path, uint32_t *hash, unsigned *save_ty
         puts("Boot the cart in DS mode.");
         return false;
     }
-    *save_type = xulu_save_type(header + 0x0c);
+    *save_type = xulu_launch_selector(path, header + 0x0c);
     *hash = UINT32_C(2166136261);
     for (unsigned i = 0; i < sizeof(header); ++i)
         *hash = (*hash ^ header[i]) * UINT32_C(16777619);
@@ -260,7 +267,56 @@ static bool map_file_stat(const char *path, struct stat *st)
            st->st_size >= 512 && (uint64_t)st->st_size <= (uint64_t)XULU_MAP_MAX * NRIO_LAUNCH_CHUNK;
 }
 
-static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mounted_nrio)
+static bool map_overlay(nrio_launch_read read, void *disk, uint32_t *map,
+                        unsigned count, const uint32_t *header, unsigned mask)
+{
+    struct stat st;
+    uint32_t chunks[16], sector[128];
+    struct xulu_native_map overlay;
+    if (stat(BANK_OVERLAY,&st) || !S_ISREG(st.st_mode) || st.st_size!=BANK_BYTES ||
+        !st.st_ino || xulu_collect_rom_lbas(read,disk,st.st_ino,BANK_BYTES,chunks,16,
+                                            &overlay)!=NRIO_LAUNCH_CHAIN_OK ||
+        !read(disk,chunks[0],(uint8_t *)sector) || memcmp(sector,header,512))
+        return false;
+    return bank_overlay_map(map,count,header[0x30/4]&~(BANK_CHUNK-1u),chunks,overlay.entries,mask);
+}
+
+// Collect FAT addresses before switching from browser I/O to direct NAND I/O.
+
+static bool collect_repairs(const char *path, nrio_launch_read read, void *disk,
+                            uint32_t *copies, struct xulu_native_map *fix, uint32_t *modified, char *name)
+{
+    struct stat st;
+    size_t n = strlen(path);
+    if (n <= 4 || n >= 256 || path[n-4] != '.') return false;
+    memcpy(name, path, n-4);
+    for (unsigned i=0;i<2;i++) {
+        memcpy(name+n-4, i ? ".FX2" : ".FIX", 5);
+        if (stat(name, &st)) return errno == ENOENT;
+        struct xulu_native_map part;
+        if (!S_ISREG(st.st_mode) || !st.st_ino || st.st_size <= 0 ||
+            st.st_size > MAX_REPAIRS*BANK_CHUNK || st.st_size % BANK_CHUNK ||
+            xulu_collect_rom_lbas(read,disk,st.st_ino,st.st_size,copies+fix->entries,
+                                   MAX_REPAIRS,&part)!=NRIO_LAUNCH_CHAIN_OK ||
+            part.entries!=st.st_size/BANK_CHUNK) return false;
+        *modified = *modified*33u + st.st_mtime;
+        fix->entries += part.entries;
+    }
+    name[0]=0; // Neither file may be replaced.
+    return true;
+}
+
+static bool read_checked_chunk(uint32_t lba, void *buf)
+{
+    nrio_cached_logical_page = UINT32_MAX;
+    bool ok = DLDI_ReadSectors(lba,BANK_CHUNK/512,buf);
+    nrio_cached_logical_page = UINT32_MAX;
+    return ok && !nrio_bus_fault;
+}
+
+#include "b7-verify.inc"
+
+static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mounted_nrio, unsigned banked)
 {
     uint32_t *map = malloc(XULU_MAP_MAX * sizeof(*map));
     if (!map) {
@@ -271,6 +327,12 @@ static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mou
     const uint32_t bytes = st->st_size;
     const bool wasArm7 = (REG_EXMEMCNT & ARM7_OWNS_CARD) != 0;
     const DISC_INTERFACE *disk = mounted_nrio ? NULL : dldiGetInternal();
+    const bool force = (keysHeld() & KEY_L) != 0;
+    bool second = false;
+    unsigned created = 0;
+    struct b7_cache *carry = NULL;
+rebuild: ;
+    XULU_STEP("Reading N-Card FAT...");
     struct xulu_native_map result = {0};
     const nrio_launch_read read = mounted_nrio ? read_linked_nrio
                                 : disk && disk->readSectors ? read_sector : NULL;
@@ -288,6 +350,20 @@ static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mou
             puts("FAT start differs from file.");
             goto done;
         }
+        // Fingerprint the original file before overlay substitution or FTL translation.
+        uint32_t chain = banked ? b7_hash(map, result.entries * sizeof(*map)) : 0;
+        if (banked && !map_overlay(read,(void *)disk,map,result.entries,header,banked)) {
+            puts("Cannot verify SYSTEM.SDB map.");
+            goto done;
+        }
+        static uint32_t copies[2*MAX_REPAIRS];
+        struct xulu_native_map fix = {0};
+        uint32_t modified = 0;
+        char fix_name[256];
+        if (banked && !collect_repairs(path, read, (void *)disk, copies, &fix, &modified, fix_name)) {
+            puts("Invalid B7 .FIX file.");
+            goto done;
+        }
         sysSetCardOwner(BUS_OWNER_ARM9);
         if (!mounted_nrio && !DLDI_Startup()) {
             puts("Could not start NRIO mapping.");
@@ -298,15 +374,72 @@ static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mou
             puts("NRIO read differs from file.");
             goto done;
         }
-        status = xulu_resolve_rom_map(physical_sector, equal_pending_pages, NULL, map, &result);
+        XULU_STEP("Mapping ROM...");
+        struct b7_plan plan = {0};
+        uint32_t *logical = NULL;
+        if (banked) {
+            if ((created && fix.entries<created) || !(logical=malloc(result.entries*sizeof(*logical)))) {
+                puts("Cannot plan .FIX");
+                if (!mounted_nrio) DLDI_Shutdown();
+                goto done;
+            }
+            memcpy(logical, map, result.entries*sizeof(*logical));
+            plan.logical = logical;
+            status = b7_discover(map,&result,physical_sector,equal_pending_pages);
+            if (status == NRIO_LAUNCH_CHAIN_OK) XULU_STEP("Checking repairs...");
+        } else status = xulu_resolve_rom_map(physical_sector,equal_pending_pages,NULL,map,&result);
         if (status == NRIO_LAUNCH_CHAIN_OK) {
+            struct b7_key key = {B7_MAGIC, b7_hash(header, sizeof(header)), bytes,
+                st->st_ino, st->st_mtime, result.entries, chain, fix.entries,
+                0, modified, banked};
+            bool refresh = false;
+            if (banked && (nrio_bus_fault || !verify_repairs(map, copies, &fix, key,
+                    (force && !second) || (created && !second), &refresh, !second,
+                    logical ? &plan : NULL, &carry))) {
+                free(plan.data);
+                free(logical);
+                puts("B7 .FIX verification failed.");
+                if (!mounted_nrio) DLDI_Shutdown();
+                goto done;
+            }
+            free(logical);
+            if (plan.count) {
+                if (!mounted_nrio) DLDI_Shutdown();
+                if (!fix_name[0] || fix.entries >= 2*MAX_REPAIRS) {
+                    puts("Repair pool exhausted");
+                    free(plan.data);
+                    goto done;
+                }
+                XULU_COUNT("Adding %u chunks to %s\n",plan.count,fix.entries?"FX2":"FIX");
+                unsigned padded = b7_pad(&plan);
+                bool ok = xulu_write_fix(fix_name,plan.data,padded*BANK_CHUNK);
+                free(plan.data);
+                if (!ok) { puts("Could not verify new .FIX"); goto done; }
+                XULU_STEP("Rechecking repairs...");
+                created = fix.entries + padded;
+                second = false;
+                goto rebuild;
+            }
+            if (banked) {
+                for (unsigned i=0;i<result.entries;i++) if (map[i]==UINT32_MAX) {
+                    puts("Unresolved split");
+                    if (!mounted_nrio) DLDI_Shutdown();
+                    goto done;
+                }
+            }
+            if (refresh) {
+                DLDI_Shutdown();
+                second = true;
+                goto rebuild;
+            }
             // Keep the regular NRIO card timing used by the mounted DSi driver.
             // In DS mode, match the stock XMenu raw map transactions.
             nrio_use_stock_map_transfers(!isDSiMode());
+            XULU_STEP("Preparing B7 map...");
             stock_slot = publish_game_map(map, result.entries);
             if (!stock_slot) puts("No usable B7 map slot.");
             nrio_use_stock_map_transfers(false);
-        }
+        } else free(logical);
         if (!mounted_nrio) DLDI_Shutdown();
     }
     if (stock_slot) goto done;
@@ -344,32 +477,39 @@ static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mou
             break;
     }
 done:
+    free(carry);
     free(map);
     sysSetCardOwner(wasArm7 ? BUS_OWNER_ARM7 : BUS_OWNER_ARM9);
     return stock_slot;
 }
 
-static bool activate_retail_map(uint32_t slot, unsigned save_type)
+static bool activate_retail_map(uint32_t slot, unsigned save_type, unsigned overlay)
 {
     const u32 select[] = {0x07000000, 0x08000000 | slot, 0x09000000};
     u32 reply;
     for (unsigned i = 0; i < 3; ++i)
+    {
         if (!retail_transfer(0xc1, select[i], 0xaf000000, &reply, 1)) return false;
+    }
 
     u32 pair[2];
     if (xulu_native_save_words(save_type, pair))
-        for (unsigned i = 0; i < 2; ++i)
-            if (!retail_transfer(0xc1, pair[i], 0xaf000000, &reply, 1)) return false;
+        for (unsigned i = 0; i < (overlay ? 4u : 2u); ++i)
+        {
+            if (!retail_transfer(0xc1, pair[i%2], 0xaf000000, &reply, 1)) return false;
+        }
     return true;
 }
 
 bool xulu_select_twl_rom_map(const char *path, uint32_t bytes, unsigned save_type,
-                             bool enhanced, uint32_t *selected)
+                             bool enhanced, unsigned overlay, uint32_t *selected)
 {
     struct stat st;
     if (!map_file_stat(path, &st) || (uint32_t)st.st_size != bytes) return false;
-    const uint32_t slot = prepare_b7_map(path, &st, true);
-    if (!slot || !activate_retail_map(slot, save_type)) return false;
+    const uint32_t slot = prepare_b7_map(path, &st, true, overlay);
+    if (!slot) return false;
+    XULU_STEP("Activating B7 map...");
+    if (!activate_retail_map(slot, save_type, overlay)) return false;
     if (enhanced) {
         // Keep the verified DSi-enhanced launch sequence.
         u32 reply;
@@ -426,10 +566,11 @@ void xulu_launch_homebrew(const char *path, int argc, const char **argv)
             launch_prompt();
             return;
         }
-        slot = prepare_b7_map(path, &st, false);
+        slot = prepare_b7_map(path, &st, false, false);
         // Don't silently let an updater use a stale mapping.
         if (!slot && !confirm_launch_without_b7()) return;
     }
+    XULU_STEP("Starting homebrew...");
     const eRunNdsRetCode result = slot ? runNdsFileB7(path, argc, argv, slot)
                                     : runNdsFile(path, argc, argv);
     if (result != RUN_NDS_OK) {
@@ -438,12 +579,12 @@ void xulu_launch_homebrew(const char *path, int argc, const char **argv)
     }
 }
 
-bool xulu_prepare_retail_save(const char *path, unsigned save_type, bool enhanced)
+bool xulu_prepare_retail_save(const char *path, unsigned save_type, bool enhanced, unsigned *overlay)
 {
     const bool was_arm7 = (REG_EXMEMCNT & ARM7_OWNS_CARD) != 0;
     const struct xulu_sram_bus bus = {NULL, save_transfer, save_write_stripe};
     sysSetCardOwner(BUS_OWNER_ARM9);
-    const bool ok = xulu_stage_game_save(path, &bus, save_type, enhanced);
+    const bool ok = xulu_stage_launch_save(path, &bus, save_type, enhanced, overlay);
     sysSetCardOwner(was_arm7 ? BUS_OWNER_ARM7 : BUS_OWNER_ARM9);
     return ok;
 }
@@ -455,6 +596,7 @@ void xulu_launch_native_game(const char *path)
     const bool wasArm7 = (REG_EXMEMCNT & ARM7_OWNS_CARD) != 0;
     uint32_t header_hash = 0;
     unsigned save_type = 0;
+    XULU_STEP("Reading game header...");
     if (!game_header_hash(path, &header_hash, &save_type)) goto prompt;
     struct stat st;
     if (!map_file_stat(path, &st)) {
@@ -462,15 +604,18 @@ void xulu_launch_native_game(const char *path)
         goto prompt;
     }
     bytes = st.st_size;
-    if (!xulu_prepare_retail_save(path, save_type, false)) goto prompt;
-    stock_slot = prepare_b7_map(path, &st, false);
+    unsigned overlay=0;
+    if (!xulu_prepare_retail_save(path, save_type, false, &overlay)) goto prompt;
+    stock_slot = prepare_b7_map(path, &st, false, overlay);
     if (stock_slot) {
         // Stock selects the verified map and final save mode on ARM9,
         // then the ARM7 loader reads the table and opens the raw ROM path.
         sysSetCardOwner(BUS_OWNER_ARM9);
-        if (activate_retail_map(stock_slot, save_type)) {
+        XULU_STEP("Activating B7 map...");
+        if (activate_retail_map(stock_slot, save_type, overlay)) {
             do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & KEY_A);
             swiWaitForVBlank();
+            xulu_start_status(save_type, overlay);
             runNativeRetail(stock_slot, bytes, header_hash);
         }
         puts("Could not activate retail map.");

@@ -70,6 +70,18 @@ then press **A** on a DS or DSi-enhanced game. Holding **B** while starting
 nrioTool opens the same browser. Standard DS saves use `.SAV` and DSi-enhanced
 games use `.dsi.SAV`. Reopen the browser after playing to write back SRAM.
 
+**Utility Menu → XuluMenu settings** on DSi edits the N-Card's
+`DSYSTEM/XULU.INI`. Use Up and Down to select an option, Left and Right
+to change it, START to save and B to cancel. Saving verifies a temporary
+copy, rotates the previous settings to `XULU.CBK` and checks the final file.
+Choose the theme in XuluMenu. The editor preserves the theme and unknown keys.
+
+**Auto XMenu** defaults to On. The updated DS uDisk replacement checks
+`boot.nds`, `udisk.nds` and numbered autoruns 1 through 3 first. If none
+exists, On tries `xmenu.dat` through stock uDisk and Off opens the browser.
+Holding B at cart boot skips normal autoboot. Editing the setting does
+not install firmware or change nrioTool's separate Boot XMenu action.
+
 **Advanced NAND tools → uDisk setup → Install retail XuluMenu** uses the
 bundled compact DS image for cart boot. Keep independent storage available for
 backups. **Install custom uDisk** still reads your external

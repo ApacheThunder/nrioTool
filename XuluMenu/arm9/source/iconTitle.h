@@ -1,3 +1,4 @@
+#pragma once
 /*-----------------------------------------------------------------
  Copyright (C) 2005 - 2013
 	Michael "Chishm" Chisholm
@@ -19,7 +20,15 @@
  Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 ------------------------------------------------------------------*/
-#include <string>
+#include <stdint.h>
 
 void iconTitleInit (void);
-void iconTitleUpdate (int isdir, const std::string& name);
+bool browserInit();
+void browserPage(int count, const char *names[], const bool dirs[]);
+void browserShow(int index, int total, const char *names[], uint32_t fileBytes,bool slide,const char *notice=nullptr);
+bool browserFrame();
+void browserClose();
+
+#include "browser-state.h"
+void browserSettings();
+bool browserLibrary(browser::Path &choice);

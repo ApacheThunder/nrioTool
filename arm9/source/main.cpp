@@ -1098,11 +1098,13 @@ static void RunColdRecovery() {
 	EndColdDiagnostics();
 }
 
+void RunXuluSettings();
+
 enum class MenuAction {
 	Back, CartChanged,
 	Utility, Dldi, FileBrowser,
 	DumpMain, DumpStage2, DumpUdisk, DumpFireline, DumpBanner, DumpCartRom, Dumps, QuickNandDump, FullNandDump, UdiskMapDump,
-	BootCart, InstallRetailXulu, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
+	BootCart, XuluSettings, InstallRetailXulu, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
 	CheckCart, ColdRecovery, ExportRecovery, ExportSupport, CompareC1, SaveBlock0, Advanced, BuildUpdate,
 	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, RepairBootPadding, ReplaceSafeMode, ConvertDirectBoot, PreviewConversion, UndoConversion, RepairUdisk, UdiskSetup, QuickFormat, FullFormat, Format32kTest,
 	InstallUdisk, InstallCustomUdisk, InstallXulu, SetupStockMenu, CopyXMenu, RemoveUpdater,
@@ -1453,6 +1455,7 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 			{MenuAction::ExportRecovery, "Export recovery bundle", recoveryAvailable && !foreign},
 			{MenuAction::Diagnostics, "Advanced diagnostics", !foreign && (recoveryAvailable || dsiToolsAvailable)},
 			{MenuAction::BootCart, "Open XuluMenu file browser", dsiToolsAvailable && nrio_slot1_allowed()},
+			{MenuAction::XuluSettings, "XuluMenu settings", dsiToolsAvailable && nrio_slot1_allowed()},
 			{MenuAction::BootGm9, "Boot GodMode9Nrio", dsiToolsAvailable},
 			{MenuAction::BuildUpdate, "Build Update File", !recoveryOnly || foreign},
 			{MenuAction::Usb, "Mount USB drive", !foreign && UsbMountAvailable()},
@@ -1488,6 +1491,7 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 				}
 				break;
 			case MenuAction::BootCart: DoCartBoot(); break;
+			case MenuAction::XuluSettings: RunXuluSettings(); break;
 			case MenuAction::Diagnostics: RunDiagnosticsMenu(startupRecoveryRoot); break;
 			case MenuAction::BootGm9: SetSCFG(); DoGM9iBoot(); break;
 			case MenuAction::BuildUpdate: DoUpdateConvert(); break;

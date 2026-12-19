@@ -60,13 +60,36 @@ int main(void) {
 	irqInit();
 	fifoInit();
 	installSystemFIFO();
+	installSoundFIFO();
 	irqSet(IRQ_VBLANK, VblankHandler);
 	irqEnable(IRQ_VBLANK);
 
+	// Keep the shared wall clock live without changing the RTC interrupt setup.
+	resyncClock();
+	unsigned clockFrames = 0;
+    bool inputEnabled=false, calibrated=false;
 	while(1) {
 		swiWaitForVBlank();
 		report_twl_layout();
 		service_twl_handoff();
+        // Only the interactive browser owns touch sampling. Never poll
+        // the digitizer during save transfers or the loader handoff.
+        if (fifoCheckValue32(FIFO_USER_02)) {
+            inputEnabled=fifoGetValue32(FIFO_USER_02)!=0;
+            if (inputEnabled && !calibrated) {
+                readUserSettings();
+                if (PersonalData->calX1!=PersonalData->calX2 &&
+                    PersonalData->calY1!=PersonalData->calY2) {
+                    touchInit();
+                    calibrated=true;
+                }
+            }
+        }
+        if (inputEnabled && calibrated) inputGetAndSend();
+		if (++clockFrames == 30) {
+			resyncClock();
+			clockFrames = 0;
+		}
 
 		if(fifoCheckValue32(FIFO_USER_01)) {
 			fifoGetValue32(FIFO_USER_01);

@@ -8,6 +8,7 @@ extern "C" {
 #endif
 
 bool xulu_mount_twl_cart(void);
+bool xulu_browser_writes(bool enable);
 bool xulu_finish_twl_save(void);
 const char *xulu_twl_mount_error(void);
 void xulu_launch_twl_homebrew(const char *path);

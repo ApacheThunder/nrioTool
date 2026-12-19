@@ -1,5 +1,5 @@
-# 8 bit bitmap
--gB8
-
-# bitmap format
+# Compress the 16-bit backdrop to keep the DS build in six allocations.
+-gT!
+-gzl
+-gB16
 -gb

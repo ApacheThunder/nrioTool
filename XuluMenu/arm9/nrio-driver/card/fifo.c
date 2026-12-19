@@ -1,7 +1,7 @@
 #include "../ftl/state.h"
 #include "bus.h"
 #include "fifo.h"
-#include "nand_ecc.h"
+
 
 enum { FIFO_STALL_POLLS = 1 << 20, SECTOR_WORDS = 128 };
 
@@ -63,9 +63,21 @@ bool nrio_fifo_write(const u8 *input)
     return nrio_wait_card_idle();
 }
 
+// Keep command timing unchanged. ARM shifted operands reduce work in the
+// parity calculation that runs on every 512-byte sector of a cold scan.
+#ifdef ARM9
+#pragma GCC push_options
+#pragma GCC target("arm")
+#pragma GCC optimize("O3")
+#endif
+#include "nand_ecc.h"
+
 /* Accumulate parity over the 512 data bytes, separately from FIFO framing. */
 void nrio_fifo_ecc(const u8 *input, u8 *ecc)
 {
     // The public sector callbacks bounce unaligned buffers before ECC I/O.
     nrio_calculate_sector_ecc((const SectorWord *)input, ecc);
 }
+#ifdef ARM9
+#pragma GCC pop_options
+#endif

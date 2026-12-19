@@ -3,11 +3,18 @@
 
 #include "save-transport.h"
 
+bool xulu_create_fix(const char *, const uint8_t *, unsigned);
+bool xulu_write_fix(const char *, const uint8_t *, unsigned);
+
 /* Commit the recorded game's SRAM if one is pending, then make the
- * selected game the new owner. Only standard, known save profiles. */
+ * selected game the new owner. Selector 4 requires a verified stock bank pair and valid backing data. */
 bool xulu_stage_native_save(const char *rom, const struct xulu_sram_bus *bus, unsigned selector);
 
 bool xulu_stage_game_save(const char *rom, const struct xulu_sram_bus *bus,
                           unsigned selector, bool enhanced);
+
+// The overlay decision belongs to this launch only. Never infer it from a stale file.
+bool xulu_stage_launch_save(const char *rom, const struct xulu_sram_bus *bus,
+                            unsigned selector, bool enhanced, unsigned *overlay);
 
 #endif

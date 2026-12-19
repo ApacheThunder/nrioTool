@@ -1,0 +1,22 @@
+#pragma once
+#include <stdio.h>
+#include "launch-spinner.h"
+
+// Keep the status at the left margin and leave errors and prompts below it.
+#ifdef ARM9
+#define XULU_HOME "\x1b[2J"
+#define XULU_NEXT() xulu_spinner_step()
+#define XULU_PRINT iprintf
+#else
+#define XULU_HOME ""
+#define XULU_NEXT() ((void)0)
+#define XULU_PRINT printf
+#endif
+#define XULU_STEP(text) do { puts(XULU_HOME text); XULU_NEXT(); } while (0)
+#define XULU_COUNT(fmt, ...) do { XULU_PRINT(XULU_HOME fmt, __VA_ARGS__); XULU_NEXT(); } while (0)
+
+static inline void xulu_start_status(unsigned selector, unsigned overlay)
+{
+    if (selector == 4 && !overlay) XULU_STEP("No patch! Save may be lost.");
+    else XULU_STEP("Starting game...");
+}

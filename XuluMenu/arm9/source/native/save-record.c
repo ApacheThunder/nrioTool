@@ -52,27 +52,44 @@ bool xulu_stock_save_path(const char *rom, char out[XULU_SAVE_PATH_BYTES])
     return valid_path(out);
 }
 
-size_t xulu_stock_save_record(const char *path, uint8_t out[XULU_SAVE_RECORD_BYTES])
+static size_t make_record(const char *path, uint8_t out[XULU_SAVE_RECORD_BYTES], bool banked)
 {
     if (!path || !out || !valid_path(path)) return 0;
     size_t n = strlen(path) + 1;
-    uint16_t crc = checksum((const uint8_t *)path, n);
+    char name[XULU_SAVE_PATH_BYTES];
+    memcpy(name,path,n);
+    if (banked) name[0]='\\';
+    uint16_t crc = checksum((const uint8_t *)name, n);
     for (unsigned i = 0; i < 3; ++i) {
         out[i * 2] = n;
         out[i * 2 + 1] = n >> 8;
         out[6 + i * 2] = crc;
         out[7 + i * 2] = crc >> 8;
-        memcpy(out + 12 + i * n, path, n);
+        memcpy(out + 12 + i * n, name, n);
     }
     return 12 + n * 3;
 }
 
-bool xulu_stock_save_parse(const uint8_t *record, size_t bytes, char out[XULU_SAVE_PATH_BYTES])
+size_t xulu_stock_save_record(const char *path, uint8_t out[XULU_SAVE_RECORD_BYTES])
 {
+    return make_record(path,out,false);
+}
+
+size_t xulu_bank_record(const char *path, uint8_t out[XULU_SAVE_RECORD_BYTES])
+{
+    return make_record(path,out,true);
+}
+
+bool xulu_parse_record(const uint8_t *record, size_t bytes, char out[XULU_SAVE_PATH_BYTES], bool *banked)
+{
+    *banked=false;
     if (!record || !out || bytes < 12) return false;
+    // Even a damaged banked record must not fall into single-window recovery.
+    *banked=bytes>12 && record[12]=='\\';
     uint16_t a = get_word(record), b = get_word(record + 2), c = get_word(record + 4);
     uint16_t n = a == b || a == c ? a : b == c ? b : 0;
     if (!n || n > XULU_SAVE_PATH_BYTES || bytes < 12 + (size_t)n * 3) return false;
+    for (unsigned i=0;i<3;i++) if(record[12+i*n]=='\\') *banked=true;
     // Stock reads up to 0x3000 bytes and trusts the lengths and CRCs,
     // not any bytes left after the third copy by an older record.
     a = get_word(record + 6);
@@ -83,12 +100,23 @@ bool xulu_stock_save_parse(const uint8_t *record, size_t bytes, char out[XULU_SA
     const uint8_t *chosen = NULL;
     for (unsigned i = 0; i < 3; ++i) {
         const uint8_t *p = record + 12 + i * n;
-        if (p[n - 1] || memchr(p, 0, n - 1) || checksum(p, n) != crc ||
-            !valid_path((const char *)p)) continue;
+        if (p[n - 1] || memchr(p, 0, n - 1) || checksum(p, n) != crc) continue;
+        char normal[XULU_SAVE_PATH_BYTES];
+        memcpy(normal,p,n);
+        if (normal[0]=='\\') normal[0]='/';
+        if (!valid_path(normal)) continue;
         if (chosen && memcmp(chosen, p, n)) return false;
         chosen = p;
     }
     if (!chosen) return false;
+    if (*banked && chosen[0]!='\\') return false;
     memcpy(out, chosen, n);
+    out[0]='/';
     return true;
+}
+
+bool xulu_stock_save_parse(const uint8_t *record, size_t bytes, char out[XULU_SAVE_PATH_BYTES])
+{
+    bool banked;
+    return xulu_parse_record(record,bytes,out,&banked) && !banked;
 }

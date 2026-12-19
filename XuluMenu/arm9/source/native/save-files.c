@@ -1,16 +1,18 @@
 #include "save-files.h"
+#include "banked.h"
+#include "city-integrity.h"
 #include "save-record.h"
 #include "save-session.h"
 
 #include <errno.h>
 #include <stdio.h>
+#include "compact-stdio.h"
+#include "launch-status.h"
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-#include "compact-stdio.h"
 
 static const char journal[] = "fat:/dsystem/lastsave.sdb";
 
@@ -68,6 +70,7 @@ static bool matches_file(const char *path, const uint8_t *data, size_t size, con
     while (size && ok) {
         size_t take = size < sizeof(block) ? size : sizeof(block);
         ok = fread(block, 1, take, file) == take && !memcmp(block, data, take);
+        if (ok) XULU_PROGRESS();
         size -= take;
         data += take;
     }
@@ -114,6 +117,22 @@ static bool publish_file(const char *path, const uint8_t *data, size_t size, boo
     return !present || unlink(old) == 0;
 }
 
+// Only create a new sidecar. Leave earlier files and interrupted transactions intact.
+bool xulu_create_fix(const char *name, const uint8_t *data, unsigned bytes)
+{
+    bool found;
+    char path[XULU_SAVE_PATH_BYTES+24];
+    if (!data || !bytes || bytes%65536 || bytes>1048576 ||
+        strlen(name)>=XULU_SAVE_PATH_BYTES || strlen(name)<5 ||
+        (strcmp(name+strlen(name)-4,".FIX") && strcmp(name+strlen(name)-4,".FX2"))) return false;
+    const char *suffix[] = {"",".xulu-old",".xulu-new"};
+    for (unsigned i=0;i<3;i++) {
+        snprintf(path,sizeof(path),"%s%s",name,suffix[i]);
+        if (!regular_or_missing(path,&found) || found) return false;
+    }
+    return publish_file(name,data,bytes,false) && matches_file(name,data,bytes,NULL);
+}
+
 static bool pending(void *p, bool *exists)
 {
     (void)p;
@@ -142,15 +161,16 @@ static bool pending(void *p, bool *exists)
     return true;
 }
 
-static bool stock_record_path(char path[XULU_SAVE_PATH_BYTES])
+static bool stock_record_path(char path[XULU_SAVE_PATH_BYTES], bool *banked)
 {
+    *banked=true; // Preserve unreadable records.
     uint8_t record[XULU_SAVE_RECORD_BYTES];
     FILE *file = fopen(journal, "rb");
     if (!file) return false;
     size_t n = fread(record, 1, sizeof(record), file);
-    bool ok = !ferror(file);
+    bool ok = !ferror(file) && n>0;
     if (fclose(file)) ok = false;
-    return ok && xulu_stock_save_parse(record, n, path);
+    return ok && xulu_parse_record(record, n, path, banked);
 }
 
 static bool keep_unmatched_save(const struct xulu_sram_bus *bus, uint8_t *first, uint8_t *second)
@@ -181,9 +201,9 @@ static bool read_save_prefix(const char *path, void *out, size_t bytes)
     FILE *file = fopen(path, "rb");
     if (!file) return false;
     memset(out, 0xff, bytes);
-    (void)fread(out, 1, bytes, file);
+    size_t count = fread(out, 1, bytes, file);
     // Only the first window is loaded. The disk copy can have a longer tail.
-    bool ok = !ferror(file);
+    bool ok = !ferror(file) && (count == bytes || feof(file));
     return fclose(file) == 0 && ok;
 }
 
@@ -293,6 +313,236 @@ static bool clear_pending(void *p)
     return unlink(journal) == 0;
 }
 
+// The stock pair belongs to the cart. SYSTEM.SDB is executable launch
+// metadata and may be stale or absent after a patch miss.
+static bool open_banks(struct bank_device *d, struct bank_pair *pair)
+{
+    if (!bank_open(d) || !bank_lookup(d,pair)) {
+        puts("Need stock 4 Mbit bank pair.");
+        return false;
+    }
+    return true;
+}
+
+static bool verified_overlay(const struct bank_pair *pair)
+{
+    FILE *f=fopen(BANK_OVERLAY,"rb");
+    uint32_t head[4];
+    if (!f) { puts("Missing stock SYSTEM.SDB."); return false; }
+    bool ok=!fseek(f,0,SEEK_END) && ftell(f)==BANK_BYTES && !fseek(f,0x200,SEEK_SET)
+          && fread(head,1,sizeof(head),f)==sizeof(head) && head[0]==0xe012e00e
+          && head[1]==pair->addr[0] && head[2]==pair->addr[1] && head[3]==pair->pages;
+    if (fclose(f) || !ok || !bank_verify_worker()) { puts("Check stock SYSTEM.SDB."); return false; }
+    return true;
+}
+
+static bool bank_snapshot(const struct bank_device *d, const struct bank_pair *pair,
+                          const struct xulu_sram_bus *bus, uint8_t *out, int *active)
+{
+    *active=-1;
+    for (unsigned i=0;i<2;i++) {
+        enum bank_state state=bank_read(d,pair,i,out+i*BANK_BYTES);
+        if (state==BANK_INVALID) return false;
+        if (state==BANK_ERASED) {
+            if (*active>=0) return false;
+            *active=(int)i;
+        }
+    }
+    if (*active<0) return true;
+    uint8_t *window=out+*active*BANK_BYTES;
+    return xulu_sram_select_standard_eeprom(bus) && xulu_sram_read(bus,window) &&
+           !blank_image(window,BANK_BYTES);
+}
+
+
+static bool finish_banked(struct save_context *c)
+{
+    XULU_STEP("Saving both banks...");
+    struct bank_device d;
+    struct bank_pair pair;
+    if (!open_banks(&d,&pair)) return false;
+    char path[XULU_SAVE_PATH_BYTES+4], backup[XULU_SAVE_PATH_BYTES+24];
+    snprintf(path,sizeof(path),"fat:%s",c->path);
+    snprintf(backup,sizeof(backup),"%s.xulu-4m-bak",path);
+    uint8_t *data=malloc(BANK_SAVE_BYTES), *check=malloc(BANK_SAVE_BYTES);
+    int active,repeat;
+    bool ok=data && check && bank_snapshot(&d,&pair,c->bus,data,&active) &&
+        bank_snapshot(&d,&pair,c->bus,check,&repeat) && active==repeat &&
+        !memcmp(data,check,BANK_SAVE_BYTES);
+    // An erased half implies a worker switched banks. Only trust SRAM
+    // when the worker also agrees with the registered physical pair.
+    if (ok && active>=0) ok=verified_overlay(&pair);
+    if (!ok) { puts("Cannot verify both save banks."); goto done; }
+    // Limit this experimental guard to the paired test file. A stable
+    // but corrupt snapshot must not replace a good save or its backup.
+    const bool city = !strcasecmp(c->path, "/BANKTEST/BYC2P.SAV");
+    if (city && !blank_image(data, BANK_SAVE_BYTES) && !city_valid(data)) {
+        puts("City checksum failed.\nDisk and journal kept.");
+        ok=false;
+        goto done;
+    }
+    bool present;
+    ok=recover_previous(path,&present);
+    if (ok && present) {
+        struct stat st;
+        ok=!stat(path,&st) && st.st_size==BANK_SAVE_BYTES &&
+            read_save_prefix(path,check,BANK_SAVE_BYTES) &&
+            matches_file(path,check,BANK_SAVE_BYTES,NULL);
+        if (ok && memcmp(check,data,BANK_SAVE_BYTES)) {
+            // The stock record must stay live until both the backup and
+            // the replacement are verified. Do not publish an erased half
+            // over an existing populated one.
+            for (unsigned i=0;i<2;i++)
+                if (blank_image(data+i*BANK_BYTES,BANK_BYTES) &&
+                    !blank_image(check+i*BANK_BYTES,BANK_BYTES)) ok=false;
+            if (ok) ok=publish_file(backup,check,BANK_SAVE_BYTES,false);
+        }
+    }
+    if (ok) ok=publish_file(path,data,BANK_SAVE_BYTES,false) &&
+               matches_file(path,data,BANK_SAVE_BYTES,NULL) && clear_pending(c);
+done:
+    free(check);
+    free(data);
+    return ok;
+}
+
+static bool read_bank_image(const char *rom, uint8_t *image)
+{
+    FILE *f=fopen(rom,"rb");
+    bool ok=f && fread(image,1,BANK_CHUNK,f)==BANK_CHUNK;
+    uint32_t offset=0;
+    if (ok) {
+        memcpy(&offset,image+0x30,4);
+        offset&=~(BANK_CHUNK-1u);
+        ok=offset>=BANK_CHUNK && offset<=0x10000000u-(BANK_BYTES-BANK_CHUNK) &&
+           !fseek(f,offset,SEEK_SET) &&
+           fread(image+BANK_CHUNK,1,BANK_BYTES-BANK_CHUNK,f)==BANK_BYTES-BANK_CHUNK;
+    }
+    if (f && fclose(f)) ok=false;
+    return ok;
+}
+
+#ifdef XULU_BANK_CHECK
+#include "save-type.h"
+// Standalone checker never launches the selected ROM or commits a journal.
+void xulu_bank_check(const char *rom)
+{
+    puts("4 Mbit check / read only");
+    uint8_t *image=malloc(BANK_BYTES);
+    if (!image) { puts("Out of memory."); return; }
+    if (!read_bank_image(rom,image)) {
+        puts("Cannot read ARM7 window.");
+        free(image);
+        return;
+    }
+    unsigned sel=xulu_save_type(image+12);
+    printf("Title %.4s  Selector %u\n",(const char*)image+12,sel);
+    printf("Unit %02X  ARM7 %08lX\n",image[18],(unsigned long)((uint32_t *)image)[14]);
+    struct bank_device d;
+    struct bank_pair pair;
+    bool geometry=bank_open(&d);
+    bool have=geometry && bank_lookup(&d,&pair);
+    if (have) {
+        printf("Banks %06lX %06lX\n",(unsigned long)pair.addr[0],(unsigned long)pair.addr[1]);
+        bool meta=verified_overlay(&pair);
+        printf("Stock overlay %s\n",meta?"matches":"unverified");
+    } else {
+        puts("No verified bank pair.");
+        // Placeholders for a RAM-only pattern check. Never pass to NAND.
+        pair=(struct bank_pair){{0,0},0};
+    }
+    bool patch=bank_patch(image,&pair);
+    printf("ARM7 match %s\n",patch?"yes":"no");
+    if (have) for (unsigned i=0;i<2;i++) {
+        enum bank_state state=bank_read(&d,&pair,i,image);
+        printf("Bank %u %s\n",i,state==BANK_ERASED?"erased":state==BANK_DATA?"data + ECC OK":"unverified");
+    }
+    bool exists=false,banked=false;
+    char name[XULU_SAVE_PATH_BYTES];
+    if (!regular_or_missing(journal,&exists)) puts("Journal read error");
+    else if (!exists) puts("No pending record");
+    else if (stock_record_path(name,&banked))
+        puts(banked?"Pending 4 Mbit save":"Pending ordinary save");
+    else puts("Empty or unknown record");
+    free(image);
+}
+#endif
+
+static bool begin_banked(const char *rom, unsigned *overlay)
+{
+    XULU_STEP("Preparing 4 Mbit save...");
+    char name[XULU_SAVE_PATH_BYTES], path[XULU_SAVE_PATH_BYTES+4];
+    if (!xulu_stock_save_path(rom,name)) return false;
+    uint8_t *image=malloc(BANK_BYTES);
+    if (!image) return false;
+    bool ok=read_bank_image(rom,image);
+    struct bank_device d;
+    struct bank_pair pair;
+    if (ok) XULU_STEP("Checking ARM7 patch...");
+    enum bank_patch_result patch=ok && open_banks(&d,&pair)
+        ? bank_try_patch(image,&pair) : BANK_PATCH_ERROR;
+    ok=patch!=BANK_PATCH_ERROR;
+    if (patch==BANK_PATCH_READY) {
+        bool present;
+        ok=regular_or_missing(BANK_OVERLAY,&present) && (!present || verified_overlay(&pair));
+    }
+    if (!ok) { free(image); puts("4 Mbit patch unavailable."); return false; }
+    snprintf(path,sizeof(path),"fat:%s",name);
+    bool present;
+    struct stat st;
+    uint8_t *save=malloc(BANK_SAVE_BYTES), *check=malloc(BANK_SAVE_BYTES);
+    XULU_STEP("Reading 4 Mbit save...");
+    ok=save && check && recover_previous(path,&present);
+    if (ok && present) {
+        ok=!stat(path,&st) && st.st_size==BANK_SAVE_BYTES &&
+           read_save_prefix(path,save,BANK_SAVE_BYTES) && matches_file(path,save,BANK_SAVE_BYTES,NULL);
+        if (!ok) puts("Need a 512 KiB save.");
+    } else if (ok) memset(save,0xff,BANK_SAVE_BYTES);
+    if (ok && present && !strcasecmp(name, "/BANKTEST/BYC2P.SAV") &&
+        !memcmp(image+12, "YC2P", 4) && !blank_image(save, BANK_SAVE_BYTES) &&
+        !city_valid(save)) {
+        puts("City checksum failed.\nLaunch stopped.");
+        ok=false;
+    }
+    // Do not replace the old overlay until the backing data also checks out.
+    if (ok) {
+        enum bank_state a=bank_read(&d,&pair,0,check);
+        enum bank_state b=bank_read(&d,&pair,1,check+BANK_BYTES);
+        ok=a!=BANK_INVALID && b!=BANK_INVALID && (a==BANK_DATA || b==BANK_DATA);
+    }
+    // Reuse the verification buffer to compare the original ROM window.
+    // Unmodified chunks stay on the ROM's own physical mapping.
+    unsigned mask = 0;
+    if (ok && patch == BANK_PATCH_READY) {
+        ok = read_bank_image(rom, check);
+        for (unsigned i = 0; ok && i < 16; ++i)
+            if (memcmp(image + i*BANK_CHUNK, check + i*BANK_CHUNK, BANK_CHUNK))
+                mask |= 1u << i;
+        if (!(mask & 1)) ok = false;
+    }
+    if (ok && patch==BANK_PATCH_READY) ok=publish_file(BANK_OVERLAY,image,BANK_BYTES,false) &&
+               matches_file(BANK_OVERLAY,image,BANK_BYTES,NULL);
+    free(image);
+    // All file writes have finished. Revalidate the live geometry and
+    // both persisted addresses before allowing a raw bank restore.
+    struct bank_pair confirmed;
+    if (ok) ok=open_banks(&d,&confirmed) && !memcmp(&pair,&confirmed,sizeof(pair)) &&
+               (patch!=BANK_PATCH_READY || verified_overlay(&confirmed));
+    if (ok) {
+        XULU_STEP("Restoring both banks...");
+        ok=bank_restore(&d,&pair,save,check);
+    }
+    free(check);
+    free(save);
+    if (!ok) { puts("4 Mbit setup failed."); return false; }
+    uint8_t record[XULU_SAVE_RECORD_BYTES];
+    const size_t size=xulu_bank_record(name,record);
+    if (!size || !publish_file(journal,record,size,false)) return false;
+    *overlay=mask;
+    if (!*overlay) puts("No ARM7 save patch.\nProgress may be lost.");
+    return true;
+}
+
 bool xulu_stage_native_save(const char *rom, const struct xulu_sram_bus *bus, unsigned selector)
 {
     return xulu_stage_game_save(rom, bus, selector, false);
@@ -301,6 +551,15 @@ bool xulu_stage_native_save(const char *rom, const struct xulu_sram_bus *bus, un
 bool xulu_stage_game_save(const char *rom, const struct xulu_sram_bus *bus,
                           unsigned selector, bool enhanced)
 {
+    unsigned overlay;
+    return xulu_stage_launch_save(rom,bus,selector,enhanced,&overlay);
+}
+
+bool xulu_stage_launch_save(const char *rom, const struct xulu_sram_bus *bus,
+                            unsigned selector, bool enhanced, unsigned *overlay)
+{
+    XULU_STEP("Checking save files...");
+    *overlay=0;
     const bool standard = selector != 0 && selector != 4;
     char selected[XULU_SAVE_PATH_BYTES];
     if (standard && !xulu_stock_save_path(rom, selected)) {
@@ -322,10 +581,24 @@ bool xulu_stage_game_save(const char *rom, const struct xulu_sram_bus *bus,
     bool exists;
     if (!pending(&c, &exists)) return false;
     if (!exists && selector == 0) return true;
-    // A valid stock "/" record denotes the ordinary 256 KiB SRAM
-    // window, regardless of the previous title. The record decoder
-    // does not accept the "\" prefix used for banked saves.
-    const bool unmatched = exists && !stock_record_path(c.path);
+    bool banked=false;
+    const bool unmatched = exists && !stock_record_path(c.path,&banked);
+    if (banked) {
+        if (unmatched || !finish_banked(&c)) {
+            puts("4 Mbit save still pending.");
+            return false;
+        }
+        exists=false;
+        if (!selector) return true;
+    }
+    if (selector==4) {
+        if (enhanced) {
+            puts("4 Mbit patch needs DS mode.");
+            return false;
+        }
+        if (exists && !xulu_stage_native_save(NULL,bus,0)) return false;
+        return begin_banked(rom,overlay);
+    }
     if (mkdir("fat:/dsystem", 0777) && errno != EEXIST) return false;
     uint8_t *first = malloc(XULU_STOCK_SRAM_BYTES), *second = malloc(XULU_STOCK_SRAM_BYTES);
     if (!first || !second) {
@@ -375,15 +648,13 @@ bool xulu_stage_game_save(const char *rom, const struct xulu_sram_bus *bus,
         result = keep_unmatched_save(bus, first, second)
                  ? XULU_SAVE_OK : XULU_SAVE_COMMIT_FAILED;
     } else {
+        if (exists) XULU_STEP("Writing previous save...");
         result = exists ? xulu_save_finish(&io, first, second, XULU_STOCK_SRAM_BYTES)
                         : XULU_SAVE_OK;
     }
-    if (result == XULU_SAVE_OK && !standard) {
-        // A no-save or banked-save entry can still boot. Never replace
-        // its .SAV with a standard one-bank capture.
-        if (selector == 4) puts("Banked save file left alone.");
-    } else if (result == XULU_SAVE_OK) {
+    if (result == XULU_SAVE_OK && standard) {
         strcpy(c.path, selected);
+        XULU_STEP("Restoring save...");
         phase = "save restore";
         result = xulu_save_begin(&io, first, second, XULU_STOCK_SRAM_BYTES);
     }

@@ -2,6 +2,7 @@
 #include "mapping.h"
 #include "zone_math.h"
 #include "../nand/page.h"
+#include "../nand/checked_read.h"
 /* A NAND page holds four sectors. Resolve the page and load spare once,
  * then use its selected row for each raw sector read. */
 void nrio_read_sector_with_mapping(void)
@@ -39,5 +40,10 @@ read_page:
         nrio_page_operation(NRIO_PAGE_READ_SPARE);
     }
     nrio_sector_in_page = sector & 3;
+    if (nrio_bus_fault) return;
     nrio_page_operation(NRIO_PAGE_READ_RAW_SECTOR);
+    if (nrio_bus_fault) return;
+    int status=nrio_check_sector(nrio_read_buffer,nrio_spare+16*nrio_sector_in_page);
+    // Stop the transfer before a caller can consume an unverified sector.
+    if (status>=3) nrio_latch_bus_fault();
 }

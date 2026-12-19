@@ -22,199 +22,368 @@
 ------------------------------------------------------------------*/
 
 #include <nds.h>
-#include <stdio.h>
-#include <ctype.h>
-#include <sys/stat.h>
-
+#include <new>
+#include <dirent.h>
+#include <errno.h>
+#include "browser-state.h"
+#include "menu-audio.h"
+#include "retail-header.h"
+extern "C" {
+#include "native/save-type.h"
+}
+#include <unistd.h>
+#include <limits.h>
+#include <sys/statvfs.h>
 #include "args.h"
+#include "iconTitle.h"
+#include "native/compact-stdio.h"
+#include "browser-frame.h"
+#include "ui-font.h"
 #include "hbmenu_banner.h"
-#include "font6x8.h"
+#include "consolebg.h"
 
-#define TITLE_POS_X	(8*8) // 16
-#define TITLE_POS_Y	(16*8) // 136
+using namespace browser;
+static Frame *view;
+static Pixel *mainScreen;
+// BG3 base 2 follows the console's 32 KiB character and map area.
+static Pixel *const touchScreen=BG_GFX_SUB+16384;
 
-#define ICON_POS_X 109
-#define ICON_POS_Y 80
-
-// #define TEXT_WIDTH	((32-4)*8/6) // 37.333?
-#define TEXT_WIDTH 26
-
-static int bg2, bg3;
-static u16 *sprite;
-static tNDSBanner banner;
-
-static inline void writecharRS (int row, int col, u16 car) {
-	// get map pointer
-	u16 *gfx   = bgGetMapPtr(bg2);
-	// get old pair of values from VRAM
-	u16 oldval = gfx[row*(512/8/2)+(col/2)];
-
-	// clear the half we will update
-	oldval &= (col%2) ? 0x00FF : 0xFF00;
-	// apply the updated half
-	oldval |= (col%2) ? (car<<8) : car;
-
-	// write back to VRAM
-	gfx[row*(512/8/2)+col/2] = oldval;
+static void present(unsigned dirty) {
+    // Finish all CPU drawing and cache maintenance before waiting for blank.
+    if (dirty) view->transfer(dirty,[](bool,int,const Pixel *src,unsigned bytes) {
+        DC_FlushRange(src,bytes);
+    });
+    swiWaitForVBlank();
+    if (dirty) view->transfer(dirty,[](bool lower,int at,const Pixel *src,unsigned bytes) {
+        dmaCopyWords(3,src,(lower?touchScreen:mainScreen)+at,bytes);
+    });
 }
 
-static inline void writeRow (int rownum, const char* text) {
-	int i,len,p=0;
-	len=strlen(text);
-
-	if (len>TEXT_WIDTH)
-		len=TEXT_WIDTH;
-
-	// clear left part
-	for (i=0;i<(TEXT_WIDTH-len)/2;i++)
-		writecharRS (rownum, i, 0);
-
-	// write centered text
-	for (i=(TEXT_WIDTH-len)/2;i<((TEXT_WIDTH-len)/2+len);i++)
-		writecharRS (rownum, i, text[p++]-' ');
-
-	// clear right part
-	for (i=((TEXT_WIDTH-len)/2+len);i<TEXT_WIDTH;i++)
-		writecharRS (rownum, i, 0);
+void iconTitleInit() {
+    videoSetMode(MODE_4_2D);
+    vramSetPrimaryBanks(VRAM_A_MAIN_BG, VRAM_B_MAIN_SPRITE, VRAM_C_LCD, VRAM_D_LCD);
+    mainScreen=bgGetGfxPtr(bgInit(3,BgType_Bmp16,BgSize_B16_256x256,0,0));
+    decompress(hbmenu_bannerBitmap,mainScreen,LZ77Vram);
+    bgUpdate();
+    ui::label(mainScreen,8,136,240,"XuluMenu",white,ui::Center);
 }
 
-static inline void clearIcon (void) {
-	dmaFillHalfWords(0, sprite, sizeof(banner.icon));
+struct CachedBanner {
+    Path path;
+    Banner banner;
+};
+static CachedBanner *cache;
+static unsigned nextSlot;
+static unsigned idle;
+static int batteryFrames;
+static bool missingTheme;
+static char themes[32][96];
+static int themeCount;
+
+static void applySettings() {
+    view->motion=prefs.value[Motion];
+    view->twelve=prefs.value[Twelve];
+    if (!prefs.value[SaveDetails]) view->profile=nullptr;
+    menuVolume(prefs.value[Volume]);
+
 }
 
-void iconTitleInit (void) {
-	// initialize video mode
-	videoSetMode(MODE_4_2D);
-
-	// initialize VRAM banks
-	vramSetPrimaryBanks(VRAM_A_MAIN_BG, VRAM_B_MAIN_SPRITE, VRAM_C_LCD, VRAM_D_LCD);
-
-	// initialize bg2 as a rotation background and bg3 as a bmp background
-	// http://mtheall.com/vram.html#T2=3&RNT2=96&MB2=3&TB2=0&S2=2&T3=6&MB3=1&S3=1
-	bg2 = bgInit(2, BgType_Rotation, BgSize_R_512x512,   3, 0);
-	bg3 = bgInit(3, BgType_Bmp16,    BgSize_B16_256x256, 1, 0);
-
-	// initialize rotate, scale, and scroll
-	bgSetRotateScale(bg3, 0, 1<<8, 1<<8);
-	bgSetScroll(bg3, 0, 0);
-	bgSetRotateScale(bg2, 0, 8*(1<<8)/6, 1<<8);
-	bgSetScroll(bg2, -TITLE_POS_X, -TITLE_POS_Y);
-
-	// clear bg2's map: 512x512 pixels is 64x64 tiles is 4KB
-	dmaFillHalfWords(0, bgGetMapPtr(bg2), 4096);
-	// load compressed font into bg2's tile data
-	decompress(font6x8Tiles, bgGetGfxPtr(bg2), LZ77Vram);
-
-	// load compressed bitmap into bg3
-	decompress(hbmenu_bannerBitmap, bgGetGfxPtr(bg3), LZ77Vram);
-
-	// load font palette
-	dmaCopy(font6x8Pal, BG_PALETTE, font6x8PalLen);
-	BG_PALETTE[0xF] = RGB15(31,31,31);
-
-	// apply the bg changes
-	bgUpdate();
-
-	// initialize OAM
-	oamInit(&oamMain, SpriteMapping_1D_128, false);
-	sprite = oamAllocateGfx(&oamMain, SpriteSize_32x32, SpriteColorFormat_16Color);
-	dmaFillHalfWords(0, sprite, sizeof(banner.icon));
-	oamSet(&oamMain, 0, ICON_POS_X, ICON_POS_Y, 0, 0, SpriteSize_32x32, SpriteColorFormat_16Color, sprite, -1, 0, 0, 0, 0, 0);
-
-	// oam can only be updated during vblank
-	swiWaitForVBlank();
-	oamUpdate(&oamMain);
-
-	// everything's ready :)
-	writeRow (1,"==>> XuluMenu <<==");
+static bool loadSkin(const char *name) {
+    Skin &s=view->skin;
+    s.~Skin();
+    new(&s) Skin;
+    char folder[160];
+    unsigned loaded=0;
+    if (strcmp(name,".")) {
+        if (*name) snprintf(folder,sizeof(folder),"fat:/DSYSTEM/THEMES/%.95s",name);
+        else strcpy(folder,"fat:/DSYSTEM");
+        loaded=loadTheme(s,folder,view->icons);
+    } else for (auto &icon:view->icons) icon.reset(false);
+    if (!(loaded&browser::Upper)) decompress(hbmenu_bannerBitmap,s.top,LZ77);
+    if (!(loaded&browser::Lower)) decompress(consolebgBitmap,s.bottom,LZ77);
+    xulu_spinner_colors(s.wait);
+    return !*name || !strcmp(name,".") || loaded;
 }
 
-
-void iconTitleUpdate (int isdir, const std::string& name) {
-	writeRow (0, name.c_str());
-	writeRow (1, "");
-	writeRow (2, "");
-	writeRow (3, "");
-
-	if (isdir) {
-		// text
-		writeRow (2, "[directory]");
-		// icon
-		clearIcon();
-	} else {
-		std::string ndsPath;
-		if (!argsNdsPath(name, ndsPath)) {
-			writeRow(2, "(invalid argv or NDS file!)");
-			clearIcon();
-			return;
-		}
-
-		unsigned int Icon_title_offset;
-
-		// open file for reading info
-		FILE *fp = fopen (ndsPath.c_str(), "rb");
-
-		if (!fp) {
-			// text
-			writeRow (2,"(can't open file!)");
-			// icon
-			clearIcon();
-			fclose (fp);
-			return;
-		}
-
-		if (fseek (fp, offsetof(tNDSHeader, bannerOffset), SEEK_SET) != 0 ||
-				fread (&Icon_title_offset, sizeof(int), 1, fp) != 1) {
-			// text
-			writeRow (2, "(can't read file!)");
-			// icon
-			clearIcon();
-			fclose (fp);
-			return;
-		}
-
-		if (Icon_title_offset == 0) {
-			// text
-			writeRow (2, "(no title/icon)");
-			// icon
-			clearIcon();
-			fclose (fp);
-			return;
-		}
-
-		if (fseek (fp, Icon_title_offset, SEEK_SET) != 0 ||
-				fread (&banner, sizeof(banner), 1, fp) != 1) {
-			// text
-			writeRow (2,"(can't read icon/title!)");
-			// icon
-			clearIcon();
-			fclose (fp);
-			return;
-		}
-
-		// close file!
-		fclose (fp);
-
-		// turn unicode into ascii (kind of)
-		// and convert 0x0A into 0x00
-		char *p = (char*)banner.titles[0];
-		for (size_t i = 0; i < sizeof(banner.titles[0]); i = i+2) {
-			if ((p[i] == 0x0A) || (p[i] == 0xFF))
-				p[i/2] = 0;
-			else
-				p[i/2] = p[i];
-		}
-
-		// text
-		for (size_t i = 0; i < 3; ++i) {
-			writeRow(i+1, p);
-			p += strlen(p) + 1;
-		}
-
-		// icon
-		DC_FlushAll();
-		dmaCopy(banner.icon,    sprite,         sizeof(banner.icon));
-		dmaCopy(banner.palette, SPRITE_PALETTE, sizeof(banner.palette));
-	}
+bool browserInit() {
+    view=new(std::nothrow) Frame;
+    if (!view) return false;
+    cache=new(std::nothrow) CachedBanner[12];
+    if (cache) for (int i=0;i<12;++i) cache[i].path[0]=0;
+    applySettings();
+    fifoSendValue32(FIFO_USER_02,1);
+    view->battery=getBatteryLevel()&0xff;
+    batteryFrames=0;
+    struct statvfs fs={};
+    if (statvfs("fat:/",&fs)==0)
+        view->freeBytes=availableBytes(fs.f_blocks,fs.f_bavail,fs.f_frsize?fs.f_frsize:fs.f_bsize);
+    missingTheme=!loadSkin(prefs.theme);
+    // An absent Theme key must never opt into another launcher's DSYSTEM skin.
+    if (prefs.firstTheme && missingTheme) {
+        // loadSkin already restored both built-in backgrounds.
+        strcpy(prefs.theme,".");
+        missingTheme=false;
+    }
+    prefs.firstTheme=false;
+    ui::clearConsole();
+    return true;
 }
 
+void browserPage(int count,const char *names[],const bool dirs[]) {
+    view->count=count;
+    for (int i=0;i<count;++i) {
+        Banner &b=view->entries[i];
+        b.reset(dirs[i]);
+        if (dirs[i]) continue;
+        Path full;
+        bool cached=cache && absoluteName(names[i],full);
+        if (cached) {
+            int j=0;
+            while(j<12 && strcmp(cache[j].path,full)) ++j;
+            if (j<12) { b=cache[j].banner; continue; }
+        }
+        std::string path;
+        if (!argsNdsPath(names[i],path)) {
+            const char *ext=strrchr(names[i],'.');
+            if (!ext || strcasecmp(ext,".app")) continue;
+            path=names[i];
+        }
+        FILE *f=fopen(path.c_str(),"rb");
+        if (f) {
+            b.load(f);
+            fclose(f);
+            if (cached && !b.damaged) {
+                auto &slot=cache[nextSlot++%12];
+                strcpy(slot.path,full);
+                slot.banner=b;
+            }
+        }
+    }
+}
+
+// Resolve metadata after the cursor settles. Never create or import a save.
+static void showSave() {
+    if (!prefs.value[SaveDetails] || !view->count) return;
+    const Banner &banner=view->entries[view->active];
+    if (banner.folder || banner.unit>2) return;
+    const char *name=view->labels[view->active];
+    auto kind=xuluNdsKind(name);
+    if (kind!=XULU_NDS_RETAIL && kind!=XULU_NDS_TWL_ENHANCED) return;
+    bool enhanced=isDSiMode() && kind==XULU_NDS_TWL_ENHANCED;
+    unsigned selector=enhanced?xulu_save_type(banner.gameCode):xulu_launch_selector(name,banner.gameCode);
+    const char *types[]={"None","EEP 4 Kbit","EEP 64/512K","Flash 2 Mbit","Flash 4 Mbit"};
+    if (selector>=5) return;
+    view->profile=types[selector];
+    Path save;
+    if (strlen(name)>sizeof(save)-6) { view->profile=nullptr; return; }
+    strcpy(save,name);
+    char *ext=strrchr(save,'.');
+    if (!ext) { view->profile=nullptr; return; }
+    strcpy(ext,enhanced?".dsi.SAV":".SAV");
+    struct stat st;
+    if (!stat(save,&st) && S_ISREG(st.st_mode)) formatBytes(view->saveSize,uint32_t(st.st_size));
+    else strcpy(view->saveSize,errno==ENOENT?"None":"--");
+    view->saveInfo();
+}
+
+void browserShow(int index,int total,const char *names[],uint32_t fileBytes,bool slide,const char *notice) {
+    char path[PATH_MAX];
+    if (!getcwd(path,sizeof(path))) strcpy(path,"N-Card");
+    if (!slide) view->skin.desktop=view->skin.bottom;
+    view->profile=nullptr;
+    view->stars=0;
+    idle=0;
+    for (int i=0;i<view->count;++i) {
+        Path full;
+        if (absoluteName(names[i],full) && favorites.find(full)>=0) view->stars|=1u<<i;
+    }
+    view->compose(path,names,index,total,fileBytes,time(nullptr),slide);
+    if (notice) view->notice(notice);
+    present(Frame::all | (Frame::all<<Frame::strips));
+}
+
+// Poll even when an overlay owns the lower screen. Only republish the
+// top strip when the wall clock or the power-management flags change.
+static unsigned refreshHeader() {
+    time_t stamp=view->now;
+    if (++view->clockFrames>=12) {
+        view->clockFrames=0;
+        stamp=time(nullptr);
+    }
+    unsigned power=view->battery;
+    if (++batteryFrames>=30) {
+        batteryFrames=0;
+        power=getBatteryLevel()&0xff;
+    }
+    if (power==view->battery && stamp==view->now) return 0;
+    view->battery=power;
+    view->clockBar(stamp);
+    return Frame::span(0,16);
+}
+
+bool browserFrame() {
+    unsigned dirty=refreshHeader();
+    dirty|=view->tick(view->now);
+    if (++idle==15) {
+        showSave();
+        if (view->profile) dirty|=Frame::span(44,32);
+    }
+    present(dirty);
+    return view->step==Frame::duration;
+}
+
+static void drawMenu(const char *heading,const char *footer,const char *notice) {
+    view->noticeFrames=0;
+    auto *screen=view->lower;
+    View::rect(screen,0,0,256,192,navy);
+    View::rect(screen,0,0,256,21,browser::rgb(4,12,21));
+    ui::label(screen,9,2,240,heading,white);
+    ui::label(screen,4,176,248,footer,ice,ui::Center);
+    if (notice) view->notice(notice);
+}
+static void option(int row,const char *label,const char *value,bool current) {
+    int pitch=value?15:19;
+    int y=22+row*pitch;
+    if (current) View::rect(view->lower,4,y,248,pitch,browser::rgb(4,15,24));
+    ui::label(view->lower,10,y+!value,value?109:235,label,current?white:ice);
+    if (value) ui::label(view->lower,119,y,125,value,current?gold:ice,ui::Right);
+}
+static int input() {
+    present(Frame::all<<Frame::strips);
+    for (;;) {
+        present(refreshHeader() | view->tickNotice()); scanKeys();
+        int k=keysDownRepeat()&(KEY_UP|KEY_DOWN|KEY_LEFT|KEY_RIGHT);
+        k|=keysDown()&(KEY_B|KEY_A|KEY_START|KEY_SELECT|KEY_Y);
+        if (k) return k;
+    }
+}
+static int cycle(int index,int n,int k) {
+    return (index+((k&(KEY_UP|KEY_LEFT))?n-1:1))%n;
+}
+
+static int scanThemes() {
+    int selected=0;
+    themeCount=2;
+    themes[0][0]=0; strcpy(themes[1],".");
+    DIR *dir=opendir("fat:/DSYSTEM/THEMES");
+    if (dir) {
+        while (themeCount<32) {
+            auto *e=readdir(dir);
+            if (!e) break;
+            const char *n=e->d_name;
+            if (*n=='.' || strlen(n)>=sizeof(themes[0])) continue;
+            char path[160];
+            snprintf(path,sizeof(path),"fat:/DSYSTEM/THEMES/%.95s",n);
+            struct stat st;
+            if (stat(path,&st) || !S_ISDIR(st.st_mode)) continue;
+            strcpy(themes[themeCount],n);
+            if (!strcasecmp(n,prefs.theme)) selected=themeCount;
+            ++themeCount;
+        }
+        closedir(dir);
+    }
+    return !strcmp(prefs.theme,".")?1:selected;
+}
+void browserSettings() {
+    Preferences original=prefs;
+    const bool wasAlternate=view->skin.desktop==view->skin.alternate;
+    int current=0,theme=scanThemes();
+    const char *labels[]={"Volume","Animations","Clock","Touch","Start at","Startup sound","Launch log","Save details","Auto XMenu","Theme"};
+    const char *volume[]={"Muted","25%","50%","75%","100%"};
+    const char *note=nullptr;
+    for (;;) {
+        drawMenu("XuluMenu   /   Settings",current==Options?"A Preview    Start Save    B Cancel":"<> Change    Start Save    B Cancel",note);
+        for (int i=0;i<Options;++i) {
+            bool on=prefs.value[i];
+            const char *value=on?"On":"Off";
+            if (i==Volume) value=volume[prefs.value[i]];
+            if (i==Twelve) value=on?"12 hour":"24 hour";
+            if (i==Resume) value=on?"Last title":"Root";
+            option(i,labels[i],value,current==i);
+        }
+        option(Options,labels[Options],missingTheme?"Unavailable":theme==0?"DSYSTEM":theme==1?"Built-in":themes[theme],current==Options);
+        int k=input();
+        note=nullptr;
+        if (k&KEY_B) {
+            prefs=original;
+            missingTheme=!loadSkin(prefs.theme);
+            if (wasAlternate) view->skin.flip();
+            applySettings();
+            return;
+        }
+        if (k&KEY_START) {
+            if (missingTheme) { note="Choose a valid theme"; continue; }
+            if (storeState(true)) {
+                view->skin.desktop=view->skin.bottom;
+                if (wasAlternate && !strcmp(original.theme,prefs.theme)) view->skin.flip();
+                return;
+            }
+            note=stateError();
+            continue;
+        }
+        if (k&(KEY_UP|KEY_DOWN)) current=cycle(current,Options+1,k);
+        else if (k&(KEY_LEFT|KEY_RIGHT|KEY_A)) {
+            if (current==Options) {
+                if (!(k&KEY_A)) theme=cycle(theme,themeCount,k);
+                strcpy(prefs.theme,themes[theme]);
+                missingTheme=!loadSkin(prefs.theme);
+            } else {
+                int &v=prefs.value[current];
+                v=cycle(v,current==Volume?5:2,k);
+            }
+            applySettings();
+            view->compose("Theme preview",view->labels,view->lastIndex,
+                          view->directorySize,view->fileBytes,time(nullptr));
+            if (current==SaveDetails && prefs.value[SaveDetails]) showSave();
+            present(Frame::all);
+            if (current==Options && (k&KEY_A)) {
+                while ((input()&(KEY_LEFT|KEY_RIGHT)) && view->skin.alternate) {
+                    view->skin.flip();
+                    view->compose("Theme preview",view->labels,view->lastIndex,
+                                  view->directorySize,view->fileBytes,time(nullptr));
+                }
+            }
+        }
+        menuCue(MENU_SELECT);
+    }
+}
+
+// A confirmed shortcut is resolved again by the browser before changing folder.
+bool browserLibrary(Path &choice) {
+    int tab=0,index=0;
+    const char *note=nullptr;
+    for (;;) {
+        Shelf &items=tab?recent:favorites;
+        drawMenu(tab?"Recent launches":"Favorites","<> Tab   A Locate   Y Remove   B Back",note);
+        note=nullptr;
+        if (!items.count) option(0,tab?"No launches yet":"Press Y on a file to add it",nullptr,false);
+        for (int i=index/7*7;i<items.count && i<index/7*7+7;++i)
+            option(i%7,strrchr(items.items[i],'/')+1,nullptr,i==index);
+        if (items.count) ui::label(view->lower,8,156,240,items.items[index],gold);
+        int k=input();
+        if (k&(KEY_SELECT|KEY_B)) return false;
+        if (k&(KEY_LEFT|KEY_RIGHT)) { tab^=1; index=0; continue; }
+        if (!items.count) continue;
+        if (k&KEY_Y) {
+            if (!updateLibrary(items,index)) note=stateError();
+            if (index>=items.count && index) --index;
+        } else if (k&KEY_A) {
+            struct stat st;
+            if (stat(items.items[index],&st) || !S_ISREG(st.st_mode)) { note="File missing"; continue; }
+            strcpy(choice,items.items[index]);
+            return true;
+        } else if (k&(KEY_UP|KEY_DOWN)) index=cycle(index,items.count,k);
+    }
+}
+
+void browserClose() {
+    fifoSendValue32(FIFO_USER_02,0);
+    memcpy(view->bottom,view->skin.desktop,sizeof(view->skin.bottom));
+    view->bar(view->bottom,0,0,Head,ui::statusHeight);
+    ui::consoleInk(view->ink(HeadText),view->bottom[0]);
+    present(Frame::all<<Frame::strips);
+    delete[] cache; cache=nullptr;
+    delete view;
+    view=nullptr;
+    ui::clearConsole();
+}

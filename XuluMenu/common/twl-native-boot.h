@@ -43,11 +43,11 @@ static inline uint32_t xulu_twl_checksum(const uint8_t *bytes, uint32_t length)
 
 // Both launch paths use a staging window that cannot overlap the
 // executable ranges. Plain DS ARM7 data can also live in legacy WRAM.
-static inline bool xulu_twl_layout(const struct xulu_twl_staging *stage,
-                                   struct xulu_twl_segment images[4], bool enhanced)
+static inline bool xulu_layout_segments(const struct xulu_twl_staging *stage,
+                                        struct xulu_twl_segment images[4], bool enhanced)
 {
     static const unsigned fields[] = {0x20, 0x30, 0x1c0, 0x1d0};
-    if (stage->header[0x12] != (enhanced ? 2 : 0) || stage->size < 0x1000) return false;
+    if (stage->size < 0x1000) return false;
     const unsigned count = enhanced ? 4 : 2;
     uint32_t work = XULU_TWL_STAGE_DATA;
     for (unsigned i = 0; i < count; ++i) {
@@ -76,6 +76,30 @@ static inline bool xulu_twl_layout(const struct xulu_twl_staging *stage,
                 return false;
         images[i] = image;
         work += (image.length + 3u) & ~3u;
+    }
+    return true;
+}
+
+static inline bool xulu_twl_layout(const struct xulu_twl_staging *stage,
+                                   struct xulu_twl_segment images[4], bool enhanced)
+{
+    return stage->header[0x12] == (enhanced ? 2 : 0) &&
+           xulu_layout_segments(stage, images, enhanced);
+}
+
+// The N-Card homebrew handoff enters DS mode. Unit 02 includes an NTR
+// pair, even when ARM9i and ARM7i are present. Both CPUs check the same
+// two segments, without changing the file header or retail validation.
+static inline bool xulu_ds_homebrew_layout(const struct xulu_twl_staging *s,
+                                           struct xulu_twl_segment images[4])
+{
+    const unsigned unit=s->header[0x12];
+    if ((unit!=0 && unit!=2) || !xulu_layout_segments(s,images,false)) return false;
+    if ((images[0].length | images[1].length) & 3u) return false;
+    if (unit==2) {
+        const uint32_t header=xulu_twl_word(s->header+0x84);
+        if (header<0x1000 || images[0].offset<header || images[1].offset<header)
+            return false;
     }
     return true;
 }

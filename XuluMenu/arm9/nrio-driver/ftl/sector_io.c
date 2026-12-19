@@ -1,3 +1,4 @@
+#include "../../source/native/launch-spinner.h"
 #include "state.h"
 #include "ftl.h"
 #include "mapping.h"
@@ -18,6 +19,7 @@ void nrio_ftl_read(u32 offset, u32 buffer_address, u32 length)
         nrio_read_sector_with_mapping();
         if (!nrio_sector_capacity) return;
         ++nrio_current_sector;
+        XULU_PROGRESS();
         buffer_address += 512;
     }
 }
@@ -60,6 +62,7 @@ bool nrio_ftl_write(u32 offset, const void *input, u32 length)
             if (status == 0x10) retry = 1;
             else if (status != 0) return false;
             ++index;
+            if (!status) XULU_PROGRESS();
             buffer += 512;
         } while ((u32)index != count);
     } while (retry && --attempts);

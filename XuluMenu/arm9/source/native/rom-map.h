@@ -10,6 +10,9 @@ typedef bool (*xulu_physical_sector)(void *context, uint32_t lba, uint32_t *addr
 // Compare physical NAND ranges without changing the filesystem mapping.
 typedef bool (*xulu_equal_range)(void *context, uint32_t a, uint32_t b, uint32_t bytes);
 
+// Optional fallback for a single page-aligned split. Require a complete
+// verified copy of the logical chunk before replacing its address.
+typedef bool (*xulu_split_copy)(void *, uint32_t lba, uint32_t *address);
 enum xulu_map_failure {
     XULU_MAP_NO_FAILURE,
     XULU_MAP_UNMAPPED,
@@ -31,6 +34,8 @@ enum nrio_launch_chain_result xulu_collect_rom_lbas(nrio_launch_read, void *,
     struct xulu_native_map *);
 enum nrio_launch_chain_result xulu_resolve_rom_map(xulu_physical_sector, xulu_equal_range, void *,
     uint32_t *map, struct xulu_native_map *);
+enum nrio_launch_chain_result xulu_resolve_with_copies(xulu_physical_sector, xulu_equal_range,
+    xulu_split_copy, void *, uint32_t *map, struct xulu_native_map *);
 enum nrio_launch_chain_result xulu_build_rom_map(nrio_launch_read read,
     xulu_physical_sector physical, void *context, uint32_t first_cluster, uint32_t bytes,
     uint32_t *map, uint32_t capacity, struct xulu_native_map *out);

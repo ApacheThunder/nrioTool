@@ -28,7 +28,7 @@ checkarm9:
 	$(MAKE) -C arm9
 
 #---------------------------------------------------------------------------------
-$(TARGET).nds : arm7/$(TARGET).elf arm9/$(TARGET).elf
+$(TARGET).nds : arm7/$(TARGET).elf arm9/$(TARGET).elf nrio.dldi nrio-banner.bin Makefile
 	@ndstool	-c $@ -7 arm7/$(TARGET).elf -9 arm9/$(TARGET).elf \
 	-h 0x200 -t nrio-banner.bin
 	@dlditool nrio.dldi $@
