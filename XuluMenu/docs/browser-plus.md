@@ -7,11 +7,69 @@
 | Up / Down | Move one row |
 | Left / Right | Move a page |
 | A / B | Open the selection / return to the parent |
+| X | Choose a launch mode for a DSi-enhanced retail game in the DSi browser |
+| R shoulder | Open save backups for the selected retail game |
 | Y | Add or remove a file from Favorites |
 | SELECT | Open the library. Left or Right changes tabs, A locates the file, Y removes it, B exits. |
 | START | Open Settings. Use Up and Down to select and Left and Right to change a value. START saves and B cancels. |
 | L + A | Request a full B7 scan on a banked launch |
 | Touch | Tap a row to select it. Tap the same row again to open it. Drag vertically to move the selection. |
+
+### Back up and restore saves
+
+Highlight a retail game in the graphical browser and press the **R shoulder
+button**. Check the game code, mode and save filename before choosing an
+action. DS and DSi saves have separate lists. Switching mode with **X**
+changes the save being managed for an enhanced game.
+
+- To back up, select **Create verified backup**, press **A**, then press
+  **A** again to confirm. The menu reads the original twice and checks
+  the saved copy byte for byte. The list uses the console's local clock.
+  A sequence number distinguishes backups made in the same second.
+- To restore, use **D-pad Up/Down** to select a time. Press **A** to
+  review it, then **B** to cancel or **A** again to confirm. Keep power
+  connected. The menu verifies the selected file and makes a separate
+  safety backup of any current save before staging its replacement.
+  A matching live file needs no write.
+- To undo a successful restore, choose the safety backup created at the
+  time of the restore. A failed replacement attempts to put the original
+  back. If a recovery message appears, keep the live file, its
+  `.xulu-old` and `.xulu-new` files and the entire backups folder.
+  Copy them to independent storage before attempting recovery.
+
+Backups are plain save files under `fat:/DSYSTEM/BACKUPS` on the N-Card.
+They share the cart's failure risk. Keep an independent copy on your PC.
+Preserve the original names and folder structure. A folder is tied to the
+game header, save path and mode. Renaming or moving a game can change the
+list. The browser shows up to 64 newest entries and never prunes older
+files. A clock set to an earlier date can change their display order.
+
+The tool handles a nonempty save up to 1 MiB, including any extension
+bytes. Banked saves must be exactly 512 KiB. Diamond (ADAE) and SimCity
+Creator (YC2P) also receive their existing game-specific checks. For
+other games the checks verify file integrity, not in-game validity.
+Pending journals or unfinished save swaps block changes. This does not
+add NAND save support or native DSi 4 Mbit saving. The operation works
+on files only. It never writes directly to the SRAM or raw save banks.
+
+### Choose DS mode for one game
+
+In the DSi browser, highlight a compatible DSi-E retail game and press
+**X**. Use **D-pad Left/Right** to preview DS or DSi mode and the save
+filename. Press **A** to keep the choice or **B** to cancel. Back in the
+browser, the footer shows which mode **A** will launch. Choose **DSi
+(default)** to remove the override. Booting the N-Card in DS mode already
+uses the DS path.
+
+DS mode uses `Game.SAV`. DSi mode uses `Game.dsi.SAV` beside the game
+and may initialize it from the DS save on first use. Later changes do
+not sync. Switching modes never renames or merges these files. Native
+DSi 4 Mbit saves remain unsupported. If the DS launch reports an
+unsupported save layout, press **B** to protect your progress.
+
+The browser stores up to 16 DS overrides by full path as `DSMode` rows
+in `DSYSTEM/XULU.LST`. Reset an override before moving the game. Older
+menus can drop these rows when updating favorites or recent games.
 
 Brief browser notices replace the controls at the bottom for 150 frames
 (about 2.5 seconds). Moving to another entry clears the notice immediately.
@@ -80,8 +138,10 @@ The browser, library and settings poll the console for power status every
 with a plus indicates external power or charging. On older hardware the
 reading can be limited to low or normal and some systems cannot report
 charging. The lower screen labels each file NDS, DSi-E (DSi-enhanced) or DSI (DSi-only)
-using its header unit code. This describes the title, not the mode chosen
-by the loader. Folders and unrecognized headers have no label.
+using its header unit code. In the DSi browser a gold **NDS** badge marks
+a DSi-enhanced game set to launch in DS mode. Restoring the default
+brings back **DSi-E**. Ordinary DS games keep their plain NDS label.
+Folders and unrecognized headers have no label.
 
 Save details are off by default, including when reading older settings.
 To enable them, press START, pick **Save details**, change it to **On**,

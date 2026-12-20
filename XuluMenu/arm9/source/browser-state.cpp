@@ -12,7 +12,7 @@
 
 namespace browser {
 Preferences prefs;
-Shelf favorites={},recent={};
+Shelf favorites={},recent={},forcedDS={};
 static const char *files[][3]={
     {"fat:/DSYSTEM/XULU.LST","fat:/DSYSTEM/XULU.LNW","fat:/DSYSTEM/XULU.LBK"},
     {"fat:/DSYSTEM/XULU.INI","fat:/DSYSTEM/XULU.CNW","fat:/DSYSTEM/XULU.CBK"}
@@ -25,6 +25,10 @@ bool absoluteName(const char *name,Path &out) {
     if (out[n-1]!='/') strcat(out,"/");
     strcat(out,name);
     return true;
+}
+bool forceDS(const char *name) {
+    Path path;
+    return forcedDS.count && absoluteName(name,path) && forcedDS.find(path)>=0;
 }
 bool splitLocation(const char *path,Path &folder,const char *&leaf) {
     if (!strncasecmp(path,"fat:/",5)) path+=4;
@@ -57,8 +61,8 @@ void readState() {
                 for (int j=0;j<Options;++j) if (!strcasecmp(settingKeys[j],line) &&
                     value[0]>='0' && value[0]<=(j==Volume?'4':'1') && !value[1])
                     prefs.value[j]=value[0]-'0';
-            } else if (!strcmp(line,"Favorite") || !strcmp(line,"Recent")) {
-                Shelf &s=*line=='F'?favorites:recent;
+            } else if (!strcmp(line,"Favorite") || !strcmp(line,"Recent") || !strcmp(line,"DSMode")) {
+                Shelf &s=*line=='F'?favorites:*line=='D'?forcedDS:recent;
                 Path tmp;
                 const char *leaf;
                 if (splitLocation(value,tmp,leaf) && s.find(value)<0) s.push(value,false);
@@ -91,14 +95,16 @@ static bool failed(const char *step,int code) {
 // shorter file replaces a longer one. Avoid a second library-sized buffer.
 static bool records(FILE *f,bool settings,bool verify) {
     char line[pathSize+20],actual[pathSize+20];
-    const int count=settings?Options+1:favorites.count+recent.count;
+    const int count=settings?Options+1:favorites.count+recent.count+forcedDS.count;
     for (int i=0;i<count;i++) {
         int n;
         if (settings && i<Options)
             n=snprintf(line,sizeof(line),"%s=%d\n",settingKeys[i],prefs.value[i]);
         else if (settings) n=snprintf(line,sizeof(line),"Theme=%s\n",prefs.theme);
         else if (i<favorites.count) n=snprintf(line,sizeof(line),"Favorite=%s\n",favorites.items[i]);
-        else n=snprintf(line,sizeof(line),"Recent=%s\n",recent.items[i-favorites.count]);
+        else if (i<favorites.count+recent.count)
+            n=snprintf(line,sizeof(line),"Recent=%s\n",recent.items[i-favorites.count]);
+        else n=snprintf(line,sizeof(line),"DSMode=%s\n",forcedDS.items[i-favorites.count-recent.count]);
         if (n<0 || size_t(n)>=sizeof(line)) return false;
         if (verify) {
             if (fread(actual,1,n,f)!=size_t(n) || memcmp(actual,line,n)) return false;

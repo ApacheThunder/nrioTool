@@ -76,7 +76,8 @@ struct TouchGesture {
     }
 };
 extern Preferences prefs;
-extern Shelf favorites,recent;
+extern Shelf favorites,recent,forcedDS;
+bool forceDS(const char *name);
 void readState();
 bool storeState(bool settings);
 const char *stateError();

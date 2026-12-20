@@ -14,6 +14,7 @@
 #include "../../common/twl-launch-ipc.h"
 #include "../../common/twl-native-boot.h"
 #include "native/launch.h"
+#include "native/rom-map.h"
 #include "native/save-files.h"
 #include "native/save-type.h"
 #include "nds_loader_arm9.h"
@@ -344,11 +345,22 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
     }
     struct xulu_twl_staging *stage = (struct xulu_twl_staging *)XULU_TWL_STAGE_BASE;
     struct xulu_twl_segment images[4];
-    if (!read_twl_header(path, stage) || !xulu_twl_layout(stage, images, enhanced)) {
+    // Check the actual file length before preparing a new save or staging
+    // any game binaries. The header capacity can include trimmed padding.
+    if (!read_twl_header(path, stage)) {
+        puts("Could not read game header.");
+        return XULU_TWL_FAILED;
+    }
+    if (stage->size > XULU_ROM_MAX_BYTES) {
+        puts(XULU_MAP_SIZE_ERROR);
+        return XULU_TWL_FAILED;
+    }
+    if (!xulu_twl_layout(stage, images, enhanced)) {
         puts("Could not prepare game header.");
         return XULU_TWL_FAILED;
     }
     const uint8_t *header = stage->header;
+    if (!xulu_check_retail_input(path, header)) return XULU_TWL_FAILED;
     unsigned save_type = 0;
     unsigned overlay=0;
     if (!enhanced) {

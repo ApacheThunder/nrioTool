@@ -41,7 +41,8 @@ struct View {
     time_t now=0;
     unsigned clockFrames=0;
     bool twelve=false, motion=true;
-    unsigned battery=0, stars=0, glow=0;
+    unsigned battery=0, stars=0, dsOverrides=0, glow=0;
+    const char *modeHint=nullptr;
     const char *profile=nullptr;
     char saveSize[16]={};
 
@@ -214,7 +215,7 @@ struct View {
         ui::label(bottom,240-digits-room,0,room,path,ink(HeadText));
         ui::label(bottom,248-digits,0,digits,pos,ink(HeadText));
         bar(bottom,0,176,Foot);
-        ui::label(bottom,4,176,248,"A Open  B Back  Y *  Select List  Start",ink(FootText),ui::Center);
+        ui::label(bottom,4,176,248,modeHint?modeHint:"A Open  B Back  R Saves  Y *  Start",ink(FootText),ui::Center);
         if (!count) ui::label(bottom,8,88,240,"No launchable files",c[Message],ui::Center);
         const Picker posNow=moving?*moving:Picker::position(active,index,total);
         if (count) drawRows(names,posNow.y,0,rows-1);
@@ -275,12 +276,19 @@ struct View {
                     if (shape[j]&(1u<<k)) bottom[(y+7+j)*width+230+k]=gold;
             }
             ui::label(bottom,51,y+3,star?177:190,title,c[Message]);
-            const char *system=b.platform();
+            const bool forced=b.unit==2 && (dsOverrides&(1u<<i));
+            const char *system=forced?"NDS":b.platform();
             int room=190;
             if (system) {
                 int w=ui::measure(system);
                 room-=w+8;
-                ui::label(bottom,241-w,y+19,w,system,skin.legacy?c[Message]:ice);
+                if (forced) {
+                    // Keep a contrasting inset badge clear of the picker edges.
+                    room-=6;
+                    rect(bottom,235-w,y+20,w+6,14,gold);
+                    rect(bottom,236-w,y+19,w+4,16,gold);
+                    ui::label(bottom,238-w,y+19,w,system,navy);
+                } else ui::label(bottom,241-w,y+19,w,system,skin.legacy?c[Message]:ice);
             }
             ui::label(bottom,51,y+19,room,sub,skin.legacy?c[Message]:(i==active?white:ice));
         }

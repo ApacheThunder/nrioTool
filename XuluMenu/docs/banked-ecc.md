@@ -31,3 +31,23 @@ cache between cartridges as proof of integrity.
 ## Validation
 
 The new paths passed software tests. Physical timing and first-launch import on a DSi still require confirmation. Leave working hidden firmware installed.
+
+
+## Measuring first-launch verification
+
+The menu ARM9 ECC helper now accumulates four row masks while reading
+the same 128 words per sector. It folds each mask once at the end. The
+ARM7 loader and XuluDisk retain their previous helper. Cartridge timing,
+ECC voting, repairs and cache eligibility are unchanged.
+
+Run `python3 tests/ecc-perf.py old.elf old.dsi new.elf new.dsi --old-arm`
+with matched ARM9 ELF and launcher pairs built with devkitARM and Unicorn
+available to the test environment. Omit the final flag for a Thumb baseline.
+The test counts executed instructions and compares each ECC byte across
+all 4,096 single-bit inputs, uniform sectors, a byte pattern and random data.
+
+In ARM9 replay the XuluWear baseline used 767 instructions per sector
+and the optimized build used 546. This excludes NAND transfer latency,
+screen updates, error correction and all other launch work. End-to-end
+timings require the same cart, title and mode with a forced full check
+on each build.

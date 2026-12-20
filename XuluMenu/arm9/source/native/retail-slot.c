@@ -4,6 +4,9 @@
 
 #include <string.h>
 
+_Static_assert(XULU_MAP_MAX * sizeof(uint32_t) == XULU_RETAIL_TABLE_BYTES,
+               "Retail map must fit the stock address table");
+
 static bool valid_map_address(uint32_t word, uint32_t data_base, uint64_t nand_end)
 {
     return word >= data_base && !(word & (NRIO_LAUNCH_CHUNK - 1)) &&
@@ -53,6 +56,69 @@ static enum xulu_slot_result check_old_map_block(const struct xulu_slot_io *io,
     return XULU_SLOT_OK;
 }
 
+// Compare all page-rounded words including the required zero padding.
+// A mismatch may stop early, but reuse requires every word to match.
+static bool matches_page(const uint32_t *actual, const uint32_t *map,
+                         uint32_t count, uint32_t page)
+{
+    for (uint32_t word = 0; word < WORDS; ++word) {
+        uint32_t i = page * WORDS + word;
+        if (actual[word] != (i < count ? map[i] : 0)) return false;
+    }
+    return true;
+}
+
+enum xulu_slot_result xulu_find_stock_slot(const struct xulu_slot_io *io,
+    uint32_t erase_bytes, uint32_t data_base, uint64_t nand_end,
+    const uint32_t *map, uint32_t count, uint32_t *preferred, bool *matched)
+{
+    if (!preferred || !matched) return XULU_SLOT_INVALID;
+    *preferred = 0;
+    *matched = false;
+    if (!io || !io->read || !map || !count || count > XULU_MAP_MAX ||
+        (erase_bytes != 0x20000 && erase_bytes != 0x40000) ||
+        data_base < XULU_RETAIL_END_SLOTS || nand_end <= data_base)
+        return XULU_SLOT_INVALID;
+    for (uint32_t i = 0; i < count; ++i)
+        if (!valid_map_address(map[i], data_base, nand_end)) return XULU_SLOT_INVALID;
+
+    static uint32_t data[WORDS], spare[SPARE];
+    const uint32_t pages = (count + WORDS - 1) / WORDS;
+    unsigned candidates = 0;
+    for (uint32_t slot = XULU_RETAIL_FIRST_SLOT; slot < XULU_RETAIL_END_SLOTS;
+         slot += XULU_RETAIL_SLOT_STEP) {
+        uint32_t page = 0;
+        for (; page < pages; ++page) {
+            if (!io->read(io->context, slot + page * XULU_MAP_PAGE_BYTES, data, spare))
+                return XULU_SLOT_SCAN_READ;
+            if (!matches_page(data, map, count, page)) break;
+        }
+        if (page == pages) {
+            *matched = true;
+            *preferred = slot;
+            return XULU_SLOT_OK;
+        }
+        if (!page && !(slot % erase_bytes) && erased(data, WORDS) && erased(spare, SPARE))
+            candidates |= 1u << ((slot - XULU_RETAIL_FIRST_SLOT) / erase_bytes);
+    }
+
+    // A 256 KiB erase takes out two slots. Check the whole block including
+    // spare data before preferring an unused one over a populated slot.
+    for (uint32_t block = XULU_RETAIL_FIRST_SLOT; candidates; block += erase_bytes, candidates >>= 1) {
+        if (!(candidates & 1)) continue;
+        uint32_t at = XULU_MAP_PAGE_BYTES;
+        for (; at < erase_bytes; at += XULU_MAP_PAGE_BYTES) {
+            if (!io->read(io->context, block + at, data, spare)) return XULU_SLOT_SCAN_READ;
+            if (!erased(data, WORDS) || !erased(spare, SPARE)) break;
+        }
+        if (at == erase_bytes) {
+            *preferred = block;
+            break;
+        }
+    }
+    return XULU_SLOT_OK;
+}
+
 enum xulu_slot_result xulu_publish_stock_slot(const struct xulu_slot_io *io,
     uint32_t slot, uint32_t erase_bytes, uint32_t data_base, uint64_t nand_end,
     const uint32_t *map, uint32_t count)
@@ -76,10 +142,7 @@ enum xulu_slot_result xulu_publish_stock_slot(const struct xulu_slot_io *io,
         for (uint32_t page = 0; page < pages; ++page) {
             if (!io->read(io->context, slot + page * XULU_MAP_PAGE_BYTES, actual, spare))
                 return pass ? XULU_SLOT_VERIFY_READ : XULU_SLOT_SCAN_READ;
-            for (unsigned word = 0; word < WORDS; ++word) {
-                uint32_t i = page * WORDS + word;
-                if (actual[word] != (i < count ? map[i] : 0)) matches = false;
-            }
+            if (!matches_page(actual, map, count, page)) matches = false;
         }
         if (matches) return XULU_SLOT_OK;
         if (pass) return XULU_SLOT_VERIFY_MISMATCH;

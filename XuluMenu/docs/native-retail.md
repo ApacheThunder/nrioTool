@@ -16,21 +16,64 @@ write back to the N-Card when the DSi browser next opens. The DS path
 loads both executables from mapped NAND on ARM7. DSi-enhanced games
 use four staged binaries and a B7 sample check.
 
-The DSi build needs a DSi-mode entry and a compatible memory-bank
-layout for DSi-enhanced games. The root file menu starts through the cart’s DS boot path. DSi-exclusive games and DSiWare are
-outside this launch path.
+## Which mode can run this title?
+
+| Header | DS boot from the N-Card | DSi browser with the N-Card inserted |
+| --- | --- | --- |
+| NDS (0) | DS | DS |
+| DSi-E (2) | DS | DSi by default, or DS via **X** for compatible games |
+| DSI (3) | Unsupported for retail games | Unsupported for retail games |
+
+The native enhanced path requires a DSi-mode host with extended RAM
+available to ARM7 and a compatible memory-bank configuration. XuluMenu
+checks the ARM9 and ARM7 bank registers against the title's header.
+The loader stages ARM9, ARM7, ARM9i and ARM7i in a fixed RAM window.
+A DSi console booted through the N-Card's DS entry still uses the DS
+column. The same applies to a DS or DS Lite.
+
+A DSi-exclusive retail game needs a DSi-capable system running in DSi
+mode. Current XuluMenu retail routing accepts only unit codes 0 and 2.
+Even with four valid segments, unit 3 cannot use the enhanced loader
+or the forced DS setting. The DS browser's standard loader prompt is
+for possible DS-compatible homebrew. DSiWare is outside this retail path.
+
+## Retail ROM size limit
+
+The current limit is **256 MiB (268,435,456 bytes)**. The launcher uses
+the actual file length and checks the FAT chain. A file that fits can
+still fail if its chain extends beyond the table. The DSi browser stops
+oversized retail launches before preparing that game's save, reading
+its executable segments or publishing a map. Earlier pending saves
+can still be written back when the browser starts.
+
+The 64 KiB table holds 16,384 four-byte addresses. Each address covers
+16 KiB of game data. A 512 MiB file would require twice the entries.
+The 128 KiB distance between slots does not establish support for a
+larger table. The slot validator rejects data past the first 64 KiB,
+and the DS ARM7 loader reads exactly 64 KiB into VRAM with a separate
+stack reservation. Increasing the ARM9 array alone would leave both
+constraints in place. Larger maps would also require evidence that the
+cart can address later chunks during gameplay.
 
 ## NAND map publication
 
-Stock tries eight 128 KiB slots in the 1 MiB window at
-`0x300000–0x3FFFFF`. It compares the 2 KiB page-rounded table first, then
-erases and writes on mismatch and verifies the new contents. On 256 KiB
-NAND an erase covers two adjacent slots. XuluMenu does not wipe the
-window. It validates capacity and separation from the FTL. If a marker
-byte is set, the launcher only reclaims a block whose entire contents
-match stock map slots or erased pages. A lone marker byte still prevents
-erase. After reclaiming a block, it verifies the entire erase and writes
-the replacement with explicit `FF` spare data.
+The 1 MiB map window at `0x300000–0x3FFFFF` has eight slots spaced
+128 KiB apart. XuluMenu checks for a matching page-rounded map before
+erasing anything. Every address and the last page's zero padding must
+match. A changed physical address can require a new map even for the
+same title.
+
+On a miss the launcher prefers a separate blank erase block. It checks
+every main and spare page before preferring that block. With 256 KiB
+blocks two slots share each erase, so only four independent blocks are
+available. The original slot order is the fallback when no blank block
+remains. Reuse does not require a persistent usage counter. Read errors
+during selection stop publication.
+
+For writes, the existing publisher checks capacity and separation from
+the FTL and retains its erase, program and readback checks. A marked
+block is eligible for reclamation only if it passes the old map layout
+checks. A lone bad-block marker still prevents erasure.
 
 ## Verification
 

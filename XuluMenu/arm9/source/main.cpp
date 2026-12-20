@@ -125,7 +125,8 @@ int FileBrowser() {
 				puts("DSi-exclusive games are unsupported.");
 			else if (kind == XULU_NDS_HOMEBREW)
 				xulu_launch_twl_homebrew(filename.c_str());
-			else if (xulu_launch_twl(filename.c_str(), kind == XULU_NDS_TWL_ENHANCED)
+			else if (xulu_launch_twl(filename.c_str(), kind == XULU_NDS_TWL_ENHANCED &&
+                                     !browser::forceDS(filename.c_str()))
 			         == XULU_TWL_CANCELLED)
 				continue;
 			puts("\nA or B Back");

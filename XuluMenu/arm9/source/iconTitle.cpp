@@ -26,6 +26,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include "browser-state.h"
+#include "save-library.h"
 #include "menu-audio.h"
 #include "retail-header.h"
 extern "C" {
@@ -169,7 +170,7 @@ static void showSave() {
     const char *name=view->labels[view->active];
     auto kind=xuluNdsKind(name);
     if (kind!=XULU_NDS_RETAIL && kind!=XULU_NDS_TWL_ENHANCED) return;
-    bool enhanced=isDSiMode() && kind==XULU_NDS_TWL_ENHANCED;
+    bool enhanced=isDSiMode() && kind==XULU_NDS_TWL_ENHANCED && !forceDS(name);
     unsigned selector=enhanced?xulu_save_type(banner.gameCode):xulu_launch_selector(name,banner.gameCode);
     const char *types[]={"None","EEP 4 Kbit","EEP 64/512K","Flash 2 Mbit","Flash 4 Mbit"};
     if (selector>=5) return;
@@ -191,11 +192,21 @@ void browserShow(int index,int total,const char *names[],uint32_t fileBytes,bool
     if (!getcwd(path,sizeof(path))) strcpy(path,"N-Card");
     if (!slide) view->skin.desktop=view->skin.bottom;
     view->profile=nullptr;
-    view->stars=0;
+    view->stars=view->dsOverrides=0;
+    view->modeHint=nullptr;
     idle=0;
     for (int i=0;i<view->count;++i) {
         Path full;
-        if (absoluteName(names[i],full) && favorites.find(full)>=0) view->stars|=1u<<i;
+        bool resolved=absoluteName(names[i],full);
+        if (resolved && favorites.find(full)>=0) view->stars|=1u<<i;
+#ifndef XULU_BANK_CHECK
+        if (!isDSiMode() || view->entries[i].unit!=2) continue;
+        bool active=i==index%rows;
+        bool forced=resolved && forcedDS.find(full)>=0;
+        if ((!active && !forced) || xuluNdsKind(names[i])!=XULU_NDS_TWL_ENHANCED) continue;
+        if (forced) view->dsOverrides|=1u<<i;
+        if (active) view->modeHint=forced?"A DS  X Mode  R Saves  B Back":"A DSi  X Mode  R Saves  B Back";
+#endif
     }
     view->compose(path,names,index,total,fileBytes,time(nullptr),slide);
     if (notice) view->notice(notice);
@@ -257,6 +268,133 @@ static int input() {
         if (k) return k;
     }
 }
+const char *browserLaunchMode(const char *name) {
+    if (!isDSiMode() || xuluNdsKind(name)!=XULU_NDS_TWL_ENHANCED)
+        return "Choose a DSi-E game";
+    Path path,save;
+    if (!absoluteName(name,path) || strlen(name)+5>=sizeof(save)) return "Path too long";
+    int at=forcedDS.find(path);
+    bool ds=at>=0;
+    const Banner &banner=view->entries[view->active];
+    if (banner.unit!=2) return "Check game header";
+    for (;;) {
+        drawMenu("Launch mode","D-pad Left/Right   A Set   B Cancel",nullptr);
+        option(1,"Mode",ds?"DS":"DSi (default)",true);
+        unsigned type=ds?xulu_launch_selector(name,banner.gameCode):xulu_save_type(banner.gameCode);
+        strcpy(save,name);
+        char *ext=strrchr(save,'.');
+        if (!ext) return "Invalid filename";
+        strcpy(ext,ds?".SAV":".dsi.SAV");
+        option(3,"Save in game folder",nullptr,false);
+        const char *tail=save;
+        while (*tail && ui::measure(tail)>222) ui::next(tail);
+        option(4,!type?"No save":!ds && type==4?"4 Mbit requires DS mode":tail,nullptr,true);
+        option(6,"DS and DSi saves are separate.",nullptr,false);
+        int k=input();
+        if (k&KEY_B) return nullptr;
+        if (k&KEY_A) {
+            if (ds==(at>=0)) return nullptr;
+            if (ds && forcedDS.count==16) return "DS mode list full";
+            if (!updateLibrary(forcedDS,at,ds?path:nullptr)) return stateError();
+            return ds?"DS mode selected":"DSi default restored";
+        }
+        if (k&(KEY_LEFT|KEY_RIGHT)) ds=!ds;
+    }
+}
+#ifndef XULU_BANK_CHECK
+static void saveMessage(const char *title,const char *message) {
+    drawMenu(title,"A / B  Back",nullptr);
+    option(3,message,nullptr,true);
+    while (!(input()&(KEY_A|KEY_B))) {}
+}
+
+static void saveDetails(const char *title,const char *leaf) {
+    // The game and filename are fixed context, never picker rows.
+    ui::label(view->lower,10,22,235,title,white);
+    ui::label(view->lower,10,38,235,leaf,ice);
+    View::rect(view->lower,8,56,240,1,browser::rgb(8,20,27));
+}
+
+static void drawSavePicker(const char *heading,const char *title,const char *leaf,
+                           const saves::Item *items,int count,int current) {
+    drawMenu(heading,"Up/Down  Pick   A Choose   B Back",nullptr);
+    saveDetails(title,leaf);
+    option(2,"Create verified backup",nullptr,current==0);
+    if (!count) option(4,"No backups yet",nullptr,false);
+    int first=current>5?current-5:0;
+    for (int i=first;i<count && i<first+5;i++) {
+        char line[32];
+        items[i].label(line);
+        option(3+i-first,line,nullptr,current==i+1);
+    }
+    int y=22+19*(current?2+current-first:2);
+    for (int x:{4,250}) View::rect(view->lower,x,y,2,19,browser::rgb(8,27,31));
+}
+
+const char *browserSaves(const char *name) {
+    auto kind=xuluNdsKind(name);
+    if (kind!=XULU_NDS_RETAIL && kind!=XULU_NDS_TWL_ENHANCED) return "Select a retail game";
+    bool enhanced=isDSiMode() && kind==XULU_NDS_TWL_ENHANCED && !forceDS(name);
+    Path path;
+    if (!absoluteName(name,path)) return "Path too long";
+    uint8_t header[0x160];
+    FILE *rom=fopen(name,"rb");
+    if (!rom) return "Cannot open game";
+    bool read=fread(header,1,sizeof header,rom)==sizeof header && !ferror(rom);
+    if (fclose(rom) || !read) return "Cannot read game header";
+    if (header[0x96] || header[0x97]) return "NAND saves unsupported";
+    unsigned type=enhanced?xulu_save_type(header+12):xulu_launch_selector(name,header+12);
+    if (enhanced && type==4) return "4 Mbit requires DS mode";
+    static saves::Library lib;
+    if (!lib.init(path,header,enhanced,type)) return "Unsupported save or path";
+    if (!lib.clean()) return "Pending save or recovery files";
+    static saves::Item items[64];
+    const auto &banner=view->entries[view->active];
+    const char *title=banner.title[0][0]?banner.title[0]:name;
+    const char *leaf=strrchr(lib.live,'/')+1;
+    while (*leaf && ui::measure(leaf)>231) ui::next(leaf);
+    char heading[48];
+    snprintf(heading,sizeof heading,"Saves   %s   %s",lib.code,enhanced?"DSi":"DS");
+    int current=0;
+    for (;;) {
+        int count=lib.list(items,64);
+        if (count<0) return "Cannot list backups";
+        current=0;
+        for (;;) {
+            drawSavePicker(heading,title,leaf,items,count,current);
+            int key=input();
+            if (key&KEY_B) return nullptr;
+            if (key&KEY_UP) current=current?current-1:count;
+            else if (key&KEY_DOWN) current=current==count?0:current+1;
+            else if (key==KEY_A) break;
+        }
+        bool restore=current!=0;
+        drawMenu(restore?"Restore backup?":"Create backup?",
+                 restore?"A  Restore     B  Cancel":"A  Back up     B  Cancel",nullptr);
+        saveDetails(title,leaf);
+        char line[32];
+        if (restore) {
+            items[current-1].label(line);
+            option(3,line,nullptr,true);
+            option(5,"Current save will be backed up",nullptr,false);
+            option(6,"before replacement.",nullptr,false);
+        } else {
+            option(3,"Copy current save to N-Card",nullptr,true);
+            option(5,"DSYSTEM/BACKUPS",nullptr,false);
+        }
+        int key;
+        do { key=input(); } while (!(key&(KEY_A|KEY_B)));
+        if (key!=KEY_A) continue;
+        drawMenu(heading,"Keep power connected",nullptr);
+        option(3,restore?"Verifying and restoring...":"Creating and verifying...",nullptr,true);
+        present(Frame::all<<Frame::strips);
+        const char *result=restore?lib.restore(items[current-1],time(nullptr)):lib.backup(time(nullptr));
+        saveMessage(heading,result?result:restore?"Save restored and verified":"Backup verified");
+        if (restore || result) return nullptr;
+    }
+}
+#endif
+
 static int cycle(int index,int n,int k) {
     return (index+((k&(KEY_UP|KEY_LEFT))?n-1:1))%n;
 }

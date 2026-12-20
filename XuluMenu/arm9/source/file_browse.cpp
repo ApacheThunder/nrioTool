@@ -170,6 +170,8 @@ string browseForFile(const vector<string>& extensionList, string& selected) {
             pressed=keysDown()&(KEY_A|KEY_B);
 #ifndef XULU_BANK_CHECK
             pressed|=keysDown()&(KEY_START|KEY_SELECT|KEY_Y);
+            if (graphics) pressed|=keysDown()&KEY_R;
+            if (graphics && isDSiMode()) pressed|=keysDown()&KEY_X;
 #endif
             if (!pressed && settled) pressed=pendingDirection;
             if (pressed || pendingDirection) gesture=TouchGesture{};
@@ -200,6 +202,20 @@ string browseForFile(const vector<string>& extensionList, string& selected) {
                     page=-1;
                 } else { notice=folderError; menuCue(MENU_ERROR); }
             }
+            continue;
+        }
+#ifndef XULU_BANK_CHECK
+        if (pressed==KEY_R) {
+            notice=(!n || files[current].isDirectory)?"Select a retail game":
+                browserSaves(files[current].name.c_str());
+            page=-1;
+            continue;
+        }
+#endif
+        if ((pressed&KEY_X) && !(pressed&KEY_B)) {
+            notice=(!n || files[current].isDirectory)?"Choose a DSi-E game":
+                browserLaunchMode(files[current].name.c_str());
+            page=-1;
             continue;
         }
         if (pressed&KEY_Y) {

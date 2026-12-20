@@ -76,7 +76,36 @@ bool nrio_fifo_write(const u8 *input)
 void nrio_fifo_ecc(const u8 *input, u8 *ecc)
 {
     // The public sector callbacks bounce unaligned buffers before ECC I/O.
+#ifdef XULU_BRIDGE
     nrio_calculate_sector_ecc((const SectorWord *)input, ecc);
+#else
+    // XOR is linear, so fold the four row parity masks once per sector
+    // instead of computing a parity and conditional update for every row.
+    // Each group of eight words contributes to the masks for its row bits.
+    const SectorWord *words = (const SectorWord *)input;
+    u32 all = 0, bit0 = 0, bit1 = 0, bit2 = 0;
+    u32 row0 = 0, row1 = 0, row2 = 0, row3 = 0;
+#ifdef ARM9
+#pragma GCC unroll 16
+#endif
+    for (unsigned i = 0; i < 16; ++i) {
+        const SectorWord *w = words + i * 8;
+        const u32 a = w[0] ^ w[1], b = w[2] ^ w[3];
+        const u32 c = w[4] ^ w[5], d = w[6] ^ w[7];
+        const u32 high = c ^ d, group = (a ^ b) ^ high;
+        bit0 ^= (w[1] ^ w[3]) ^ (w[5] ^ w[7]);
+        bit1 ^= b ^ d;
+        bit2 ^= high;
+        all ^= group;
+        if (i & 1) row0 ^= group;
+        if (i & 2) row1 ^= group;
+        if (i & 4) row2 ^= group;
+        if (i & 8) row3 ^= group;
+    }
+    const u32 row = odd_parity(row0) | (odd_parity(row1) << 1) |
+                    (odd_parity(row2) << 2) | (odd_parity(row3) << 3);
+    finish_ecc(ecc, all, bit0, bit1, bit2, row, odd_parity(all));
+#endif
 }
 #ifdef ARM9
 #pragma GCC pop_options

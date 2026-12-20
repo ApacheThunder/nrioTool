@@ -1,4 +1,4 @@
-enum b7_scan { B7_AUTO, B7_MANUAL, B7_AFTER_FIX };
+enum b7_scan { B7_AUTO, B7_MANUAL, B7_AFTER_FIX, B7_SPLITS };
 
 static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_map *fix,
                            struct b7_key key, enum b7_scan force, bool *refresh, bool can_store,
@@ -23,11 +23,13 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
     if (!buf) { puts("B7 out of memory"); return false; }
     nrio_cached_logical_page = UINT32_MAX;
     char file[64];
-    bool available = true;
+    // A partial scan must neither trust nor publish a full B7 cache.
+    const bool splits_only = force == B7_SPLITS;
+    bool available = !splits_only;
     const char *root = "fat:/dsystem";
 #ifdef XULU_STANDALONE_TWL
     bool mounted = false;
-    const bool sdCache = isDSiMode();
+    const bool sdCache = !splits_only && isDSiMode();
     if (sdCache) {
         XULU_STEP("Opening SD cache...");
         const DISC_INTERFACE *sd = get_io_dsisd();
@@ -43,9 +45,9 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
     const size_t size = sizeof(struct b7_cache) + key.chunks * sizeof(uint32_t);
     struct b7_cache *cache = carry ? *carry : NULL;
     if (carry) *carry = NULL;
-    bool rebuild = cache && b7_same_source(&cache->key,&key) &&
+    bool rebuild = !splits_only && cache && b7_same_source(&cache->key,&key) &&
                    cache->key.overlay == key.overlay;
-    if (!rebuild) { free(cache); cache = malloc(size); }
+    if (!rebuild) { free(cache); cache = splits_only ? NULL : malloc(size); }
     bool imported = false;
     const char *miss = available ? "first run" : "no storage";
     if (rebuild) {
@@ -82,7 +84,9 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
     if (force && !rebuild) miss = force==B7_MANUAL ? "manual" : "new FIX";
     unsigned used = 0, moved = 0, total = 0;
     bool ok = true;
-    if (!miss) {
+    if (splits_only) {
+        XULU_STEP("Checking split chunks...");
+    } else if (!miss) {
         for (unsigned i = 0; i < key.chunks; ++i) {
             uint32_t prior = cache->tag[i];
             if ((prior & ~1u) != b7_tag(map[i])) ++moved;
@@ -96,8 +100,13 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
     for (unsigned i = 0; ok && i < key.chunks; ++i) {
         uint32_t tag = b7_tag(map[i]);
         bool split = map[i] == UINT32_MAX;
-        if (!split && !miss && cache->tag[i] == tag) continue;
-        if (miss && !(i % 128)) {
+        if (!split && (splits_only || (!miss && cache->tag[i] == tag))) continue;
+        if (splits_only && i >= key.bytes / BANK_CHUNK) {
+            puts("Incomplete split chunk.");
+            ok = false;
+            break;
+        }
+        if (!splits_only && miss && !(i % 128)) {
             // The first progress tick replaces the reason before the next VBlank.
             XULU_COUNT("B7 %s %u/%lu\n", force==B7_MANUAL ? "manual" : "check",
                        i, (unsigned long)key.chunks);

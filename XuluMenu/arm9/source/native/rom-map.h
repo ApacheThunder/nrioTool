@@ -3,7 +3,11 @@
 
 #include "launch-check.h"
 
-enum { XULU_MAP_MAX = 16384 };
+enum {
+    XULU_MAP_MAX = NRIO_LAUNCH_MAX,
+    XULU_ROM_MAX_BYTES = XULU_MAP_MAX * NRIO_LAUNCH_CHUNK
+};
+#define XULU_MAP_SIZE_ERROR "ROM exceeds 256 MiB map limit."
 
 typedef bool (*xulu_physical_sector)(void *context, uint32_t lba, uint32_t *address);
 

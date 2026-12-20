@@ -18,6 +18,12 @@ enum xulu_slot_result {
     XULU_SLOT_ERASE_NOT_BLANK, XULU_SLOT_PROGRAM, XULU_SLOT_VERIFY_READ,
     XULU_SLOT_VERIFY_MISMATCH
 };
+/* Read-only lookup. Returns an exact match or a fully erased block.
+ * A zero preference leaves the original publishing order in effect. */
+enum xulu_slot_result xulu_find_stock_slot(const struct xulu_slot_io *,
+    uint32_t erase_bytes, uint32_t data_base, uint64_t nand_end,
+    const uint32_t *map, uint32_t count, uint32_t *preferred, bool *matched);
+
 /* Compare the NAND-page-rounded map, rewrite on mismatch, then verify. */
 enum xulu_slot_result xulu_publish_stock_slot(const struct xulu_slot_io *,
     uint32_t slot, uint32_t erase_bytes, uint32_t data_base, uint64_t nand_end,

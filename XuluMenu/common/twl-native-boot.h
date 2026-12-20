@@ -83,7 +83,10 @@ static inline bool xulu_layout_segments(const struct xulu_twl_staging *stage,
 static inline bool xulu_twl_layout(const struct xulu_twl_staging *stage,
                                    struct xulu_twl_segment images[4], bool enhanced)
 {
-    return stage->header[0x12] == (enhanced ? 2 : 0) &&
+    // Enhanced retail cards also provide the legacy DS executable pair.
+    // Keep the original header intact for the ARM7 readback comparison.
+    const unsigned unit = stage->header[0x12];
+    return (unit == 2 || (!enhanced && unit == 0)) &&
            xulu_layout_segments(stage, images, enhanced);
 }
 
