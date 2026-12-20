@@ -119,6 +119,8 @@ launcher in DSi mode. Run `sd:/nrioTool.nds` with an N-Card inserted,
 then press **A** on a DS or DSi-enhanced game. Holding **B** while starting
 nrioTool opens the same browser. Standard DS saves use `.SAV` and DSi-enhanced
 games use `.dsi.SAV`. Reopen the browser after playing to write back SRAM.
+Native DSi 4 Mbit support is limited to [verified Black and White profiles](XuluMenu/docs/browser-plus.md#native-dsi-banked-saves).
+Keep the matching DS save beside the game and select DSi mode with **X**.
 
 ### Install or update the file menu
 

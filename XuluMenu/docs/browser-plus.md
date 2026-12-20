@@ -48,8 +48,7 @@ The tool handles a nonempty save up to 1 MiB, including any extension
 bytes. Banked saves must be exactly 512 KiB. Diamond (ADAE) and SimCity
 Creator (YC2P) also receive their existing game-specific checks. For
 other games the checks verify file integrity, not in-game validity.
-Pending journals or unfinished save swaps block changes. This does not
-add NAND save support or native DSi 4 Mbit saving. The operation works
+Pending journals or unfinished save swaps block changes. The operation works
 on files only. It never writes directly to the SRAM or raw save banks.
 
 ### Game information and per-game settings
@@ -86,7 +85,7 @@ uses the DS path.
 DS mode uses `Game.SAV`. DSi mode uses `Game.dsi.SAV` beside the game
 and may initialize it from the DS save on first use. Later changes do
 not sync. Switching modes never renames or merges these files. Native
-DSi 4 Mbit saves remain unsupported. If the DS launch reports an
+DSi 4 Mbit saves require one of the profiles below. If the DS launch reports an
 unsupported save layout, press **B** to protect your progress.
 
 The browser stores up to 16 DS overrides by full path as `DSMode` rows
@@ -106,8 +105,8 @@ including attempts that fail after leaving the browser. The list does
 not imply that a game reached its title screen.
 
 The browser remembers selections in up to 12 folders per session. A
-separate 12-entry banner cache lasts until the browser closes. Holding
-B at cart startup still bypasses stock autorun. **Start at** chooses
+separate 12-entry banner cache lasts until the browser closes. With XuluDisk installed,
+holding B at startup opens its built-in file browser. **Start at** chooses
 between the browser root and highlighting the last requested title. It
 does not change firmware boot order or auto-launch a game.
 
@@ -201,3 +200,41 @@ a ROM containing a multi-frame banner. The tests use temporary directories,
 simulated input and a host framebuffer. Hardware checks should include
 touch calibration, lid sleep, battery and charger changes, quick direction
 reversals, a settings save and reboot, and a test save using backed-up data.
+
+
+### Native DSi banked saves
+
+The launcher checks the exact header, ARM7 layout and save format. Keep
+the registered bank pair and the original XMenu backup on the same cart.
+Use the original 256 MiB file or the verified 196.375 MiB trim.
+
+| Revision 0 game | Code | Evidence |
+| --- | --- | --- |
+| Italian White | IRAI | Hardware saves, reloads and game switching on the original profile |
+| English Black | IRBO | Local replay using recorded saves |
+| English White | IRAO | Local replay with synthetic saves |
+| French White | IRAF | Local replay with synthetic saves |
+
+The ROM filename determines the save filenames. For example, `White.nds`
+uses `White.SAV` in DS mode and `White.dsi.SAV` in native DSi mode.
+Keep the same basename for the ROM and its saves. Avoid a sibling named
+`White.dsi.nds` because the two games would share a save filename.
+
+1. If you have no `White.SAV`, launch in DS mode, start a game, save after
+   naming your trainer, then reopen XuluMenu to finish writeback.
+2. Start XuluMenu in DSi mode. Highlight the game and press **X**. Use
+   **D-pad Left/Right** on **Launch mode** to choose **DSi (default)**.
+   Press **A** to save. A previously stored DS override stays in effect
+   until you change it.
+3. Launch with **A**. The first native launch seeds `White.dsi.SAV` from
+   `White.SAV`. If the DSi file already exists, the launcher uses it. Keep
+   both files together. They must identify the same trainer.
+4. Wait for in-game saving to finish before powering off. Reopen this
+   version of XuluMenu to write back the pending save before switching
+   games or copying files.
+
+Use the **R shoulder button** in the browser to manage backups for the
+selected mode. Before restoring a DSi backup, the browser archives the
+current save. A small `.xulu-restore` file links the chosen image to that
+archive until the next native launch. If a check fails, keep the save,
+journal and backup files and take a read-only snapshot before retrying.

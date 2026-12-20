@@ -34,6 +34,11 @@ endif
 ifneq ($(ROLE),)
 CFLAGS += -DXULU_$(ROLE)
 endif
+ifeq ($(TARGET),xulumenu-twl)
+ifneq ($(BANK_CHECK),1)
+CFLAGS += -DXULU_IRAI_MENU -DXULU_IRAI_PREVIEW -DXULU_IRAI_WRITE
+endif
+endif
 CXXFLAGS := $(CFLAGS) -fno-rtti -fno-exceptions
 ASFLAGS  := -g $(ARCH)
 LDFLAGS   = -specs=ds_arm9.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)

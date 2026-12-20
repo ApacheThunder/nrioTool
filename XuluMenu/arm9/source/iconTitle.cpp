@@ -28,6 +28,7 @@
 #include "browser-state.h"
 #include "save-library.h"
 #include "native/rom-map.h"
+#include "native/bw-profile.h"
 #include "menu-audio.h"
 #include "retail-header.h"
 extern "C" {
@@ -269,11 +270,27 @@ static int input() {
         if (k) return k;
     }
 }
-static const char *gameWarning(uint32_t bytes,bool only,bool nand,bool enhanced,unsigned type) {
+static bool nativeBW(const char *name,const Banner &b,uint32_t bytes) {
+#ifdef XULU_IRAI_MENU
+    return b.unit==2 && !b.nand && bw_supported(name,b.gameCode,b.revision,bytes);
+#else
+    (void)name; (void)b; (void)bytes;
+    return false;
+#endif
+}
+static const char *gameWarning(uint32_t bytes,bool only,bool nand,bool enhanced,unsigned type,
+                               bool bw=false,const char *rom=nullptr) {
     if (only) return "DSi-only game unsupported";
     if (bytes>XULU_ROM_MAX_BYTES) return "Over 256 MiB map limit";
     if (nand) return "NAND saves unsupported";
-    if (enhanced && type==4) return "4 Mbit needs DS mode";
+    if (enhanced && bw && type!=4) return "Check 4 Mbit save setting";
+    if (enhanced && type==4 && !bw) return "4 Mbit needs DS mode";
+    if (enhanced && bw) {
+        struct stat prior;
+        char ds[BW_NAME_BYTES];
+        if (!rom || !bw_save_name(ds,rom,".SAV") || stat(ds,&prior) || !S_ISREG(prior.st_mode) || prior.st_size!=524288)
+            return "Save in DS mode first";
+    }
     return nullptr;
 }
 
@@ -285,9 +302,30 @@ bool browserLaunchReview(const char *name) {
     auto kind=xuluNdsKind(name);
     if (kind==XULU_NDS_HOMEBREW) return true;
     if (kind==XULU_NDS_TWL_ONLY && !isDSiMode()) return true; // existing homebrew fallback
+#if defined(XULU_IRAI_PREVIEW) && !defined(XULU_IRAI_MENU)
+    if (isDSiMode() && !memcmp(b.gameCode,"IRAI",4)) {
+#ifdef XULU_IRAI_WRITE
+        drawMenu("Native DSi save test","A  Start test    B  Back",nullptr);
+        option(0,"Italian White - IRAI",nullptr,true);
+        option(2,"Uses IRAI.dsi.SAV",nullptr,false);
+        option(3,"Restores banks if needed.",nullptr,false);
+        option(5,"Reopen XuluSwitch after saving.",nullptr,false);
+#else
+        drawMenu("Native DSi preview","A  Start preview    B  Back",nullptr);
+        option(0,"Italian White - IRAI",nullptr,true);
+        option(2,"Reads your existing DS save.",nullptr,false);
+        option(3,"Saving is disabled.",nullptr,false);
+        option(5,"Choose CONTINUA in game.",nullptr,false);
+#endif
+        int k;
+        do { k=input(); } while (!(k&(KEY_A|KEY_B)));
+        return k==KEY_A;
+    }
+#endif
     bool enhanced=kind==XULU_NDS_TWL_ENHANCED && isDSiMode() && !forceDS(name);
     const char *warning=gameWarning(view->fileBytes,kind==XULU_NDS_TWL_ONLY,b.nand,enhanced,
-                                    enhanced?xulu_save_type(b.gameCode):0);
+                                    enhanced?xulu_save_type(b.gameCode):0,
+                                    nativeBW(name,b,view->fileBytes),name);
     if (!warning) return true;
     bool canTry=b.nand && kind!=XULU_NDS_TWL_ONLY && view->fileBytes<=XULU_ROM_MAX_BYTES;
     drawMenu("Launch check",canTry?"B  Back    A  Launch anyway":"A / B  Back",nullptr);
@@ -346,13 +384,14 @@ const char *browserLaunchMode(const char *name) {
     for (;;) {
         bool enhanced=canChoose && !ds;
         unsigned type=enhanced?dsiType:dsType;
-        const char *warning=gameWarning(view->fileBytes,only,b.nand,enhanced,type);
+        const bool bw=nativeBW(name,b,view->fileBytes);
+        const char *warning=gameWarning(view->fileBytes,only,b.nand,enhanced,type,bw,name);
         strcpy(save,name);
         char *ext=strrchr(save,'.');
         if (!ext) return "Invalid filename";
         strcpy(ext,enhanced?".dsi.SAV":".SAV");
         struct stat st;
-        if (!type || only || b.nand || (enhanced && type==4)) strcpy(size,"--");
+        if (!type || only || b.nand || (enhanced && type==4 && !bw)) strcpy(size,"--");
         else if (!stat(save,&st)) formatBytes(size,(uint32_t)st.st_size);
         else strcpy(size,errno==ENOENT?"None":"Read error");
         drawMenu(heading,only?"B Back":"A Save   B Cancel   Start Reset",nullptr);
@@ -367,7 +406,7 @@ const char *browserLaunchMode(const char *name) {
         option(5,"Repair files",repairs,false,6);
         const char *tail=save;
         while (*tail && ui::measure(tail)>230) ui::next(tail);
-        if (!only && type && !b.nand && !(enhanced && type==4))
+        if (!only && type && !b.nand && !(enhanced && type==4 && !bw))
             ui::label(view->lower,10,121,235,tail,white);
         ui::label(view->lower,10,139,235,warning?warning:canChoose?
             "DS and DSi saves are separate.":"Settings apply to this file only.",warning?gold:ice);
@@ -427,7 +466,8 @@ const char *browserSaves(const char *name) {
     if (fclose(rom) || !read) return "Cannot read game header";
     if (header[0x96] || header[0x97]) return "NAND saves unsupported";
     unsigned type=enhanced?xulu_save_type(header+12):xulu_launch_selector(name,header+12);
-    if (enhanced && type==4) return "4 Mbit requires DS mode";
+    if (enhanced && type==4 && !nativeBW(name,view->entries[view->active],view->fileBytes))
+        return "4 Mbit requires DS mode";
     static saves::Library lib;
     if (!lib.init(path,header,enhanced,type)) return "Unsupported save or path";
     if (!lib.clean()) return "Pending save or recovery files";

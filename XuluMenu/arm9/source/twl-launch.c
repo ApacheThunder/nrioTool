@@ -17,6 +17,11 @@
 #include "native/rom-map.h"
 #include "native/save-files.h"
 #include "native/save-type.h"
+#ifdef XULU_IRAI_PREVIEW
+#include "native/irai-preview.h"
+#include "native/bw-profile.h"
+#include "native/save-record.h"
+#endif
 #include "nds_loader_arm9.h"
 #include "native/compact-stdio.h"
 #include "native/launch-status.h"
@@ -355,6 +360,17 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
         puts(XULU_MAP_SIZE_ERROR);
         return XULU_TWL_FAILED;
     }
+#ifdef XULU_IRAI_PREVIEW
+    const bool preview = bw_title(stage->header+12)!=NULL;
+#ifndef XULU_IRAI_MENU
+    if (preview) enhanced=true;
+#else
+    if (preview && enhanced && !bw_supported(path,stage->header+12,stage->header[30],stage->size)) {
+        puts("Unknown DSi layout. Use DS.");
+        return XULU_TWL_FAILED;
+    }
+#endif
+#endif
     if (!xulu_twl_layout(stage, images, enhanced)) {
         puts("Could not prepare game header.");
         return XULU_TWL_FAILED;
@@ -393,11 +409,35 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
             }
         }
         save_type = xulu_save_type(header + 0x0c);
-        const enum xulu_stage_result saved = prepare_twl_save(path, save_type, enhanced, &overlay);
-        if (saved == XULU_STAGE_CANCELLED) return XULU_TWL_CANCELLED;
-        if (saved != XULU_STAGE_READY) {
-            puts("Could not prepare game save.");
-            return XULU_TWL_FAILED;
+#ifdef XULU_IRAI_PREVIEW
+        if (preview) {
+            XULU_STEP("Checking 4 Mbit save...");
+            if (save_type!=4 || !irai_preview_prepare(path,stage,&images[1])) {
+                puts("Check DS save and ROM layout.");
+                return XULU_TWL_FAILED;
+            }
+#ifdef XULU_IRAI_WRITE
+            char cwd[XULU_SAVE_PATH_BYTES+4];
+            XULU_STEP("Preparing DSi save...");
+            const bool prior=xulu_browser_writes(true);
+            bool ready=getcwd(cwd,sizeof(cwd)) && irai_trial_begin(cwd,path,header+12);
+            xulu_browser_writes(prior);
+            if (!ready) {
+                puts("DSi save setup stopped.");
+                return XULU_TWL_FAILED;
+            }
+#endif
+            DC_FlushRange((void *)images[1].staging,images[1].length);
+            overlay=1; // Fetch the worker only. ARM7 comes from the staged copy.
+        } else
+#endif
+        {
+            const enum xulu_stage_result saved = prepare_twl_save(path, save_type, enhanced, &overlay);
+            if (saved == XULU_STAGE_CANCELLED) return XULU_TWL_CANCELLED;
+            if (saved != XULU_STAGE_READY) {
+                puts("Could not prepare game save.");
+                return XULU_TWL_FAILED;
+            }
         }
     }
 

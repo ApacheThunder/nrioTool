@@ -264,6 +264,37 @@ static bool save_transfer(void *context, enum xulu_sram_operation op, const uint
     return nrio_wait_card_idle();
 }
 
+#ifdef XULU_IRAI_PREVIEW
+#include "irai-stage.h"
+#include "../twl-launch.h"
+
+bool irai_preview_prepare(const char *path, struct xulu_twl_staging *stage,
+                          const struct xulu_twl_segment *arm)
+{
+    const struct xulu_sram_bus bus = {NULL,save_transfer,NULL};
+    const bool was_arm7 = (REG_EXMEMCNT & ARM7_OWNS_CARD) != 0;
+    sysSetCardOwner(BUS_OWNER_ARM9);
+    int active=-1;
+    uint8_t *image=malloc(BANK_BYTES);
+    bool ok=image && irai_preview_storage(path,&bus,image,&active);
+#ifdef XULU_IRAI_WRITE
+    bool restore=ok && active==IRAI_RESTORE;
+    if (restore) active=-1; // bank_restore leaves both halves on NAND
+#endif
+    if (ok) ok=irai_stage(stage,arm,image,active);
+#ifdef XULU_IRAI_WRITE
+    if (ok && restore) {
+        bool prior=xulu_browser_writes(true);
+        ok=irai_restore_banks(image,path);
+        xulu_browser_writes(prior);
+    }
+#endif
+    free(image);
+    sysSetCardOwner(was_arm7 ? BUS_OWNER_ARM7 : BUS_OWNER_ARM9);
+    return ok;
+}
+#endif
+
 static bool save_write_stripe(void *context, const u8 first[8], const u8 rest[8],
                               const u32 fifo[128])
 {

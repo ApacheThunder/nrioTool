@@ -389,13 +389,13 @@ install:
 
 
 #ifndef XULU_BANK_CHECK
-// IRAI revision 0 uses two 16-byte autoload records and direct SDK5 calls.
+// This SDK5 build uses two 16-byte autoload records and direct SDK5 calls.
 // Keep command 2 (initialization) and both status handlers intact. This
 // overlay is for DS mode only, with the normal DS worker and ready flag.
-static bool patch_irai_ds(uint8_t *arm, unsigned n, const uint8_t *shim)
+static bool patch_sdk5_ds(uint8_t *arm, unsigned n, const uint8_t *shim)
 {
     enum { SOURCE = 0x644, START = 0xee40, STATUS = 0xf238 };
-    if (n != 0x28f84 || payload_crc(arm, n) != 0x6960d3cbu ||
+    if (n != 0x28f84 ||
         get32(arm + 0x5d4) != ARM7_BASE + 0x28f64 ||
         get32(arm + 0x5d8) != ARM7_BASE + n ||
         get32(arm + 0x5dc) != ARM7_BASE + SOURCE ||
@@ -489,9 +489,11 @@ enum bank_patch_result bank_try_patch(uint8_t image[BANK_BYTES], const struct ba
                 set32(arm + i, 0x027fca48);
 #endif
 #ifndef XULU_BANK_CHECK
-        if (!memcmp(image+12,"IRAI",4)) {
-            ok = image[18]==2 && !image[30] && offset==0x2c8200 &&
-                 patch_irai_ds(arm,n,resources+0x314);
+        // The ARM7 file offset and game revision vary independently of
+        // the executable. Only match the exact tested binary, then check
+        // its autoload records and original dispatcher calls before editing.
+        if (image[18]==2 && n==0x28f84 && payload_crc(arm,n)==0x6960d3cbu) {
+            ok = patch_sdk5_ds(arm,n,resources+0x314);
         } else
 #endif
         {

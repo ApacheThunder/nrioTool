@@ -16,6 +16,8 @@ extern "C" {
 }
 #include "native/city-integrity.h"
 #include "native/diamond-integrity.h"
+#include "native/bw-profile.h"
+#include "native/bw-integrity.h"
 
 namespace saves {
 constexpr const char *base="fat:/DSYSTEM/BACKUPS";
@@ -133,9 +135,16 @@ inline bool validLeaf(const char *s) {
 struct Library {
     char live[260],old[280],stage[280],folder[96],code[5];
     uint32_t identity;
-    bool banked;
+    bool banked, nativeBW;
+    char restoreNote[280];
     bool init(const char *rom,const uint8_t *header,bool enhanced,unsigned selector) {
-        if (!selector || selector>4 || (enhanced && selector==4) ||
+        nativeBW=enhanced && selector==4;
+        if (nativeBW) {
+            struct stat st;
+            if (stat(rom,&st) || !S_ISREG(st.st_mode) || st.st_size<0 || (uint64_t)st.st_size>0x10000000 ||
+                !bw_supported(rom,header+12,header[30],st.st_size)) return false;
+        }
+        if (!selector || selector>4 ||
             (header[18]!=0 && header[18]!=2) || (enhanced && header[18]!=2)) return false;
         for (int i=0;i<4;i++) {
             char c=header[12+i];
@@ -152,6 +161,7 @@ struct Library {
             strcpy(live+n-4,".dsi.SAV");
         }
         if (strlen(strrchr(live,'/')+1)+9>255) return false;
+        snprintf(restoreNote,sizeof restoreNote,"%s.xulu-restore",live);
         snprintf(old,sizeof old,"%s.xulu-old",live);
         snprintf(stage,sizeof stage,"%s.xulu-new",live);
         identity=checksum(live,strlen(live),checksum(header,0x160));
@@ -162,6 +172,7 @@ struct Library {
     bool clean() const { return idle() && absent(old) && absent(stage); }
     bool acceptable(const Image &im) const {
         if (banked && im.size!=524288) return false;
+        if (nativeBW) return bw_named_save(im.data,(const uint8_t*)code);
         if (banked && !strcmp(code,"ADAE")) {
             diamond_slot slots[2]{};
             return diamond_valid(im.data,slots);
@@ -194,7 +205,7 @@ struct Library {
         }
         return closedir(dir)?-1:count;
     }
-    bool archive(const Image &image,time_t now) const {
+    bool archive(const Image &image,time_t now,char *savedPath=nullptr) const {
         struct tm t;
         if (!gmtime_r(&now,&t) || t.tm_year<100 || t.tm_year>199 ||
             !directory("fat:/DSYSTEM") || !directory(base) || !directory(folder)) return false;
@@ -218,7 +229,9 @@ struct Library {
         if (closedir(dir) || seq>=100) return false;
         char path[144];
         snprintf(path,sizeof path,"%s/%.15s-%02u-%08lX.SAV",folder,stamp,seq,(unsigned long)crc);
-        return image.create(path);
+        if (!image.create(path)) return false;
+        if (savedPath) strcpy(savedPath,path);
+        return true;
     }
     const char *backup(time_t now) const {
         if (!clean()) return "Pending save or recovery files";
@@ -245,13 +258,38 @@ struct Library {
             if (!prior.load(live)) return "Cannot preserve current save";
             if (prior.size==next.size && !memcmp(prior.data,next.data,next.size)) return "Already current";
         }
+        if (nativeBW) {
+            if (!absent(restoreNote)) return "Launch DSi before restoring";
+            Image ds;
+            char original[sizeof live];
+            strcpy(original,live);
+            strcpy(original+strlen(original)-8,".SAV");
+            if (!ds.load(original) || ds.size!=BW_SIZE || !bw_named_save(ds.data,(const uint8_t*)code) ||
+                !irai_same_trainer(ds.data,next.data)) return "Check DS save and trainer";
+        }
         WriteScope scope;
         if (!clean()) return "Save state changed";
-        if (exists && !archive(prior,now)) return "Safety backup failed";
+        irai_restore_note note{};
+        if (exists && !archive(prior,now,nativeBW?note.archive:nullptr))
+            return "Safety backup failed";
         if (!next.create(stage)) return "Staging failed";
         if (!idle() || !absent(old) || (exists?!prior.matches(live):!absent(live))) {
             unlink(stage);
             return "Save state changed";
+        }
+        // Keep the exception only until the next DSi launch. An old note
+        // alone can never authorize a different save or a different bank.
+        if (nativeBW && exists) {
+            note.magic=0x31524958;
+            note.selected=irai_image_tag(next.data);
+            Image receipt;
+            receipt.size=sizeof(note);
+            receipt.data=(uint8_t *)malloc(receipt.size);
+            if (receipt.data) memcpy(receipt.data,&note,receipt.size);
+            if (!receipt.data || !irai_note_valid(&note,(const uint8_t*)code) || !receipt.create(restoreNote)) {
+                unlink(stage);
+                return "Cannot record restore";
+            }
         }
         if (exists && rename(live,old)) { unlink(stage); return "Cannot retain original"; }
         bool published=absent(live) && !rename(stage,live);
