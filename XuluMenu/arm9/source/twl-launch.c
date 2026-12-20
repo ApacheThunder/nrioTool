@@ -360,7 +360,6 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
         return XULU_TWL_FAILED;
     }
     const uint8_t *header = stage->header;
-    if (!xulu_check_retail_input(path, header)) return XULU_TWL_FAILED;
     unsigned save_type = 0;
     unsigned overlay=0;
     if (!enhanced) {

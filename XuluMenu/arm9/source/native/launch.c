@@ -253,38 +253,6 @@ static bool save_write_stripe(void *context, const u8 first[8], const u8 rest[8]
     return xulu_card_write_sram_stripe(first, rest, fifo, &reply);
 }
 
-// A standard enhanced retail image can still contain the on-card NTR
-// representation. Both retail routes load these bytes directly. Only
-// diagnose a matching original CRC, never infer encryption from entropy.
-bool xulu_check_retail_input(const char *path, const uint8_t *h)
-{
-    if (h[0x12] != 2 || memcmp(h + 0x20, "\x00\x40\x00\x00", 4)) return true;
-    FILE *rom = fopen(path, "rb");
-    uint32_t block[128];
-    uint16_t crc = 0xffff;
-    bool ok = rom && !fseek(rom, 0x4000, SEEK_SET);
-    bool ready = false;
-    for (unsigned i = 0; ok && i < 32; ++i) {
-        ok = fread(block, 1, sizeof(block), rom) == sizeof(block);
-        if (!ok) break;
-        if (!i && block[0] == 0xe7ffdeff && block[1] == 0xe7ffdeff) {
-            ready = true;
-            break;
-        }
-        crc = swiCRC16(crc, block, sizeof(block));
-    }
-    if (rom && fclose(rom)) ok = false;
-    if (!ok) {
-        puts("Cannot read NTR startup area.");
-        return false;
-    }
-    if (!ready && crc == (h[0x6c] | h[0x6d] << 8)) {
-        puts("Unsupported NTR secure area.\nMask ROM detected.\nDS and DSi launch affected.");
-        return false;
-    }
-    return true;
-}
-
 static bool game_header_hash(const char *path, uint32_t *hash, unsigned *save_type)
 {
     uint8_t header[0x160];
@@ -299,7 +267,6 @@ static bool game_header_hash(const char *path, uint32_t *hash, unsigned *save_ty
         puts("Boot the cart in DS mode.");
         return false;
     }
-    if (!xulu_check_retail_input(path, header)) return false;
     *save_type = xulu_launch_selector(path, header + 0x0c);
     *hash = UINT32_C(2166136261);
     for (unsigned i = 0; i < sizeof(header); ++i)
