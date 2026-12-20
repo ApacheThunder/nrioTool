@@ -3,6 +3,12 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "udisk/menu/udisk-upgrade-check.h"
+
+struct nrio_boot_rom;
+// Check Cart label only. Never promote a compact ROM to a writable firmware kind.
+const char *nrio_legacy_xulu_label(nrio_read_nand_sector read, void *context,
+                                   uint32_t sectors, const struct nrio_boot_rom *rom);
 
 struct nrio_gao_identity {
     uint8_t save_pair[2], trailer;

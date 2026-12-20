@@ -88,13 +88,38 @@ inline bool xulu(const char *path,size_t bytes) {
 }
 inline bool bundled(void *,FILE *out) { return nrio_asset_stream(NRIO_ASSET_XMENU,out); }
 
+// Oldest first. These are verified XuluMenu mainline builds, not an
+// ordering of CRC values. Never use the display catalog to authorize writes.
+struct MenuBuild { nrio_file_id id; const char *version; };
+inline constexpr MenuBuild builds[] = {
+    {{407040,0x0F7D8CB5},"1.5.1-5"}, // 678c170
+    {{407040,0xE0A7F85D},"1.5.1-6"}, // b64dd68
+    {{407552,0x7371A45F},"1.5.1-7"}, // db8d6d7
+    {{409600,0xEB7A55FA},"1.5.1-8"}, // e20c28e
+    {{410624,0x8CB8B57E},"DS-mode"}, // per-title DS mode test build
+};
+inline const MenuBuild *lookupBuild(nrio_file_id id) {
+    for (const auto &build:builds) if (same(id,build.id)) return &build;
+    return nullptr;
+}
+inline const char *versionLabel(nrio_file_id id) {
+    auto b=lookupBuild(id);
+    return b ? b->version : id.bytes ? "unknown" : "-";
+}
+inline const char *updateStatus(nrio_file_id menu,nrio_file_id installed) {
+    auto available=lookupBuild(menu), current=lookupBuild(installed);
+    if (!available || !current) return "Different build, order unknown";
+    return current<available ? "Update available" :
+           current>available ? "Cart newer than bundle" : "Matches bundle";
+}
+
 inline const char *menuStatus(nrio_file_id menu, nrio_file_id &installed) {
     installed={};
     int found=present(live);
     if (!found) return "No xmenu.dat";
     if (found<0 || !nrio_file_identify(live,limit,&installed)) return "Cannot read xmenu.dat";
     if (same(menu,installed)) return "Matches bundle";
-    if (xulu(live,installed.bytes)) return "Different XuluMenu build";
+    if (xulu(live,installed.bytes)) return updateStatus(menu,installed);
     return stock(live) ? "Stock XMenu" : "Unknown menu";
 }
 
@@ -108,6 +133,9 @@ inline const char *install(nrio_file_id menu) {
     // A repeat selection ends here, before any backup, directory, setting
     // or override changes. Check the card every time, including after swaps.
     if (exists && same(old,menu)) return "XuluMenu already installed.";
+    if (present("cart:/STOCK.NEW") || present("cart:/STOCK.TMP") ||
+        (!exists && present("cart:/XULU.RBK")))
+        return "Check interrupted stock restore.";
     const bool updating=exists && xulu(live,old.bytes);
     const bool fromStock=exists && !updating && stock(live);
     if (exists && !updating && !fromStock) return "Unknown xmenu.dat kept.";

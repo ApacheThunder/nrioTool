@@ -1093,15 +1093,19 @@ static void RunColdRecovery() {
 }
 
 extern "C" void nrio_snapshot_menu(void);
+extern "C" void nrio_bank_menu(void);
 void RunXuluSettings();
 void InstallXuluMenu();
+void RestoreStockMenu();
 void XuluStatus();
+void RunCartChecks();
+void ReviewB7();
 
 enum class MenuAction {
 	Back, CartChanged,
 	Utility, Dldi, FileBrowser,
 	DumpMain, DumpStage2, DumpUdisk, DumpFireline, DumpBanner, DumpCartRom, Dumps, QuickNandDump, FullNandDump, UdiskMapDump,
-	BootCart, XuluStatus, InstallFileMenu, SaveSnapshot, XuluSettings, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
+	BootCart, BatchChecks, ReviewB7, XuluStatus, InstallFileMenu, RestoreStockMenu, BankSetup, SaveSnapshot, XuluSettings, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
 	CheckCart, ColdRecovery, ExportRecovery, ExportSupport, CompareC1, SaveBlock0, Advanced, BuildUpdate,
 	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, RepairBootPadding, ReplaceSafeMode, ConvertDirectBoot, PreviewConversion, UndoConversion, RepairUdisk, UdiskSetup, QuickFormat, FullFormat, Format32kTest,
 	InstallUdisk, InstallCustomUdisk, SetupStockMenu, CopyXMenu, RemoveUpdater,
@@ -1450,8 +1454,12 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 			{MenuAction::ExportRecovery, "Export recovery bundle", recoveryAvailable && !foreign},
 			{MenuAction::Diagnostics, "Advanced diagnostics", !foreign && (recoveryAvailable || dsiToolsAvailable)},
 			{MenuAction::BootCart, "Open XuluMenu file browser", dsiToolsAvailable && nrio_slot1_allowed()},
+			{MenuAction::BatchChecks, "Run checks (read only)", dsiToolsAvailable && SCFGUnlocked && sdMounted && nitroFSMounted && nrio_slot1_allowed()},
+			{MenuAction::ReviewB7, "Review B7 files", dsiToolsAvailable && sdMounted && nrio_slot1_allowed()},
 			{MenuAction::XuluStatus, "XuluMenu status", dsiToolsAvailable && nitroFSMounted && nrio_slot1_allowed()},
 			{MenuAction::InstallFileMenu, "Install XuluMenu (file)", dsiToolsAvailable && sdMounted && nitroFSMounted && nrio_slot1_allowed()},
+			{MenuAction::RestoreStockMenu, "Restore stock XMenu (file)", dsiToolsAvailable && sdMounted && nrio_slot1_allowed()},
+			{MenuAction::BankSetup, "4 Mbit save banks", dsiToolsAvailable && SCFGUnlocked && nrio_slot1_allowed()},
 			{MenuAction::SaveSnapshot, "Save snapshot (read only)", dsiToolsAvailable && sdMounted && nrio_slot1_allowed()},
 			{MenuAction::XuluSettings, "XuluMenu settings", dsiToolsAvailable && nrio_slot1_allowed()},
 			{MenuAction::BootGm9, "Boot GodMode9Nrio", dsiToolsAvailable},
@@ -1489,8 +1497,12 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 				}
 				break;
 			case MenuAction::BootCart: DoCartBoot(); break;
+			case MenuAction::BatchChecks: RunCartChecks(); break;
+			case MenuAction::ReviewB7: ReviewB7(); break;
 			case MenuAction::XuluStatus: XuluStatus(); break;
 			case MenuAction::InstallFileMenu: InstallXuluMenu(); break;
+			case MenuAction::RestoreStockMenu: RestoreStockMenu(); break;
+			case MenuAction::BankSetup: nrio_bank_menu(); break;
 			case MenuAction::SaveSnapshot: nrio_snapshot_menu(); break;
 			case MenuAction::XuluSettings: RunXuluSettings(); break;
 			case MenuAction::Diagnostics: RunDiagnosticsMenu(startupRecoveryRoot); break;

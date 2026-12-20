@@ -1,4 +1,5 @@
 #include "boot-identity.h"
+#include "recovery/region-recovery.h"
 #include <string.h>
 
 bool nrio_gao_identity(const uint8_t sector[512], struct nrio_gao_identity *identity)
@@ -33,4 +34,41 @@ bool nrio_safe_usb_pid(const uint8_t data[18], uint16_t *pid)
         memcmp(data + 12, suffix, sizeof(suffix))) return false;
     *pid = (uint16_t)data[10] | (uint16_t)data[11] << 8;
     return true;
+}
+
+// Sample the first mapped chunk and the separately mapped ARM7 entry sector.
+// The final 512-byte sector can have erased padding beyond the declared size.
+// These fingerprints are intentionally outside the recovery allowlist.
+const char *nrio_legacy_xulu_label(nrio_read_nand_sector read, void *context,
+                                   uint32_t sectors, const struct nrio_boot_rom *rom)
+{
+    static const struct {
+        uint32_t size, first_chunk, arm7;
+        const char *label;
+    } builds[] = {
+        {0xbfe40, 0x4b611080, 0x5234b413, "XuluMenu Autoboot Compact"},
+        {0xc1e40, 0x48bd4f18, 0x5234b413, "XuluMenu Autoboot Test"},
+        {0x79440, 0xdfb8a4b4, 0x17e69339, "XuluMenu Compact Test"},
+        {0xbf840, 0x671c86e5, 0x17e69339, "XuluMenu Updater Fix"},
+        {0xbee40, 0x0b740a29, 0x5234b413, "XuluMenu Integrated"},
+        {0xbfa40, 0x7423066b, 0x5234b413, "XuluMenu Fast"},
+        {0xbf640, 0x1adcbfb9, 0x5234b413, "XuluMenu Regular"},
+        {0xbf640, 0xabc60720, 0x5234b413, "XuluMenu Recheck"},
+        {0xbf240, 0x99024e32, 0x5234b413, "XuluMenu Bounded"},
+        {0xbf240, 0x5bef0374, 0x5234b413, "XuluMenu City Verify"},
+        {0xbf240, 0x61ff3438, 0x5234b413, "XuluMenu 4 Mbit Lab"},
+    };
+    if (!rom || rom->kind != NRIO_BOOT_COMPACT || !rom->address ||
+        (rom->address & 0x3fff) || !rom->arm7_address) return NULL;
+    uint32_t chunk = 0, arm7 = 0;
+    for (unsigned i = 0; i < sizeof(builds)/sizeof(*builds); ++i) {
+        if (rom->size != builds[i].size) continue;
+        if (!chunk && nrio_boot_fingerprint(read, context, sectors, rom->address, 0x4000, &chunk)
+                      != NRIO_BOOT_HASH_OK) return NULL;
+        if (chunk != builds[i].first_chunk) continue;
+        if (nrio_boot_fingerprint(read, context, sectors, rom->arm7_address, 512, &arm7)
+            != NRIO_BOOT_HASH_OK || arm7 != builds[i].arm7) return NULL;
+        return builds[i].label;
+    }
+    return NULL;
 }

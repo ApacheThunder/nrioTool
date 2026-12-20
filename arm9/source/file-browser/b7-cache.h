@@ -19,7 +19,7 @@ struct b7_cache {
 
 static inline uint32_t b7_hash(const void *data, size_t n)
 {
-    const uint8_t *p = data;
+    const uint8_t *p = (const uint8_t *)data;
     uint32_t hash = 2166136261u;
     while (n--) hash = (hash ^ *p++) * 16777619u;
     return hash;

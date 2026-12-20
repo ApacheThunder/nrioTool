@@ -99,7 +99,7 @@ def capture_files(paths):
 
 
 with tempfile.TemporaryDirectory() as directory:
-    src = Path(__file__).resolve().parents[1] / "arm9" / "source" / "boot-spare.c"
+    src = Path(__file__).resolve().parents[1] / "arm9" / "source" / "recovery" / "boot-spare.c"
     library = Path(directory) / "boot-spare.so"
     subprocess.run([os.environ.get("CC", "cc"), "-std=c99", "-Wall", "-Wextra", "-Werror",
                     "-shared", "-fPIC", str(src), "-lz", "-o", str(library)], check=True)

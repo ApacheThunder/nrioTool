@@ -34,11 +34,28 @@ It checks the NAND, boot spare records, boot tables, and filesystem without writ
 | Fix safe mode for DSi, replace a safe-mode ROM, or undo a bypass | [Patch, replace, or bypass safe mode](docs/safe-mode.md) |
 | Update stock uDisk, install XuluMenu, or rebuild the filesystem | [Update, format, and set up a cart](docs/update-and-format.md) |
 
+## Check 4 Mbit save banks
+
+Use **Utility Menu → 4 Mbit save banks** to check registration and ECC
+without changing the cartridge. See [bank results and setup limits](docs/save-banks.md).
+The regular build does not enable bank programming on this page.
+
 ## Inspect a cart before updating
 
 Choose **Utility Menu → XuluMenu status** on DSi. The report reads the
-cart without installing anything. Compare installed and bundled CRC32
-build IDs. A difference alone cannot establish release order. The backup
+cart without installing anything. Both this screen and **Run checks (read only)**
+show the menu version and CRC32 for recognized builds. For example,
+`1.5.1-8` means eight commits after the XuluMenu 1.5.1 tag. The number
+identifies a development build. The comparison is against the bundled
+file only, with no online lookup.
+
+- **Matches bundle** means the file size and checksum match.
+- **Update available** means the bundle is newer than the installed build.
+- **Cart newer than bundle** means installing the bundle would downgrade the menu.
+- **Different build, order unknown** means at least one build is outside
+  the verified list. Keep the CRC32 for identification.
+
+These messages are advisory. Installation remains a separate action. The backup
 check verifies stock patch resources. Keep an independent full backup.
 
 The two boot rows show the first file for each firmware family. Stock
@@ -105,6 +122,8 @@ games use `.dsi.SAV`. Reopen the browser after playing to write back SRAM.
 
 ### Install or update the file menu
 
+For a first installation, follow the [setup and cold-boot checklist](docs/update-and-format.md#first-xulumenu-setup).
+
 Use the N-Card's root `xmenu.dat` for XuluMenu. Leave working uDisk firmware
 in place. Check for a [legacy boot override](docs/update-and-format.md#boot-a-launcher-automatically)
 if Pokémon Diamond loads older progress.
@@ -129,9 +148,12 @@ save files and pending save records untouched.
   Other overrides keep their priority. Check the name shown in the result.
 - After a power interruption run the installer again. A complete matching
   `XULU.NEW` can resume. Preserve any `XULU.OLD` until you have verified
-  the working menu. To revert, preserve the new file separately and restore
-  the verified original backup as `xmenu.dat` on the cart. No flashing is
-  needed.
+  the working menu.
+
+To return to stock, select **Utility Menu → Restore stock XMenu (file)**.
+The first screen is read-only. **B** cancels and **A** confirms the swap.
+Read the [backup requirements and interruption instructions](docs/update-and-format.md#restore-stock-xmenu)
+before confirming.
 
 **Utility Menu → XuluMenu settings** on DSi edits the N-Card's
 `DSYSTEM/XULU.INI`. Use **D-pad Up/Down** to select an option, **D-pad Left/Right**
@@ -275,3 +297,9 @@ second review. **A** creates a verified `sd:/RECnnn/COPY.SAV` in a new
 folder. **B** cancels. A missing journal leaves ownership unconfirmed.
 Keep the original capture and test a duplicate before relying on the copy.
 The reviewer does not install saves or change the N-Card.
+
+### Combined checks
+
+On a DSi with SD access and an unlocked N-Card, choose **Utility Menu → Run checks (read only)**. This checks the menu build, boot file priority, Auto XMenu, stock backups, save journal, restore readiness, bank registration and read errors in one session. It uses a read-only cart mount and saves a new verified report on the SD starting at `sd:/QA000.TXT`. Press **A** or **B** to return.
+
+A pending save can block a restore. Leave the journal and backups in place. The review never starts a restore. Read counters cover this session only and do not represent a full surface scan.

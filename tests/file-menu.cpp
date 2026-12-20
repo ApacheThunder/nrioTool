@@ -1,4 +1,4 @@
-#include "../arm9/source/xulu-file-install.h"
+#include "../arm9/source/xulu-file-restore.h"
 #include <cassert>
 #include <fstream>
 #include <string>
@@ -33,6 +33,11 @@ extern "C" int __wrap_rename(const char *from,const char *to) {
         if (fault==3) denyBackupRead=true;
         if (fault==2) assert(!truncate(staged,1024));
     }
+    if (!strcmp(from,restoreNew) && !strcmp(to,live)) {
+        if (fault==4 || fault==6) { errno=EIO; return -1; }
+        if (fault==5) assert(!truncate(restoreNew,1024));
+    }
+    if (!strcmp(from,restoreOld) && fault==6) { errno=EIO; return -1; }
     return __real_rename(from,to);
 }
 extern "C" uint32_t nrio_update_crc32(uint32_t crc,const uint8_t *data,size_t bytes) {
@@ -64,10 +69,47 @@ static void run(const char *msg) {
     assert(!strcmp(msg,result));
 }
 int main(int argc,char **argv) {
-    assert(argc==3);
+    assert(argc==3 || argc==4);
     menu=readFile(argv[1]); original=readFile(argv[2]);
     id={menu.size(),uint32_t(crc32(0,(const Bytef*)menu.data(),menu.size()))};
+    // Optional disposable FAT image supplied by file-menu-fat.sh.
+    if (argc==4) {
+        string phase=argv[3], prior=menu;
+        prior.back()^=1;
+        if (phase=="first" || phase=="stock") {
+            if (phase=="stock") put(live,original);
+            put(source,menu);
+            put("cart:/KEEP.SAV","save sentinel");
+            run("XuluMenu installed and verified.");
+        } else if (phase=="upgrade") {
+            put(live,prior);
+            run("XuluMenu updated and verified.");
+        } else {
+            assert(phase=="repeat");
+            readOnly=true;
+            run("XuluMenu already installed.");
+            RestorePlan plan{};
+            assert(!reviewRestore(plan) && !plan.resume);
+        }
+        assert(readFile(live)==menu && readFile(backup)==original && readFile(sdBackup)==original);
+        assert(readFile("cart:/KEEP.SAV")=="save sentinel");
+        assert(!present(previous) && !present(staged));
+        return 0;
+    }
     assert(!mkdir("begin",0777) && !chdir("begin"));
+    for (const auto &cart:builds) {
+        assert(!strcmp(versionLabel(cart.id),cart.version));
+        for (const auto &bundle:builds) {
+            const char *expected=&cart<&bundle ? "Update available" :
+                                 &cart>&bundle ? "Cart newer than bundle" : "Matches bundle";
+            assert(!strcmp(updateStatus(bundle.id,cart.id),expected));
+        }
+        nrio_file_id wrongSize={cart.id.bytes+1,cart.id.crc};
+        assert(!lookupBuild(wrongSize));
+        assert(!strcmp(updateStatus(wrongSize,cart.id),"Different build, order unknown"));
+        assert(!strcmp(updateStatus(cart.id,wrongSize),"Different build, order unknown"));
+    }
+    puts("PASS version order, same-size revisions and unknown builds");
     fresh("status");
     auto checkStatus=[&](const char *expected,const char *stockPath,const char *xuluPath) {
         readOnly=true;
@@ -85,7 +127,7 @@ int main(int argc,char **argv) {
     put(live,menu.substr(0,menu.size()-1)+char(menu.back()^1));
     put("cart:/autorun3.nds","3");
     put("cart:/udisk.nds","u");
-    checkStatus("Different XuluMenu build","autorun3.nds","udisk.nds");
+    checkStatus("Different build, order unknown","autorun3.nds","udisk.nds");
     put(live,"bad");
     put("cart:/autorun1.nds","1");
     put(testBoot,"b");
@@ -153,4 +195,73 @@ int main(int argc,char **argv) {
     fresh("corrupt-source");put(source,prior);put(live,original);run("Bundled menu check failed.");
     assert(readFile(live)==original && !present(backup));
     puts("PASS file menu installs, upgrades, backups, override handling, interruptions and rollback");
+    RestorePlan plan{};
+    const char *journal="cart:/DSYSTEM/LASTSAVE.SDB";
+    auto review=[&](const char *expected=nullptr) {
+        readOnly=true;
+        const char *result=reviewRestore(plan);
+        if (expected) assert(result && !strcmp(result,expected));
+        else assert(!result);
+        readOnly=false;
+    };
+    auto seed=[&](const char *name) {
+        fresh(name);
+        put(live,menu); put(backup,original); put(sdBackup,original);
+    };
+    seed("restore");
+    put(journal,string(512,0)); put(testBoot,"unrelated");
+    put(XuluConfig::live,"Theme=Blue\nAutoXMenu=0\n");
+    review();
+    assert(plan.from==backup && !plan.resume && !present(plan.rollback));
+    assert(!restoreStock(plan));
+    assert(readFile(restoreOld)==menu && readFile(live)==original);
+    assert(!strcmp(finishRestore(plan),"Stock XMenu restored. Verified."));
+    assert(!present(restoreOld) && readFile(plan.rollback)==menu);
+    assert(readFile(backup)==original && readFile(sdBackup)==original);
+    assert(readFile(testBoot)=="unrelated" && readFile(journal)==string(512,0));
+    assert(readFile(XuluConfig::live)=="Theme=Blue\nAutoXMenu=0\n");
+    review("Stock XMenu already installed.");
+    assert(!unlink(testBoot));run("XuluMenu installed and verified.");
+    review();assert(!restoreStock(plan));finishRestore(plan);
+    assert(readFile(plan.rollback)==menu && readFile(live)==original);
+    puts("PASS restore, rollback copy, repeat, overrides, settings, backup and reinstall");
+
+    fresh("restore-missing");put(live,menu);review("No stock XMENU.BAK found.");
+    put(sdBackup,original);review();assert(plan.from==sdBackup);
+    assert(!restoreStock(plan));finishRestore(plan);assert(readFile(live)==original);
+    fresh("restore-cart");put(live,menu);put(backup,original);
+    review();assert(!restoreStock(plan));finishRestore(plan);assert(readFile(live)==original);
+    seed("restore-mismatch");string damaged=original;damaged[90]^=1;put(backup,damaged);
+    assert(stock(backup));review("Stock backup mismatch.\nKeep both copies.");
+    put(backup,original);put(sdBackup,menu);review("Stock backup mismatch.\nKeep both copies.");
+    seed("restore-unknown");put(live,"private");review("Unknown menu kept.");
+    seed("restore-journal");put(journal,"pending");
+    review("Pending save or journal error.\nFinish save in XuluMenu first.");
+    put(journal,string(513,0));review("Pending save or journal error.\nFinish save in XuluMenu first.");
+    assert(!unlink(journal));put("cart:/DSYSTEM/LASTSAVE.SDB.xulu-old","prior");
+    review("Pending save or journal error.\nFinish save in XuluMenu first.");
+    seed("restore-collision");review();put(plan.rollback,"mine");review("Check SD rollback files.");
+    seed("restore-other");put(staged,menu);review("Other update files found.\nKeep files and check cart.");
+    seed("restore-stale");put(restoreNew,"unrelated");review("Unknown STOCK.NEW kept.");
+    seed("restore-swapped");review();put(live,prior);
+    assert(restoreStock(plan) && readFile(live)==prior && !present(plan.rollback));
+    puts("PASS absent, conflicting or corrupt backups, pending owner, collision and changed menu");
+
+    seed("restore-rename");review();fault=4;
+    assert(!strcmp(restoreStock(plan),"Restore failed.\nXuluMenu reinstated."));
+    assert(readFile(live)==menu && readFile(restoreNew)==original);
+    fault=0;review();assert(!restoreStock(plan));finishRestore(plan);
+    seed("restore-torn");review();fault=5;
+    assert(!strcmp(restoreStock(plan),"Restore failed.\nXuluMenu reinstated."));
+    assert(readFile(live)==menu && readFile(restoreNew).size()==1024);
+    seed("restore-gap");review();fault=6;
+    assert(restoreStock(plan) && !present(live) && readFile(restoreOld)==menu);
+    run("Check interrupted stock restore.");
+    fault=0;review();assert(plan.resume && !restoreStock(plan));
+    assert(readFile(live)==original && readFile(restoreOld)==menu);
+    denyBackupRead=true;
+    assert(!strcmp(finishRestore(plan),"Recheck failed. Keep XULU.RBK."));
+    assert(readFile(restoreOld)==menu);
+    denyBackupRead=false;review("Stock XMenu already installed.");
+    puts("PASS failed publish, torn menu, interrupted restore, resume and failed recheck");
 }

@@ -1,0 +1,204 @@
+#include <nds.h>
+#include <stdio.h>
+#include <string.h>
+#include "bank-setup.h"
+#include "cart/slot1-watch.h"
+#include "cart/cart-dldi.h"
+#include "udisk/menu/udisk-setup.h"
+#include "ui/ui.h"
+#include "../../nrio-driver/card/bus.h"
+#include "../../nrio-driver/ftl/state.h"
+#include "../../nrio-driver/nand/page.h"
+
+static struct bank_device reader(void)
+{
+    return (struct bank_device){.pages = nrio_pages_per_block,
+                                .data_base = nrio_nand_data_base,
+                                .table = nrio_block_table_address,
+                                .read = nrio_bank_page};
+}
+
+static void progress(const char *label, unsigned i)
+{
+    iprintf("\x1b[4;0H%-18s %u  \n", label, i);
+    swiWaitForVBlank();
+}
+
+static void describe(const struct bank_job *job)
+{
+    if (!job->plan.pair.pages || (job->plan.blank && job->plan.blank < 2))
+        return;
+    iprintf("Pages/block  %lu\n", (unsigned long)job->plan.pair.pages);
+    const char *state[] = {"unchecked", "erased", "data"};
+    for (unsigned i = 0; i < 2; i++) {
+        iprintf("Bank %u  %08lX  %s\n", i + 1, (unsigned long)job->plan.pair.addr[i],
+                job->plan.blank ? "candidate" : state[job->states[i]]);
+    }
+}
+
+#ifndef NRIO_BANK_INSPECT_ONLY
+// Raw writes are bounded again at the device, including after card removal.
+static const struct bank_plan *armed;
+static bool allowed(uint32_t at)
+{
+    if (!armed || !nrio_slot1_allowed() || nrio_bus_fault || !nrio_sector_capacity ||
+        !nrioTool_mounted_cart_sectors() || at % BANK_PAGE)
+        return false;
+    struct bank_device d = reader();
+    return bank_geometry_ok(&d) && bank_layout(&d, &armed->pair) && d.table == armed->table &&
+           d.data_base == armed->data_base &&
+           (at - armed->pair.addr[0] < BANK_BYTES || at - armed->pair.addr[1] < BANK_BYTES);
+}
+static bool erase_bank(uint32_t at)
+{
+    if (!allowed(at) || at % (nrio_pages_per_block * BANK_PAGE))
+        return false;
+    nrio_cached_logical_page = UINT32_MAX;
+    nrio_set_nand_address(at);
+    nrio_erase_nand_block();
+    return allowed(at) && nrio_decode_nand_status() == 0 && allowed(at);
+}
+static bool program_bank(uint32_t at, const uint8_t *data, const uint8_t *spare)
+{
+    if (!allowed(at))
+        return false;
+    nrio_cached_logical_page = UINT32_MAX;
+    nrio_set_nand_address(at);
+    for (unsigned i = 0; i < 4; i++) {
+        if (!allowed(at))
+            return false;
+        nrio_write_nand_sector_raw(data + 512 * i, i);
+    }
+    if (!allowed(at))
+        return false;
+    nrio_finish_nand_write((const u32 *)spare);
+    return allowed(at) && nrio_decode_nand_status() == 0 && allowed(at);
+}
+
+static bool confirm(void)
+{
+    const unsigned mask = KEY_L | KEY_R | KEY_A;
+    unsigned held = 0;
+    while (nrio_slot1_allowed()) {
+        swiWaitForVBlank();
+        scanKeys();
+        unsigned k = keysHeld();
+        if (k & KEY_B)
+            return false;
+        if (k == mask)
+            ++held;
+        else
+            held = 0;
+        if (held == 180)
+            return true;
+        if (!(held % 6))
+            iprintf("\x1b[16;0HHold   %3u%%", held * 100 / 180);
+    }
+    return false;
+}
+
+static const char *offer(struct bank_job *j)
+{
+    consoleClear();
+    puts("4 Mbit setup / optional");
+    describe(j);
+    puts("\nTwo empty areas found.\nX  Review setup    B  Back");
+    unsigned k;
+    do {
+        if (!nrio_slot1_allowed())
+            return "Card changed.";
+        swiWaitForVBlank();
+        scanKeys();
+        k = keysDown() & (KEY_X | KEY_B);
+    } while (!k);
+    if (k & KEY_B)
+        return "Cancelled. No changes.";
+    puts("\nErase and test both banks.\nRegister in SAVETYPE.SDB.\nSD backup required.\nKeep power "
+         "connected.\nHold L + R shoulders + A\nfor 3 seconds. B cancels.");
+    if (!confirm())
+        return "Cancelled. No changes.";
+    consoleClear();
+    puts("Saving backup on SD...");
+    if (!bank_backup(j))
+        return "SD backup failed. Cart intact.";
+    if (!nrio_slot1_allowed() || !nrioTool_mount_setup_cart())
+        return "Cannot reopen cart.";
+    struct bank_device writer = reader();
+    writer.erase = erase_bank;
+    writer.program = program_bank;
+    armed = &j->plan;
+    const char *msg = bank_install(&writer, j, progress);
+    armed = NULL;
+    nrioTool_unmount_setup_cart();
+    if (msg)
+        return msg;
+    // Reopen without write access so final verification cannot use the
+    // previous libfat cache. Never run a second allocation here.
+    if (!nrio_slot1_allowed() || !nrioTool_mount_report_cart())
+        return "Reopen failed. Check banks.";
+    struct bank_device d = reader();
+    struct bank_pair registered;
+    bool ok = bank_lookup(&d, &registered) &&
+              !memcmp(&registered, &j->plan.pair, sizeof registered) &&
+              bank_pair_check(&d, &registered, j->states, j->work) && j->states[0] == BANK_DATA &&
+              j->states[1] == BANK_DATA;
+    nrioTool_unmount_setup_cart();
+    if (ok)
+        j->plan.blank = 0;
+    return ok ? "Banks installed and verified." : "Recheck failed. Keep backup.";
+}
+#endif
+
+void nrio_bank_menu(void)
+{
+    SelectBotConsole();
+    consoleClear();
+    puts("4 Mbit banks / read only\nChecking registration...");
+    struct bank_job job = {0};
+    const char *msg = "Cannot mount N-Card.";
+    bool read_only = true;
+    const struct nrio_read_stats previous = nrio_reads;
+    bool old_ecc = nrio_browser_ecc;
+    nrio_browser_ecc = true;
+    if (nrioTool_check_cart_filesystem() == NRIO_CART_FS_READY && nrioTool_mount_report_cart()) {
+        struct bank_device d = reader();
+        msg = bank_inspect(&d, &job, progress);
+        nrioTool_unmount_setup_cart();
+        if (!msg && nrio_slot1_allowed()) {
+#ifdef NRIO_BANK_INSPECT_ONLY
+            msg = "Unregistered. Preview only.";
+#else
+            read_only = false;
+            msg = offer(&job);
+#endif
+        }
+    }
+    nrio_browser_ecc = old_ecc;
+    nrio_reads = previous;
+    if (nrio_slot1_allowed() && msg) {
+        consoleClear();
+        puts(read_only ? "4 Mbit banks / read only" : "4 Mbit bank setup");
+        describe(&job);
+        puts(msg);
+        if (read_only)
+            puts("No changes made.");
+        if (job.backup[0])
+            iprintf("SD folder %s\n", job.backup);
+        puts("\nA or B Back");
+        do {
+            swiWaitForVBlank();
+            scanKeys();
+        } while (nrio_slot1_allowed() && !(keysDown() & (KEY_A | KEY_B)));
+    }
+    bank_job_free(&job);
+}
+
+// Called with the report volume already mounted. Never arm a writer.
+const char *nrio_check_banks(void)
+{
+    struct bank_device d = reader();
+    struct bank_job job = {0};
+    const char *result = bank_inspect(&d, &job, NULL);
+    bank_job_free(&job);
+    return result ? result : "Banks unregistered.";
+}

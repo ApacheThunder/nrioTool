@@ -11,8 +11,11 @@ enum { SCREEN_EVENTS = 256, EVENT_ROWS = 10 };
 struct health_event { uint32_t address; enum nrio_health_area area; unsigned flags; };
 struct scan_screen {
     FILE *log;
+    char path[64];
+    bool saved;
     const char *title;
     unsigned count, shown;
+    struct nrio_watch watch;
     struct health_event events[SCREEN_EVENTS];
 };
 
@@ -28,9 +31,21 @@ static void print_flags(FILE *out, unsigned flags)
     if (flags & NRIO_HEALTH_LISTED) fputs(" bitmap-listed", out);
     if (flags & NRIO_HEALTH_SPARE) fputs(" unusual-spare", out);
     if (flags & NRIO_HEALTH_ECC) fputs(" ECC-mismatch", out);
+    if (flags & NRIO_HEALTH_DATA_BIT) fputs(" correctable-data", out);
+    if (flags & NRIO_HEALTH_TAG_BIT) fputs(" ECC-bit", out);
+    if (flags & NRIO_HEALTH_UNCORRECTABLE) fputs(" uncorrectable", out);
     if (flags & NRIO_HEALTH_IO) fputs(" read-failure", out);
     if (flags & NRIO_HEALTH_RETRIED) fputs(" read-retried", out);
     fputc('\n', out);
+}
+
+static void watch_result(void *context, uint32_t address, unsigned flags)
+{
+    struct scan_screen *s = context;
+    if (!s->log) return;
+    fprintf(s->log, "Watch %08lX:", (unsigned long)address);
+    if (flags) print_flags(s->log, flags);
+    else fputs(" no repeated flags\n", s->log);
 }
 
 static bool read_spare(void *ctx, uint32_t page, uint8_t spare[SPARE_SIZE])
@@ -103,9 +118,14 @@ static void show_event(const struct nrio_health_io *io, const struct nand_geomet
             rechecked = nrio_recheck_nand_block(io, geometry->sectors, geometry->pages_per_block,
                                                 e->address, e->area, &flags);
             stopped = !rechecked;
-            if (s->log && rechecked) {
+            if (s->saved && rechecked) {
+                s->log = fopen(s->path, "a");
+                if (!s->log) { s->saved = false; continue; }
                 fprintf(s->log, "Recheck %08lX:", (unsigned long)e->address);
                 print_flags(s->log, flags);
+                bool ok = !ferror(s->log);
+                s->saved = fclose(s->log) == 0 && ok;
+                s->log = NULL;
             }
         }
     }
@@ -128,7 +148,7 @@ static void show_results(const struct nrio_health_io *io, const struct nand_geom
                 printf("%c %08lX %s\n", i == selected ? '>' : ' ',
                        (unsigned long)e->address, area_name(e->area));
             }
-            if (s->shown < s->count) puts(s->log ? "See log for remaining blocks." : "Only first 256 shown.");
+            if (s->shown < s->count) puts(s->saved ? "See log for remaining blocks." : "Only first 256 shown.");
             putchar('\n');
             nrio_button_legend("Up/Down Pick  A Details", "B Summary");
         } else {
@@ -139,7 +159,11 @@ static void show_results(const struct nrio_health_io *io, const struct nand_geom
             printf("Boot issues: %lu\nData issues: %lu\n", (unsigned long)r->boot_issues, (unsigned long)r->data_issues);
             printf("Read failures: %lu\nRetried blocks: %lu\n", (unsigned long)r->io, (unsigned long)r->retried);
             printf("ECC mismatches: %lu\nUnusual spare: %lu\n\n", (unsigned long)r->ecc, (unsigned long)r->spare);
-            puts("Samples are not a write test.\n");
+            if (s->watch.count)
+                printf("Watch %u/%u  Repeat %u\n", s->watch.checked, s->watch.count, s->watch.repeated);
+            printf("Correctable %lu  ECC bit %lu\n", (unsigned long)r->data_bit, (unsigned long)r->tag_bit);
+            printf("Uncorrectable %lu\n", (unsigned long)r->uncorrectable);
+            puts(s->saved ? "Report saved." : "Report not saved.");
             nrio_button_legend(s->shown ? "X View offsets  A/B Back" : "A/B Back", NULL);
         }
         unsigned key = input();
@@ -171,21 +195,32 @@ void nrio_nand_health_ui(const char *root)
          "Reads all pages in block 0\n"
          "and samples other blocks.\n"
          "Does not write or format.\n");
+    if (root) {
+        char path[64];
+        int n = snprintf(path, sizeof(path), "%s/NAND-WATCH.TXT", root);
+        FILE *f = n > 0 && (size_t)n < sizeof(path) ? fopen(path, "rb") : NULL;
+        if (f) {
+            if (nrio_read_watch(f, geometry.id, geometry.sectors, geometry.pages_per_block, &screen.watch)) {
+                screen.watch.result = watch_result;
+                printf("Watch %u blocks twice.\n", screen.watch.count);
+            } else puts("Invalid watch list ignored.");
+            fclose(f);
+        }
+    }
     nrio_button_legend("A Scan  B Cancel", NULL);
     uint32_t key;
     do { key = input(); } while (!(key & (KEY_A | KEY_B)));
     if (key & KEY_B) return;
 
     if (root) {
-        char path[64];
-        int n = snprintf(path, sizeof(path), "%s/NAND-HEALTH.TXT", root);
-        if (n >= 0 && (size_t)n < sizeof(path)) screen.log = fopen(path, "a");
+        int n = snprintf(screen.path, sizeof(screen.path), "%s/NAND-HEALTH.TXT", root);
+        if (n >= 0 && (size_t)n < sizeof(screen.path)) screen.log = fopen(screen.path, "a");
     }
     if (screen.log)
         fprintf(screen.log, "\nNAND %08lX. %lu pages/block. Read-only quick scan.\n",
                 (unsigned long)geometry.id, (unsigned long)geometry.pages_per_block);
     screen.title = "Scanning NAND";
-    struct nrio_health_io io = {&screen, read_spare, read_main, event, progress};
+    struct nrio_health_io io = {&screen, read_spare, read_main, event, progress, &screen.watch};
     struct nrio_health_report report;
     if (nrio_scan_nand_health(&io, geometry.sectors, geometry.pages_per_block, &report)) {
         if (screen.log)
@@ -196,6 +231,16 @@ void nrio_nand_health_ui(const char *root)
                     (unsigned long)report.bitmap_address, (unsigned long)report.listed,
                     (unsigned long)report.spare, (unsigned long)report.ecc,
                     (unsigned long)report.io, (unsigned long)report.retried);
+        // Commit the FAT directory entry before the user can power off on results.
+        if (screen.log) {
+            fprintf(screen.log, "Correctable %lu, ECC bit %lu, uncorrectable %lu. Watch %u/%u, repeat %u.\n",
+                    (unsigned long)report.data_bit, (unsigned long)report.tag_bit,
+                    (unsigned long)report.uncorrectable, screen.watch.checked,
+                    screen.watch.count, screen.watch.repeated);
+            bool ok = !ferror(screen.log);
+            screen.saved = fclose(screen.log) == 0 && ok;
+            screen.log = NULL;
+        }
         show_results(&io, &geometry, &report);
     } else {
         consoleClear();

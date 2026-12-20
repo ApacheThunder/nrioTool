@@ -145,9 +145,57 @@ static int check_identity(void)
     return 0;
 }
 
+static bool unstable_read(void *ctx, uint32_t lba, uint8_t data[SECTOR])
+{
+    unsigned *reads = ctx;
+    if (!read_sector(NULL, lba, data)) return false;
+    if (++*reads == 2) data[0] ^= 1;
+    return true;
+}
+
+static int check_legacy(const char *path, const char *expected)
+{
+    const uint32_t sectors = NAND_BYTES / SECTOR;
+    for (unsigned fragmented = 0; fragmented < 2; ++fragmented) {
+        uint32_t table = fragmented ? 0x8000 : 0x40000;
+        memset(nand, 0xff, sizeof(nand));
+        FILE *f = fopen(path, "rb");
+        assert(f);
+        for (unsigned i = 0; i < 64; ++i) {
+            uint32_t addr = FIRST + i * (fragmented+1) * NRIO_SRL_MAP_BLOCK;
+            if (!fread(nand+addr, 1, NRIO_SRL_MAP_BLOCK, f)) break;
+            le32(nand + table + i*4, addr);
+        }
+        assert(!ferror(f) && !fclose(f));
+        struct nrio_boot_rom rom = nrio_inspect_boot(table, sectors);
+        const char *name = nrio_legacy_xulu_label(read_sector, NULL, sectors, &rom);
+        if (!strcmp(expected, "unknown")) {
+            assert(!name);
+            continue;
+        }
+        assert(rom.kind == NRIO_BOOT_COMPACT && name && !strcmp(name, expected));
+        assert(nrio_udisk_classify(read_sector, NULL, sectors) == NRIO_UDISK_LAYOUT_UNKNOWN);
+        assert(!nrio_identify_archived_udisk(read_sector, NULL, sectors, table));
+        unsigned reads = 0;
+        assert(!nrio_legacy_xulu_label(unstable_read, &reads, sectors, &rom));
+        assert(!nrio_legacy_xulu_label(read_sector, NULL, rom.arm7_address/SECTOR, &rom));
+        nand[rom.arm7_address] ^= 1;
+        assert(!nrio_legacy_xulu_label(read_sector, NULL, sectors, &rom));
+        nand[rom.arm7_address] ^= 1;
+        nand[rom.address+0x1000] ^= 1;
+        assert(!nrio_legacy_xulu_label(read_sector, NULL, sectors, &rom));
+        nand[rom.address+0x1000] ^= 1;
+        rom.kind = NRIO_BOOT_UNKNOWN;
+        assert(!nrio_legacy_xulu_label(read_sector, NULL, sectors, &rom));
+    }
+    printf("PASS both boot maps: %s\n", expected);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "identity")) return check_identity();
+    if (argc == 4 && !strcmp(argv[1], "legacy")) return check_legacy(argv[2], argv[3]);
     assert(argc == 5);
     if (!strcmp(argv[1], "safe"))
         return check_safe_mode(argv[2], argv[3], (uint32_t)strtoul(argv[4], NULL, 16));

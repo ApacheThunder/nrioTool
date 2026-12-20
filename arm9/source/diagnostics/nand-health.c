@@ -6,6 +6,42 @@
 
 enum { PAGE = 2048, SPARE = 64, SECTOR = 512, BOOT_END = 0x200000 };
 
+// One uppercase hex word per line. Reject partial and mixed-geometry lists.
+static bool read_word(FILE *f, uint32_t *word)
+{
+    uint32_t value = 0;
+    for (unsigned i = 0; i < 8; ++i) {
+        int c = fgetc(f);
+        if (c >= '0' && c <= '9') value = value * 16 + c - '0';
+        else if (c >= 'A' && c <= 'F') value = value * 16 + c - 'A' + 10;
+        else return false;
+    }
+    int end = fgetc(f);
+    if (end == '\r') end = fgetc(f);
+    *word = value;
+    return end == '\n';
+}
+
+bool nrio_read_watch(FILE *f, uint32_t id, uint32_t sectors, unsigned pages, struct nrio_watch *w)
+{
+    if (!w) return false;
+    *w = (struct nrio_watch){0};
+    if (!f || (pages != 64 && pages != 128) || !sectors || sectors > 0x400000) return false;
+    uint32_t step = PAGE * pages, blocks = sectors / (pages * 4);
+    uint32_t value, count;
+    if (!read_word(f, &value) || value != id || !read_word(f, &value) || value != pages ||
+        !read_word(f, &value) || value != blocks || !read_word(f, &count) ||
+        !count || count > NRIO_WATCH_LIMIT) return false;
+    for (unsigned i = 0; i < count; ++i) {
+        if (!read_word(f, &value) || value % step || value / step < 64 ||
+            value / step >= blocks || (i && value <= w->address[i-1])) return false;
+        w->address[i] = value;
+    }
+    if (fgetc(f) != EOF || ferror(f)) return false;
+    w->count = count;
+    return true;
+}
+
 static int marker(const uint8_t spare[SPARE])
 {
     unsigned i = 0;
@@ -47,8 +83,22 @@ static unsigned scan_page(const struct nrio_health_io *io, uint32_t page,
                 if (!memcmp(tags + 4, tags + 8, 3) &&
                     !memcmp(tags + 4, tags + 12, 3) &&
                     (tags[4] != 0xff || tags[5] != 0xff || tags[6] != 0xff) &&
-                    memcmp(tags + 4, ecc, 3))
+                    memcmp(tags + 4, ecc, 3)) {
                     result |= NRIO_HEALTH_ECC;
+                    unsigned offset;
+                    uint8_t corrected;
+                    uint8_t *sector = data + c * SECTOR;
+                    enum udisk_ecc_result status =
+                        udisk_check_payload_ecc(sector, ecc, tags + 4, &offset, &corrected);
+                    if (status == UDISK_ECC_TAG_ERROR) {
+                        result |= NRIO_HEALTH_TAG_BIT;
+                    } else if (status == UDISK_ECC_DATA_CORRECTED && offset < SECTOR) {
+                        // Test only in the scratch page. Require the corrected ECC to match.
+                        sector[offset] = corrected;
+                        udisk_payload_ecc(sector, ecc);
+                        result |= !memcmp(tags + 4, ecc, 3) ? NRIO_HEALTH_DATA_BIT : NRIO_HEALTH_UNCORRECTABLE;
+                    } else result |= NRIO_HEALTH_UNCORRECTABLE;
+                }
             }
         }
     }
@@ -97,6 +147,12 @@ bool nrio_scan_nand_health(const struct nrio_health_io *io, uint32_t sectors,
     if (r->total - base / step > sizeof(bits) * 8) return false;
     read_bitmap(io, &meta, step, bits, r);
 
+    struct nrio_watch *w = io->watch;
+    unsigned index = 0;
+    if (w) {
+        if (w->count > NRIO_WATCH_LIMIT) return false;
+        w->checked = w->repeated = 0;
+    }
     for (uint32_t block = 0; block < r->total; ++block) {
         if (io->progress && !io->progress(io->context, block, r->total)) {
             r->cancelled = true;
@@ -114,7 +170,27 @@ bool nrio_scan_nand_health(const struct nrio_health_io *io, uint32_t sectors,
         /* Don't probe known bad data blocks. Never interpret proprietary
            boot spare contents as a factory marker. Read every page of
            block 0, then sample the ends of each other block. */
-        if (!listed) {
+        bool target = w && index < w->count && w->address[index] == address;
+        if (target) ++index;
+        if (!listed && target && data_area && r->bitmap != NRIO_BITMAP_READ_ERROR) {
+            uint8_t first_flags[128];
+            unsigned repeated = 0;
+            for (unsigned pass = 0; pass < 2; ++pass) {
+                for (unsigned p = 0; p < erase_pages; ++p) {
+                    if (io->progress && !(p % 16) && !io->progress(io->context, block, r->total)) {
+                        r->cancelled = true;
+                        return true;
+                    }
+                    unsigned found = scan_page(io, first + p, true, true);
+                    if (!pass) first_flags[p] = found;
+                    else repeated |= first_flags[p] & found;
+                    flags |= found;
+                }
+            }
+            ++w->checked;
+            if (repeated) ++w->repeated;
+            if (w->result) w->result(io->context, address, repeated);
+        } else if (!listed) {
             if (block == 0) {
                 for (unsigned p = 0; p < erase_pages; ++p)
                     flags |= scan_page(io, first + p, false, true);
@@ -127,6 +203,9 @@ bool nrio_scan_nand_health(const struct nrio_health_io *io, uint32_t sectors,
             r->listed += (flags & NRIO_HEALTH_LISTED) != 0;
             r->spare += (flags & NRIO_HEALTH_SPARE) != 0;
             r->ecc += (flags & NRIO_HEALTH_ECC) != 0;
+            r->data_bit += (flags & NRIO_HEALTH_DATA_BIT) != 0;
+            r->tag_bit += (flags & NRIO_HEALTH_TAG_BIT) != 0;
+            r->uncorrectable += (flags & NRIO_HEALTH_UNCORRECTABLE) != 0;
             r->io += (flags & NRIO_HEALTH_IO) != 0;
             r->retried += (flags & NRIO_HEALTH_RETRIED) != 0;
             if (flags & ~NRIO_HEALTH_LISTED) {

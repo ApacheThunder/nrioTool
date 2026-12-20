@@ -182,10 +182,11 @@ static bool matches_asset(const char *path, unsigned asset)
     return nrio_asset_info(asset, &file.bytes, &file.crc) && nrio_file_matches(path, file);
 }
 
-static void add_rom(struct report_page *p, const char *name, const struct nrio_boot_rom *rom)
+static void add_rom(struct report_page *p, const char *name, const struct nrio_boot_rom *rom,
+                    const char *legacy)
 {
     line(p, "%s", name);
-    line(p, " %s", nrio_boot_kind_name(rom->kind));
+    line(p, " %s", legacy ? legacy : nrio_boot_kind_name(rom->kind));
     if (rom->address) line(p, " ROM %08lX size %lX", (unsigned long)rom->address, (unsigned long)rom->size);
     if (rom->arm7_address) line(p, " ARM7 %08lX", (unsigned long)rom->arm7_address);
     if (rom->handoff) line(p, " Handoff %08lX", (unsigned long)rom->handoff);
@@ -430,7 +431,9 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
         else if (capture == NRIO_UDISK_CAPTURE_FIRE16)
             line(boot, "Fire Link 16G map match.");
     }
-    add_rom(boot, "Primary 0x8000", &first);
+    const char *primary_label = nrio_legacy_xulu_label(read_sector, NULL, info->sectors, &first);
+    const char *secondary_label = nrio_legacy_xulu_label(read_sector, NULL, info->sectors, &second);
+    add_rom(boot, "Primary 0x8000", &first, primary_label);
     struct nrio_safe_mode_identity safe;
     if (nrio_safe_mode_identity(info->sectors, &first, &safe)) {
         line(boot, " Safe ARM9 CRC %08lX", (unsigned long)safe.arm9_crc);
@@ -446,7 +449,7 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
     else if (primary_occupies_secondary)
         line(boot, "0x40000 holds the primary ROM.");
     else
-        add_rom(boot, "Secondary 0x40000", &second);
+        add_rom(boot, "Secondary 0x40000", &second, secondary_label);
     enum nrio_udisk_layout udisk = primary_occupies_secondary ? NRIO_UDISK_LAYOUT_UNKNOWN :
         nrio_udisk_classify(read_sector, NULL, info->sectors);
     const char *version = udisk == NRIO_UDISK_LAYOUT_STOCK_145 ? "uDisk 1.45 recognized" :
@@ -466,7 +469,13 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
             line(boot, "%s archive match", secondary_archive ? "Secondary" : "Primary");
         }
     }
-    line(boot, "%s", version);
+    const char *legacy = secondary_label ? secondary_label : primary_label;
+    if (legacy && udisk == NRIO_UDISK_LAYOUT_UNKNOWN) {
+        version = legacy;
+        line(boot, "XuluMenu sample match only");
+    } else {
+        line(boot, "%s", version);
+    }
     static struct nrio_fireline_layout fireline;
     nrio_fireline_inspect(read_sector, NULL, info->sectors, &fireline);
     if (fireline.dumpable)
@@ -576,7 +585,7 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
     } else if (first.kind == NRIO_BOOT_DIRECT_DS) {
         line(summary, "Direct boot DS ROM found.");
         line(summary, "uDisk/FAT may be absent.");
-    } else if (first.kind != NRIO_BOOT_UDISK && first.kind != NRIO_BOOT_XULU && second.kind == NRIO_BOOT_ERASED) {
+    } else if (first.kind != NRIO_BOOT_UDISK && first.kind != NRIO_BOOT_XULU && !primary_label && second.kind == NRIO_BOOT_ERASED) {
         line(summary, "Secondary boot table is blank.");
         line(summary, "Safe mode may have no uDisk.");
     } else {

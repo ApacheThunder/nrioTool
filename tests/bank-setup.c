@@ -1,0 +1,312 @@
+// Disposable host cart. No device drivers or real mount points.
+#include "diagnostics/bank-setup.h"
+#include "common/assets/bundle-assets.h"
+#include "udisk/updater.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <zlib.h>
+
+#define DB "cart:/DSYSTEM/savetype.sdb"
+#define OLD "cart:/DSYSTEM/BANKOLD.BAK"
+#define NEW "cart:/DSYSTEM/BANKNEW.TMP"
+#define LAST "cart:/DSYSTEM/LASTSAVE.SDB"
+static uint8_t nand[SETUP_REGION], starter[BANK_BYTES], original[BANK_BYTES];
+static size_t size;
+static unsigned erases, programs, fail_at, corrupt_at, writes;
+static bool fail_publish;
+static unsigned unstable_page;
+static struct bank_device device;
+static struct bank_job job;
+static uint32_t allowed[2];
+static void put(const char *name, const void *buf, size_t n)
+{
+    FILE *f = fopen(name, "wb");
+    assert(f && fwrite(buf, 1, n, f) == n && !fclose(f));
+}
+static size_t read_file(const char *name, uint8_t *out, size_t max)
+{
+    FILE *f = fopen(name, "rb");
+    assert(f);
+    size_t n = fread(out, 1, max, f);
+    assert(fgetc(f) == EOF && !ferror(f) && !fclose(f));
+    return n;
+}
+static void expect(const char *name, const uint8_t *data, size_t n)
+{
+    static uint8_t check[BANK_BYTES];
+    assert(read_file(name, check, sizeof check) == n && !memcmp(data, check, n));
+}
+int __real_rename(const char *, const char *);
+int __wrap_rename(const char *a, const char *b)
+{
+    if (fail_publish && !strcmp(a, NEW))
+        return -1;
+    return __real_rename(a, b);
+}
+uint32_t nrio_update_crc32(uint32_t crc, const uint8_t *buf, size_t n)
+{
+    return UINT32_MAX ^ crc32(crc ^ UINT32_MAX, buf, n);
+}
+bool nrio_asset_info(unsigned id, size_t *n, uint32_t *crc)
+{
+    assert(id == NRIO_ASSET_SAVETYPE);
+    *n = size;
+    *crc = crc32(0, starter, size);
+    return true;
+}
+bool nrio_asset_expand(unsigned id, void *buf, size_t n)
+{
+    assert(id == NRIO_ASSET_SAVETYPE && n == size);
+    memcpy(buf, starter, size);
+    return true;
+}
+static uint8_t *page(uint32_t at)
+{
+    assert(at >= BANK_FIRST && at < BANK_LIMIT && !(at % BANK_PAGE));
+    return nand + (at - BANK_FIRST) / BANK_PAGE * SETUP_PAGE;
+}
+static bool read_raw(uint32_t at, uint8_t *data, uint8_t *spare)
+{
+    if (at == device.table) {
+        memset(data, 0, BANK_PAGE);
+        memset(spare, 0, 64);
+        spare[0] = 0x55;
+        spare[1] = 0xaa;
+        spare[11] = spare[15] = 0xab;
+        return true;
+    }
+    uint8_t *p = page(at);
+    memcpy(data, p, BANK_PAGE);
+    memcpy(spare, p + BANK_PAGE, 64);
+    if (at == unstable_page) {
+        data[0] ^= 1;
+        unstable_page = 0;
+    }
+    return true;
+}
+static bool authorize(uint32_t at)
+{
+    assert(at - allowed[0] < BANK_BYTES || at - allowed[1] < BANK_BYTES);
+    assert(!access(NEW, F_OK));
+    return ++writes != fail_at;
+}
+static bool erase(uint32_t at)
+{
+    assert(at % (device.pages * BANK_PAGE) == 0);
+    if (!authorize(at))
+        return false;
+    memset(page(at), 255, device.pages * SETUP_PAGE);
+    ++erases;
+    return true;
+}
+static bool program(uint32_t at, const uint8_t *buf, const uint8_t *spare)
+{
+    if (!authorize(at))
+        return false;
+    uint8_t *p = page(at);
+    for (unsigned i = 0; i < SETUP_PAGE; i++)
+        assert(p[i] == 255);
+    memcpy(p, buf, BANK_PAGE);
+    memcpy(p + BANK_PAGE, spare, 64);
+    ++programs;
+    if (programs == corrupt_at)
+        p[BANK_PAGE + 9] ^= 1;
+    return true;
+}
+static void fresh(unsigned pages, bool has_db)
+{
+    static int id;
+    char dir[40];
+    bank_job_free(&job);
+    sprintf(dir, "../case%03d", ++id);
+    assert(!mkdir(dir, 0700) && !chdir(dir));
+    assert(!mkdir("sd:", 0700) && !mkdir("cart:", 0700) && !mkdir("cart:/DSYSTEM", 0700));
+    assert(!symlink(getenv("MENU"), "cart:/DSYSTEM/XMENU.BAK"));
+    if (has_db)
+        put(DB, starter, size);
+    memset(nand, 255, sizeof nand);
+    device = (struct bank_device){pages,    pages << 17, (pages << 17) - 0x100000,
+                                  read_raw, erase,       program};
+    erases = programs = fail_at = corrupt_at = writes = 0;
+    fail_publish = false;
+}
+static void plan(void)
+{
+    assert(!bank_inspect(&device, &job, NULL));
+    assert(!writes);
+    memcpy(allowed, job.plan.pair.addr, sizeof allowed);
+    assert(bank_backup(&job));
+}
+static const char *inspect(void)
+{
+    bank_job_free(&job);
+    unsigned prior = writes;
+    const char *msg = bank_inspect(&device, &job, NULL);
+    assert(msg && prior == writes);
+    return msg;
+}
+int main(int argc, char **argv)
+{
+    assert(argc == 2 || argc == 4 || argc == 6);
+    size = read_file(argv[1], starter, sizeof starter);
+    assert(size == 9952);
+    assert(!mkdir("init", 0700) && !chdir("init"));
+    struct bank_pair p;
+    for (unsigned pages = 64; pages <= 128; pages *= 2) {
+        fresh(pages, true);
+        uint32_t rows[] = {0xfeefab01, 0x400000, 0xfeefab02, 0x440000, 0xfeefab01, 0x480000};
+        assert(bank_registration(&device, (uint8_t *)rows, 16, &p) == REGISTERED);
+        assert(bank_registration(&device, (uint8_t *)rows, 8, &p) == CONFLICT);
+        assert(bank_registration(&device, (uint8_t *)rows, 24, &p) == CONFLICT);
+        assert(bank_registration(&device, (uint8_t *)rows, 15, &p) == CONFLICT);
+        uint32_t bad[] = {0, 0x3c0000, 0x440001, 0x440000, 0x600000, 0xfffffffe};
+        for (unsigned i = 0; i < sizeof bad / sizeof *bad; i++) {
+            rows[1] = bad[i];
+            put(DB, rows, 16);
+            inspect();
+            assert(!writes);
+        }
+        for (unsigned exists = 0; exists <= 1; exists++) {
+            fresh(pages, exists);
+            nand[0] = 42;
+            nand[2 * SETUP_BANK + SETUP_PAGE - 1] = 0;
+            plan();
+            assert(allowed[0] == 0x440000 && allowed[1] == 0x4c0000);
+            const char *result = bank_install(&device, &job, NULL);
+            if (result)
+                fprintf(stderr, "setup error %s (%u %u)\n", result, erases, programs);
+            assert(!result);
+            assert(erases == 6 * 128 / pages && programs == 768);
+            assert(nand[0] == 42 && nand[2 * SETUP_BANK + SETUP_PAGE - 1] == 0);
+            if (exists)
+                expect(OLD, starter, size);
+            else
+                assert(access(OLD, F_OK));
+            expect(DB, job.db, size + 16);
+            assert(!memcmp(job.db, starter, size));
+            assert(strstr(inspect(), "ECC verified"));
+            assert(!memcmp(job.plan.pair.addr, allowed, sizeof allowed));
+            assert(bank_install(&device, &job, NULL) && programs == 768);
+            page(allowed[0])[BANK_PAGE + 8] ^= 1;
+            assert(strstr(inspect(), "needs review"));
+            assert(programs == 768);
+        }
+        printf("PASS %u pages: existing, conflicts, starter, nonadjacent empty pair, ECC, repeat\n",
+               pages);
+    }
+    fresh(128, true);
+    put(LAST, "pending", 7);
+    inspect();
+    fresh(128, true);
+    put(NEW, "prior", 5);
+    inspect();
+    fresh(128, true);
+    put("cart:/DSYSTEM/SYSTEM.SDB", "stale", 5);
+    inspect();
+    fresh(128, true);
+    memset(nand, 0, sizeof nand);
+    inspect();
+    fresh(128, true);
+    device.table = 0x500000;
+    inspect();
+    fresh(128, true);
+    plan();
+    put(DB, "different", 9);
+    assert(bank_install(&device, &job, NULL) && !writes);
+    fresh(128, true);
+    plan();
+    put(LAST, "pending", 7);
+    assert(bank_install(&device, &job, NULL) && !writes);
+    fresh(128, true);
+    plan();
+    nand[0] = 0;
+    assert(bank_install(&device, &job, NULL) && !writes);
+    fresh(128, true);
+    plan();
+    put("sd:/BANK000/WINDOW.BIN", "bad", 3);
+    assert(bank_install(&device, &job, NULL) && !writes);
+    fresh(128, true);
+    plan();
+    fail_publish = true;
+    assert(bank_install(&device, &job, NULL));
+    expect(DB, starter, size);
+    inspect();
+    fresh(128, true);
+    plan();
+    corrupt_at = 730;
+    assert(bank_install(&device, &job, NULL));
+    expect(DB, starter, size);
+    inspect();
+    for (unsigned i = 1; i <= 774; i += (i < 768 ? 37 : 1)) {
+        fresh(128, true);
+        plan();
+        fail_at = i;
+        assert(bank_install(&device, &job, NULL));
+        assert(writes == i);
+        expect(DB, starter, size);
+        inspect();
+    }
+    puts("PASS changed media, journal, backup mismatch, failed publication and injected NAND "
+         "faults");
+    fresh(128, true);
+    unstable_page = BANK_FIRST + BANK_PAGE;
+    assert(strstr(inspect(), "mismatch"));
+    fresh(128, true);
+    plan();
+    assert(!remove("sd:/BANK000/PLAN.BIN"));
+    assert(bank_install(&device, &job, NULL) && !writes);
+    fresh(128, true);
+    plan();
+    assert(!bank_install(&device, &job, NULL));
+    assert(!unlink(OLD));
+    put(DB, starter, size);
+    assert(strstr(inspect(), "No safe pair"));
+    puts("PASS unstable window, missing receipt, stranded initialized banks");
+    if (argc >= 4) {
+        fresh(128, true);
+        assert(read_file(argv[2], nand, sizeof nand) == sizeof nand);
+        inspect();
+        assert(!writes);
+        size_t n = read_file(argv[3], original, sizeof original);
+        assert(bank_registration(&device, original, n, &p) == REGISTERED);
+        assert(p.addr[0] == 0x400000 && p.addr[1] == 0x440000);
+        put(DB, original, n);
+        inspect();
+        expect(DB, original, n);
+        puts("PASS captured original window refused, physical pair registration recognized");
+    }
+    if (argc == 6) {
+        // SNAP captures omit spare. Rebuild it with the independent updater encoder.
+        uint8_t *half = malloc(BANK_BYTES);
+        assert(half);
+        for (unsigned b = 0; b < 2; b++) {
+            assert(read_file(argv[4 + b], half, BANK_BYTES) == BANK_BYTES);
+            for (unsigned i = 0; i < 128; i++) {
+                uint8_t *at = page(p.addr[b] + i * BANK_PAGE), *spare = at + BANK_PAGE;
+                memcpy(at, half + i * BANK_PAGE, BANK_PAGE);
+                memset(spare, 255, 64);
+                spare[0] = spare[2] = 0x55;
+                spare[1] = spare[3] = 0xaa;
+                spare[7] = spare[11] = spare[15] = 0;
+                for (unsigned j = 0; j < 4; j++, spare += 16) {
+                    udisk_payload_ecc(at + 512 * j, spare + 8);
+                    memcpy(spare + 4, spare + 8, 3);
+                    memcpy(spare + 12, spare + 8, 3);
+                }
+            }
+        }
+        free(half);
+        assert(strstr(inspect(), "ECC verified"));
+        memset(page(p.addr[1]), 255, SETUP_BANK);
+        put(LAST, "pending", 7);
+        assert(strstr(inspect(), "One bank erased"));
+        expect(LAST, (const uint8_t *)"pending", 7);
+        assert(!writes);
+        puts("PASS captured data with reconstructed ECC and pending erased window preserved");
+    }
+    bank_job_free(&job);
+}

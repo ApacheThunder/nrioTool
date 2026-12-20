@@ -6,6 +6,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include "save-snapshot.h"
+#include "bank-setup.h"
 #include "cart/slot1-watch.h"
 #include "udisk/menu/udisk-setup.h"
 #include "ui/ui.h"
@@ -13,7 +14,7 @@
 #include "../../nrio-driver/ftl/state.h"
 #include "../../nrio-driver/nand/page.h"
 
-static bool read_page(uint32_t address, uint8_t *data, uint8_t *spare)
+bool nrio_bank_page(uint32_t address, uint8_t *data, uint8_t *spare)
 {
     if (!nrio_slot1_allowed() || nrio_bus_fault)
         return false;
@@ -243,7 +244,7 @@ void nrio_snapshot_menu(void)
         struct bank_device dev = {.pages = nrio_pages_per_block,
                                   .data_base = nrio_nand_data_base,
                                   .table = nrio_block_table_address,
-                                  .read = read_page};
+                                  .read = nrio_bank_page};
         struct snapshot_result result = {0};
         bool ok = nrio_slot1_allowed() && nrio_snapshot(&result, &dev, selected ? path : NULL);
         nrioTool_unmount_setup_cart();

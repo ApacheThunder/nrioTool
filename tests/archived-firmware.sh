@@ -5,7 +5,7 @@ if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
     echo "Usage: $0 /path/to/fire-card-archive [increased-limit.nds]" >&2
     exit 2
 fi
-archive=$(cd "$1" && pwd)
+if [ "$1" != --legacy ]; then archive=$(cd "$1" && pwd); fi
 modified=${2:-}
 case "$modified" in ""|/*) ;; *) modified="$PWD/$modified" ;; esac
 cd "$(dirname "$0")/.."
@@ -18,6 +18,12 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
     -Wl,--gc-sections -o "$tmp/check"
 
 "$tmp/check" identity
+if [ "$1" = --legacy ]; then
+    while IFS='|' read -r label file; do
+        "$tmp/check" legacy "$file" "$label"
+    done < "$modified"
+    exit 0
+fi
 
 firmware() {
     bsdtar -xOf "$archive/$1" "$2" > "$tmp/firmware.nds"

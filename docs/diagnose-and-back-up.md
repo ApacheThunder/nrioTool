@@ -140,6 +140,19 @@ known ARM7 variant byte for byte. An alternate known variant is a
 conflict, not an instruction to overwrite it. A preview never stages a
 write or touches spare page 0.
 
+## Identify older XuluMenu firmware
+
+**Check Cart** can label 11 older compact XuluMenu builds on the primary
+or secondary boot map. For example, **XuluMenu Autoboot Compact** identifies
+the hidden launcher independently of the current `xmenu.dat` file. Use
+**D-pad Left/Right** to find the **Boot tables** page.
+
+The diagnostic compares the declared size and two stable samples, the first
+16 KiB and the first mapped ARM7 sector. **XuluMenu sample match only**
+means the full payload has not been verified. This label does not enable
+any firmware upgrade, restore or format operation. An unrecognized build
+alone is no reason to reflash a working cart.
+
 ## Check a ROM file before launching elsewhere
 
 Select a `.nds` file in **File Browser**, then **X → Check ROM launch**.
@@ -153,6 +166,45 @@ compatibility guarantee, or a launcher.
 ## Check NAND health
 
 Press **Y** in Check Cart when the scan is available. It does not erase or program NAND. On independent storage it can save `NAND-HEALTH.TXT`. Marked blocks or repeat read errors help narrow down the issue. A clean read-only scan does not prove that a block will accept writes, and the scan does not remap anything.
+
+### Compare repeated reads
+
+Use one cart per set of reports. A NAND ID identifies a chip model, so
+two cards of the same size can share an ID. Keep their logs separate.
+The default scan samples the first and last pages of each data block.
+A clean sample can miss an issue in the middle.
+
+On a computer, run the following with copies of that cart's health log,
+optional paired game reports and B7 caches.
+
+```sh
+python3 tools/nand_history.py NAND-HEALTH.TXT PAIR*/REPORT.TXT _xulub7/*.B74 --watch NAND-WATCH.TXT
+```
+
+Omit missing inputs. Omit `--watch NAND-WATCH.TXT` to print results only.
+The new file lists up to 32 data blocks. Select fewer caches if necessary.
+Cache addresses may have moved. Split mappings, missing observations and
+duplicate game reports do not count as evidence of a damaged block.
+
+Put the watch file beside `NAND-HEALTH.TXT` in `nrioFiles`. Run **Check Cart**
+and press **Y**, then **A**. The scan reads each eligible watched block twice.
+**Watch** counts completed blocks and **Repeat** counts those with the same
+flag on the same page on both passes. A bitmap-listed block or an unreadable
+bitmap can prevent a targeted read. **B** stops the scan. The SD log records
+each completed watch result. A repeated ECC mismatch alone does not prove
+permanent damage. Removing the watch file restores the usual sampling scope.
+
+The results count blocks. **Correctable** means a proposed data-bit
+correction in RAM reproduced the stored ECC. **ECC bit** means the codes
+differed by a single bit. **Uncorrectable** means the mismatch did not
+pass either check. One block can have multiple kinds of error. A successful
+NAND read alone does not establish correct data. The scan never writes
+corrections to NAND.
+
+Wait for **Report saved** on the results screen before powering off if
+you need the log. The report closes before this message appears.
+
+### Address probe
 
 **SELECT** opens the read-only address probe. Select the NAND's main page
 size, then press **A** for the 4 GiB probe or **X** to compare raw reads
@@ -218,3 +270,37 @@ descriptor copies has a different PID, the report prints both IDs.
 A validated DS-style ROM at or above NAND `0x80000` follows the existing
 **Dump bootleg SRL** path instead of being labeled uDisk from its
 address alone. The dumper still validates the full declared block map.
+
+## Review B7 files
+
+On DSi with an SD card, open **Utility Menu → Review B7 files**. The
+initial scan mounts the N-Card read-only. Press **B** to stop or exit.
+Use **D-pad Up/Down** to review each entry and **D-pad Left/Right** to
+page through long paths. The preview counts file entries, so one game
+can have both a FIX and an FX2 entry.
+
+- **Repair beside game** means the same folder contains a matching ROM
+  stem. Keep both files, even if a matching B7 cache is missing.
+- **No sibling game** identifies a possible orphan. A moved or renamed
+  game may still need the repair. This screen never removes repairs.
+- **FX2 without FIX** and unknown formats stay untouched.
+- **Matching game** means a header fingerprint, length and first FAT
+  cluster matched. XuluMenu still checks the chain, repair pool and
+  metadata at launch. This preview cannot certify that a cache will hit.
+- **ROM size or cluster changed** means every header match differs on at
+  least one of those fields. **Game missing from cart** applies only to
+  cart caches on a nonempty library. An unmatched SD record may belong
+  to a different cartridge and is left alone.
+
+Only recognized, checksum-valid `.B74` files under `DSYSTEM` on the
+cart and `_xulub7` on SD can be parked. Older `.B7C` files are ignored.
+Press **X** on a stale entry to review the rename, then **B** to cancel
+or a fresh **A** to confirm. The program scans again, checks that the
+entry is unchanged, and requires an idle save journal for cart writes.
+An incomplete scan blocks the operation. Limits are 512 ROMs, 512 review
+entries, 16 nested folder levels and a 512-byte path buffer.
+
+Parking changes one extension to `.B7K` in the same folder and checks
+its contents. No space is reclaimed. A later launch can recreate the
+cache. To undo, use the file browser to rename the backup to `.B74`
+only if the original name is free. Never overwrite a newer cache.

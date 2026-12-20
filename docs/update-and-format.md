@@ -7,13 +7,67 @@ any files you want to keep to separate storage. Hidden uDisk or XuluMenu
 firmware and the `xmenu.dat` menu file are different things. If the
 firmware works and only the files are missing, skip the firmware install.
 
-Before installing, check **Utility Menu → XuluMenu status**. Preserve
-unrelated launchers before moving them. If progress is missing, follow
-the [save snapshot guide](../XuluMenu/docs/save-recovery.md) first.
+## First XuluMenu setup
 
-For XuluMenu, choose **Utility Menu → Install XuluMenu (file)** in DSi
-mode. It updates `xmenu.dat` and keeps the stock resources in
-`DSYSTEM/XMENU.BAK`. Leave working uDisk firmware in place.
+Use this checklist on a working N-Card. If recent progress is missing,
+start with [save recovery](../XuluMenu/docs/save-recovery.md) before
+booting the cart again.
+
+1. **Preserve the cart.** Launch `nrioTool.nds` from the DSi SD in DSi
+   mode. Run **Utility Menu → Check Cart**. Stop on an unsupported layout
+   or read errors. [Back up block 0](diagnose-and-back-up.md#make-a-recovery-backup)
+   and copy the files and saves you want to keep off the cart separately.
+2. **Check the starting state.** In **Utility Menu → Run checks (read only)**,
+   note the boot files and save state. A first install may have no
+   backups or registered banks. Resolve a pending save, unreadable journal
+   or backup mismatch before proceeding. If the cart already matches the
+   verified bundle, skip installation.
+3. **Install once.** Keep power connected. Choose **Utility Menu →
+   Install XuluMenu (file)**. This starts immediately. Wait for the
+   verified result. If the tool reports an override, preserve that file and
+   [review the boot order](#boot-a-launcher-automatically) before moving it.
+4. **Verify the result.** Run the read-only checks again. Look for
+   **Matches bundle**, both backups verified and zero failed reads.
+   A different stock revision can require manual review. Keep both backup
+   copies if verification fails. The reports on SD are numbered from
+   `QA000.TXT`. The stock restore review is informational.
+5. **Test a cold boot.** Power off fully and start the N-Card normally.
+   Confirm XuluMenu opens without launching nrioTool. If another program
+   opens, compare the first file for your firmware with `xmenu.dat` and
+   check Auto XMenu on replacement firmware. Leave working uDisk in place.
+
+## Restore stock XMenu
+
+Use **Utility Menu → Restore stock XMenu (file)** to return the N-Card's
+root `xmenu.dat` to stock. This leaves the hidden uDisk, settings, save
+files and boot overrides in place. If you have pending progress, complete
+writeback in your working XuluMenu first. Never clear a pending journal
+to get past a warning.
+
+1. Review the source, build IDs, SD rollback name and boot order. Only
+   a recognized XuluMenu installation can be replaced. The tool checks
+   `cart:/DSYSTEM/XMENU.BAK` first, then `sd:/nrioFiles/XMENU.BAK` if the
+   cart backup is absent. Every available copy must match the full size
+   and CRC32 of the supported stock image. Custom builds can pass the
+   three-resource check and still fail this stricter check.
+2. Press **B** to cancel without writing. To proceed, keep power connected,
+   release the selection button and press **A** again. The tool verifies
+   a copy of the installed XuluMenu at `sd:/nrioFiles/XXXXXXXX.XUL`,
+   where XXXXXXXX is its CRC32. It never overwrites a conflicting file.
+3. Wait for **Stock XMenu restored. Verified.** The tool reopens the cart
+   and checks the new root menu, stock source and rollback copies before
+   removing the temporary `XULU.RBK`. Repeating the action with stock
+   already installed makes no changes. Earlier boot overrides may still
+   take priority. Use **XuluMenu status** to check the route.
+
+If interrupted, keep the SD rollback and the cart's `STOCK.NEW`,
+`STOCK.TMP`, `XULU.RBK` and `xmenu.dat` if present. Reopen the restore
+action from SD. It can resume a missing root menu when both staged files
+and the SD rollback verify. Stop on any conflict and preserve all copies.
+A failed swap attempts to reinstate the verified XuluMenu file.
+
+Use **Install XuluMenu (file)** to return to the bundled menu. Keep the
+SD rollback if you need the exact previous version instead.
 
 ## Update or repair hidden firmware
 

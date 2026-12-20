@@ -1,0 +1,256 @@
+#include "bank-setup.h"
+#include "common/assets/bundle-assets.h"
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+uint32_t nrio_update_crc32(uint32_t, const uint8_t *, size_t);
+
+#define DIR_CART "cart:/DSYSTEM/"
+#define DB DIR_CART "savetype.sdb"
+#define NEW DIR_CART "BANKNEW.TMP"
+#define OLD DIR_CART "BANKOLD.BAK"
+#define JOURNAL DIR_CART "LASTSAVE.SDB"
+#define OVERLAY DIR_CART "SYSTEM.SDB"
+
+// 0 is reserved for confirmed absence. Treat directories and I/O errors as conflicts.
+static int info(const char *name, size_t *n)
+{
+    struct stat st;
+    if (stat(name, &st))
+        return errno == ENOENT ? 0 : -1;
+    if (!S_ISREG(st.st_mode) || st.st_size < 0)
+        return -1;
+    if (n)
+        *n = st.st_size;
+    return 1;
+}
+
+static bool same(const char *path, const void *bytes, size_t n)
+{
+    static uint8_t buf[4096];
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return false;
+    const uint8_t *p = bytes;
+    bool ok = true;
+    while (ok && n) {
+        size_t take = n < sizeof buf ? n : sizeof buf;
+        ok = fread(buf, 1, take, f) == take && !memcmp(buf, p, take);
+        p += take;
+        n -= take;
+    }
+    ok = ok && fgetc(f) == EOF && !ferror(f);
+    return !fclose(f) && ok;
+}
+
+#ifndef NRIO_BANK_INSPECT_ONLY
+static bool write_new(const char *path, const void *data, size_t n)
+{
+    if (info(path, NULL) != 0)
+        return false;
+    FILE *f = fopen(path, "wb");
+    if (!f)
+        return false;
+    bool ok = fwrite(data, 1, n, f) == n && !fflush(f) && !fsync(fileno(f));
+    return !fclose(f) && ok && same(path, data, n);
+}
+
+#endif
+
+static bool idle(void)
+{
+    static const uint8_t zeros[512];
+    const char *side[] = {JOURNAL ".xulu-old",
+                          JOURNAL ".xulu-new",
+                          OVERLAY,
+                          OVERLAY ".xulu-old",
+                          OVERLAY ".xulu-new",
+                          DIR_CART "X4NEW20.TMP",
+                          DIR_CART "X4OLD20.BAK",
+                          OLD};
+    for (unsigned i = 0; i < sizeof side / sizeof *side; i++)
+        if (info(side[i], NULL) != 0)
+            return false;
+    size_t n = 0;
+    int have = info(JOURNAL, &n);
+    return !have || (have == 1 && (n == 0 || n == 512) && same(JOURNAL, zeros, n));
+}
+
+static bool original(const struct bank_job *j)
+{
+    return j->starter ? info(DB, NULL) == 0 : same(DB, j->db, j->bytes);
+}
+
+static bool pattern(uint8_t *out)
+{
+    const char *path =
+        info(DIR_CART "XMENU.BAK", NULL) == 0 ? "cart:/xmenu.dat" : DIR_CART "XMENU.BAK";
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return false;
+    bool ok =
+        !fseek(f, 0x8ab3c, SEEK_SET) && fread(out, 1, BANK_BYTES, f) == BANK_BYTES && !ferror(f);
+    return !fclose(f) && ok &&
+           (nrio_update_crc32(UINT32_MAX, out, BANK_BYTES) ^ UINT32_MAX) == 0x34f51407u;
+}
+
+void bank_job_free(struct bank_job *j)
+{
+    free(j->db);
+    free(j->image);
+    free(j->pattern);
+    free(j->work);
+    *j = (struct bank_job){0};
+}
+
+// A NULL result is the only state in which setup can be offered.
+const char *bank_inspect(const struct bank_device *d, struct bank_job *j, bank_progress_fn progress)
+{
+    *j = (struct bank_job){0};
+    if (!bank_geometry_ok(d))
+        return "Unsupported NAND layout.";
+    struct stat st;
+    if (stat("cart:/DSYSTEM", &st) || !S_ISDIR(st.st_mode))
+        return "Install menu files first.";
+    int have = info(DB, &j->bytes);
+    if (have < 0)
+        return "Cannot read SAVETYPE.SDB.";
+    j->starter = !have;
+    uint32_t crc = 0;
+    if (j->starter && !nrio_asset_info(NRIO_ASSET_SAVETYPE, &j->bytes, &crc))
+        return "No starter database.";
+    if (!j->bytes || j->bytes % 8 || j->bytes > BANK_BYTES)
+        return "Invalid database size.";
+    j->db = malloc(j->bytes + 16);
+    j->work = malloc(BANK_SAVE_BYTES);
+    if (!j->db || !j->work)
+        return "Insufficient memory.";
+    if (j->starter) {
+        if (!nrio_asset_expand(NRIO_ASSET_SAVETYPE, j->db, j->bytes))
+            return "Starter database failed.";
+    } else {
+        FILE *f = fopen(DB, "rb");
+        if (!f)
+            return "Database open failed.";
+        bool ok = fread(j->db, 1, j->bytes, f) == j->bytes && !ferror(f);
+        if (fclose(f) || !ok || !original(j))
+            return "Unstable database.";
+    }
+    struct bank_pair p;
+    enum registration reg = bank_registration(d, j->db, j->bytes, &p);
+    if (reg == CONFLICT)
+        return "Bank records conflict.\nKeep database and saves.";
+    if (reg == REGISTERED) {
+        j->plan.pair = p;
+        if (!bank_pair_check(d, &p, j->states, j->work) || !original(j))
+            return "Registered pair needs review.\nDo not reallocate.";
+        if (info(NEW, NULL) != 0)
+            return "Registered. Staging file found.";
+        if (j->states[0] == BANK_ERASED || j->states[1] == BANK_ERASED)
+            return "Registered. One bank erased.\nPreserve SRAM and journal.";
+        return "Registered. Both reads match.\nBank ECC verified.";
+    }
+    if (info(NEW, NULL) != 0 || info(OLD, NULL) != 0)
+        return "Prior setup files found.";
+    if (!idle())
+        return "Check pending save or overlay.";
+    if (j->bytes > SETUP_DB_MAX)
+        return "Database is full.";
+    // Do not append to a damaged table masquerading as ordinary game rows.
+    for (size_t k = 0; k < j->bytes; k += 8) {
+        uint32_t row[2];
+        memcpy(row, j->db + k, 8);
+        if (!row[0] || row[0] == UINT32_MAX || row[1] > 4 || (row[0] >> 16) == 0xfeef)
+            return "Unknown database records.";
+    }
+    j->image = malloc(SETUP_REGION);
+    j->pattern = malloc(BANK_BYTES);
+    if (!j->image || !j->pattern)
+        return "Insufficient memory.";
+    if (!pattern(j->pattern))
+        return "Check stock XMENU.BAK.";
+    if (!bank_capture_region(d, j->image, false, progress) ||
+        !bank_capture_region(d, j->image, true, progress))
+        return "NAND or FTL read mismatch.";
+    if (!bank_plan_empty(d, j->image, &j->plan))
+        return "No safe pair. Data preserved.";
+    return NULL;
+}
+
+#ifndef NRIO_BANK_INSPECT_ONLY
+static bool backup_files(struct bank_job *j, bool create)
+{
+    char file[64];
+    if (!j->backup[0])
+        return false;
+    snprintf(file, sizeof file, "%s/WINDOW.BIN", j->backup);
+    if (create ? !write_new(file, j->image, SETUP_REGION) : !same(file, j->image, SETUP_REGION))
+        return false;
+    snprintf(file, sizeof file, "%s/%s", j->backup, j->starter ? "STARTER.SDB" : "ORIGINAL.SDB");
+    if (create ? !write_new(file, j->db, j->bytes) : !same(file, j->db, j->bytes))
+        return false;
+    snprintf(file, sizeof file, "%s/PLAN.BIN", j->backup);
+    return create ? write_new(file, &j->plan, sizeof j->plan)
+                  : same(file, &j->plan, sizeof j->plan);
+}
+
+bool bank_backup(struct bank_job *j)
+{
+    for (unsigned i = 0; i < 1000; i++) {
+        snprintf(j->backup, sizeof j->backup, "sd:/BANK%03u", i);
+        if (!mkdir(j->backup, 0777))
+            return backup_files(j, true);
+        if (errno != EEXIST)
+            break;
+    }
+    j->backup[0] = 0;
+    return false;
+}
+
+const char *bank_install(const struct bank_device *d, struct bank_job *j, bank_progress_fn progress)
+{
+    struct bank_plan plan;
+    struct bank_pair pair;
+    if (!j->db || !j->image || !j->pattern || !j->work || j->bytes > SETUP_DB_MAX ||
+        bank_registration(d, j->db, j->bytes, &pair) != UNREGISTERED ||
+        !bank_plan_empty(d, j->image, &plan) || memcmp(&plan, &j->plan, sizeof plan) ||
+        !backup_files(j, false) || !idle() || info(NEW, NULL) != 0 || !original(j) ||
+        !pattern(j->pattern) || !bank_capture_region(d, j->image, true, progress))
+        return "Preflight changed. Stopped.";
+    uint32_t rows[] = {0xfeefab01u, plan.pair.addr[0], 0xfeefab02u, plan.pair.addr[1]};
+    memcpy(j->db + j->bytes, rows, sizeof rows);
+    // The staged file also keeps an interrupted qualification from being
+    // mistaken for a fresh setup on the following boot.
+    if (!write_new(NEW, j->db, j->bytes + 16) || !original(j) || !idle() ||
+        !bank_capture_region(d, j->image, true, progress))
+        return "Stage failed. Keep backup.";
+    if (!bank_qualify_empty(d, &plan, j->pattern, j->work, progress))
+        return "Bank test failed.\nKeep BANKNEW.TMP and SD copy.";
+    // Verify the entire reserved window, including the six areas that
+    // must have stayed unchanged. Only the new pair may differ.
+    if (!bank_verify_region(d, &plan, j->image, progress))
+        return "Window verify failed.";
+    if (!idle() || !original(j) || !same(NEW, j->db, j->bytes + 16))
+        return "Database changed. Stopped.";
+    if (progress)
+        progress("Registering pair", 2);
+    if (!j->starter && rename(DB, OLD))
+        return "Cannot preserve database.";
+    if (rename(NEW, DB)) {
+        if (!j->starter && !info(DB, NULL))
+            (void)rename(OLD, DB);
+        return "Publish failed. Keep backup.";
+    }
+    if (!same(DB, j->db, j->bytes + 16) || (!j->starter && !same(OLD, j->db, j->bytes)) ||
+        !bank_lookup(d, &pair) || memcmp(&pair, &plan.pair, sizeof pair) ||
+        !bank_pair_check(d, &pair, j->states, j->work) || j->states[0] != BANK_DATA ||
+        j->states[1] != BANK_DATA)
+        return "Post-check failed. Keep backup.";
+    return NULL;
+}
+
+#endif

@@ -36,11 +36,38 @@ def hook(u, pc, size, data):
         return
     events.append(name)
     result = stubs[name]
-    if name == "fopen":
+    if name == "_ZnwjRKSt9nothrow_t":
+        result=0x02a00000+events.count(name)*0x10000
+    elif name == "_ZN8b7review6Review4scanEPFbvE":
+        start=u.reg_read(UC_ARM_REG_R0)
+        u.mem_write(STOP+256,review_path+b"\0")
+        u.mem_write(start,struct.pack("<4I",STOP+256,64,0,review_state))
+        u.mem_write(start+512*32,struct.pack("<II",1,2))
+    elif name == "open":
+        assert "nrioTool_unmount_setup_cart" in events
+        assert string(u.reg_read(UC_ARM_REG_R0)) == b"sd:/QA%03d.TXT" % (events.count("open")-1)
+        assert u.reg_read(UC_ARM_REG_R1) == 0xa01  # newlib WRONLY | CREAT | EXCL
+        if mode=="exists" and events.count("open")==1:
+            u.mem_write(STOP+4,struct.pack("<I",17))
+            result=0xffffffff
+    elif name == "write":
+        result=u.reg_read(UC_ARM_REG_R2)
+        data=bytes(u.mem_read(u.reg_read(UC_ARM_REG_R1), result))
+        assert data.startswith(b"N-Card checks") and b"Stock restore review" in data
+        if mode=="short":
+            result-=1
+    elif name == "nrio_file_matches" and "write" in events:
+        assert mode!="short"
+        size=u.reg_read(UC_ARM_REG_R1)
+        report=bytes(u.mem_read(sym["_ZZ13RunCartChecksvE6report"], size))
+        assert zlib.crc32(report)==u.reg_read(UC_ARM_REG_R2)
+    elif name == "fopen":
         assert string(u.reg_read(UC_ARM_REG_R1)) == b"rb"
     elif name == "printf" and "nrio_asset_expand" not in stubs:
         if string(u.reg_read(UC_ARM_REG_R2)) == b"Auto XMenu":
             rows.append(string(u.reg_read(UC_ARM_REG_R3)))
+    elif name == "keysHeld" and "held" in globals():
+        result = held.pop(0)
     elif name == "keysDown":
         result = keys.pop(0)
     u.reg_write(UC_ARM_REG_R0, result)
@@ -100,3 +127,87 @@ for bundle, mounted in ((0,1),(1,0),(1,1)):
     assert events.count("nrioTool_mount_report_cart") == bundle
     assert events.count("nrioTool_unmount_setup_cart") == bundle*mounted
 print("PASS linked status menu, bundle failure, mount failure and read-only close")
+
+# The registered/blocked path must never ask for a writable mount.
+stubs.update(bank_inspect=STOP+4, bank_job_free=0)
+for mounted in (0, 1):
+    stubs["nrioTool_mount_report_cart"] = mounted
+    events.clear()
+    keys[:] = [2]
+    cpu.reg_write(UC_ARM_REG_SP, STOP-512)
+    cpu.reg_write(UC_ARM_REG_LR, STOP | 1)
+    cpu.emu_start(sym["nrio_bank_menu"] | 1, STOP, count=50000)
+    assert cpu.reg_read(UC_ARM_REG_PC) == STOP and not keys
+    assert events.count("nrioTool_mount_report_cart") == 1
+    assert events.count("bank_inspect") == events.count("nrioTool_unmount_setup_cart") == mounted
+    assert "nrioTool_mount_setup_cart" not in events
+    assert events.count("bank_job_free")==1
+print("PASS linked 4 Mbit bank check, read-only mount, failure and close")
+
+# Run the linked stock restore controls. The filesystem swap is separately
+# fault-tested with real files in file-menu.cpp.
+review = "_ZN8filemenu13reviewRestoreERNS_11RestorePlanE"
+restore = "_ZN8filemenu12restoreStockERKNS_11RestorePlanE"
+stubs.update({review:0, restore:0, "keysHeld":0, "unlink":0})
+for button in (2, 3, 1):
+    events.clear()
+    held = [1, 1, 0]
+    keys[:] = [button, 2] if button == 1 else [button]
+    cpu.reg_write(UC_ARM_REG_SP, STOP-512)
+    cpu.reg_write(UC_ARM_REG_LR, STOP | 1)
+    cpu.emu_start(sym["_Z16RestoreStockMenuv"] | 1, STOP, count=50000)
+    assert cpu.reg_read(UC_ARM_REG_PC) == STOP and not keys and not held
+    assert events.count("nrioTool_mount_report_cart")==1
+    assert events.count(review)==1
+    assert events.count("nrioTool_mount_setup_cart")== (2 if button==1 else 0)
+    assert events.count(restore)==events.count("unlink")==int(button==1)
+    assert events.count("nrioTool_unmount_setup_cart")== (3 if button==1 else 1)
+print("PASS restore review, held A, cancel, A+B, confirmation and remount")
+
+# One read-only session. Keep the real report formatter and CRC implementation.
+import zlib
+stubs.update(open=3, write=0, close=0, nrio_asset_info=0)
+for mounted, mode in [(0,"none"), (1,"ok"), (1,"short"), (1,"exists")]:
+    events.clear()
+    keys[:] = [2]
+    stubs["nrioTool_mount_report_cart"] = mounted
+    cpu.mem_write(sym["nrio_reads"], bytes(range(20)))
+    cpu.mem_write(sym["nrio_browser_ecc"], b"\0")
+    cpu.reg_write(UC_ARM_REG_SP, STOP-512)
+    cpu.reg_write(UC_ARM_REG_LR, STOP|1)
+    cpu.emu_start(sym["_Z13RunCartChecksv"]|1, STOP, count=500000)
+    assert cpu.reg_read(UC_ARM_REG_PC)==STOP and not keys, events
+    assert cpu.mem_read(sym["nrio_reads"],20)==bytes(range(20))
+    assert cpu.mem_read(sym["nrio_browser_ecc"],1)==b"\0"
+    assert events.count("nrioTool_mount_report_cart")==1
+    assert events.count("nrioTool_unmount_setup_cart")==events.count("bank_inspect")==mounted
+    assert events.count(review)==events.count("bank_job_free")==mounted
+    assert events.count("open")==mounted+int(mode=="exists")
+    assert events.count("write")==events.count("close")==mounted
+    assert all(x not in events for x in ("nrioTool_mount_setup_cart",restore,"unlink"))
+print("PASS batch report, read-only mount, existing report, short write and stats isolation")
+
+# Exercise the compiled controls separately from the real FAT fixture.
+scan="_ZN8b7review6Review4scanEPFbvE"
+park="_ZN8b7review6Review4parkERKNS_5EntryE"
+idle="_ZN8filemenu8saveIdleEv"
+stubs.update({scan:1,park:1,"_ZnwjRKSt9nothrow_t":0,"_ZdlPvj":0,"free":0,
+              "_ZL6b7Pollv":1,"nrioTool_mount_report_cart":1,"nrioTool_mount_setup_cart":1})
+for review_path in (b"cart:/DSYSTEM/12345678.B74",b"sd:/_xulub7/12345678.B74"):
+    card=review_path.startswith(b"cart:")
+    for review_state,presses,allow in [(0,[1024,2],1),(4,[1024,2],1),(6,[2],1),
+            (6,[1024,2,2],1),(6,[1024,3,2],1),(6,[1024,1,2],0),(6,[1024,1,2],1)]:
+        events.clear()
+        stubs[idle]=allow
+        keys[:]=presses
+        held=[1024,0,1,0,0,0,0]
+        cpu.reg_write(UC_ARM_REG_SP,STOP-512)
+        cpu.reg_write(UC_ARM_REG_LR,STOP|1)
+        cpu.emu_start(sym["_Z8ReviewB7v"]|1,STOP,count=500000)
+        confirmed=1 in presses
+        assert cpu.reg_read(UC_ARM_REG_PC)==STOP and not keys,events
+        assert events.count(scan)==events.count('nrioTool_unmount_setup_cart')==1+confirmed
+        assert events.count('nrioTool_mount_setup_cart')==int(card and confirmed)
+        assert events.count(park)==int(confirmed and (allow or not card))
+        assert "unlink" not in events
+print("PASS B7 preview, held buttons, cancellation, cart save guard and SD-only rename routing")

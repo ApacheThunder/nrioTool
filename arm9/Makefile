@@ -127,6 +127,14 @@ $(ARM9ELF) : $(OFILES) ../nrio-driver/tcm-check.ld
 	@$(LD)  $(LDFLAGS) -Wl,-T,../nrio-driver/tcm-check.ld $(OFILES) $(LIBPATHS) $(LIBS) -o $@
 
 #---------------------------------------------------------------------------------
+# Always rebuild the three setup objects across inspection / writer switches.
+# Qualification programs raw NAND and is opt-in during hardware validation.
+.PHONY: bank-mode
+bank-menu.o bank-files.o bank-setup.o: bank-mode
+ifneq ($(BANK_WRITE),1)
+bank-menu.o bank-files.o bank-setup.o: CFLAGS += -DNRIO_BANK_INSPECT_ONLY
+endif
+
 # Reuse the menu's journal, bank ECC and overlay checks on the guarded cart mount.
 snapshot-%.o: $(XULU_NATIVE)/%.c ../Makefile
 	@$(CC) $(CFLAGS) -DXULU_BRIDGE -DXULU_BANK_ROOT='"cart:/dsystem/"' -ffunction-sections -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
