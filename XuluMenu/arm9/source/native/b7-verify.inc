@@ -25,23 +25,10 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
     char file[64];
     // A partial scan must neither trust nor publish a full B7 cache.
     const bool splits_only = force == B7_SPLITS;
-    bool available = !splits_only;
-    const char *root = "fat:/dsystem";
-#ifdef XULU_STANDALONE_TWL
-    bool mounted = false;
-    const bool sdCache = !splits_only && isDSiMode();
-    if (sdCache) {
-        XULU_STEP("Opening SD cache...");
-        const DISC_INTERFACE *sd = get_io_dsisd();
-        mounted = sd && fatMountSimple("sd",sd);
-        root = "sd:/_xulub7";
-        available = mounted && (!mkdir(root,0777) || errno == EEXIST);
-        if (!available) XULU_STEP("No SD cache. Full B7 check.");
-    }
-#else
-    const bool sdCache = false;
-#endif
-    snprintf(file, sizeof(file), "%s/%08lX.B74", root, (unsigned long)key.header);
+    // Both launch modes use the already mounted N-Card. Never start
+    // the console SD driver while preparing a Slot-1 map.
+    const bool available = !splits_only;
+    snprintf(file, sizeof(file), "fat:/dsystem/%08lX.B74", (unsigned long)key.header);
     const size_t size = sizeof(struct b7_cache) + key.chunks * sizeof(uint32_t);
     struct b7_cache *cache = carry ? *carry : NULL;
     if (carry) *carry = NULL;
@@ -57,6 +44,7 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
         XULU_STEP("Rechecking B7...");
     } else if (!cache) miss = "no memory";
     else if (available) {
+        XULU_STEP("Checking N-Card cache...");
         FILE *in = fopen(file, "rb");
         if (in) {
             size_t n = fread(cache, 1, size, in);
@@ -149,17 +137,20 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
     if (ok && (!plan || !plan->count) && cache && (miss || moved || imported || rebuild) && available && can_store) {
         XULU_STEP("Saving B7 cache...");
         cache->checksum = b7_checksum(cache,key.chunks);
-        // DS writes go through a separate FAT driver. Even a failed write
-        // can move NAND pages. Reopen the linked driver and rebuild the map.
-        if (!sdCache) *refresh = true;
+        // Even a failed cart write can move physical pages. Rebuild
+        // once with cache publication disabled before using the map.
+        *refresh = true;
+#ifdef XULU_STANDALONE_TWL
+        const bool previous = xulu_browser_writes(true);
+#endif
         FILE *out = fopen(file, "wb");
         bool saved = out && fwrite(cache, 1, size, out) == size;
         if (out && fclose(out)) saved = false;
+#ifdef XULU_STANDALONE_TWL
+        xulu_browser_writes(previous);
+#endif
         if (!saved) puts("Cache write failed");
     }
-#ifdef XULU_STANDALONE_TWL
-    if (mounted) fatUnmount("sd:");
-#endif
     if (ok && plan && plan->count && carry) *carry = cache;
     else free(cache);
     return ok;

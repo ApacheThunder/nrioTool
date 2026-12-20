@@ -113,6 +113,7 @@ enum nrio_file_result nrio_file_transfer(const char *source, const char *dest,
     if (resume) {
         out = resume_open(source,dest,total,temp,record,buf,&existing);
         if (out < 0) goto done;
+        nrio_transfer.resume_bytes = existing;
         nrio_transfer.retained = true;
     } else {
         out = reserve(dest, "TMP", temp);

@@ -245,6 +245,11 @@ already present under their final names. Use individual Copy and Replace
 to recheck a specific existing file. A partial from an older build without
 a matching record cannot be resumed.
 
+The browser shows the speed and estimated time left for the current file’s
+active step. Resume checks retained bytes, Copy writes the rest, and Verify
+checks the finished file. Each estimate starts at `--:--` until about a
+second of progress is available. Longer estimates include hours.
+
 Reads and writes use 32 KiB chunks with up to three retries. Large SD to
 cart copies sync at 1 MiB intervals. A separate verification pass compares
 the closed and reopened file against the source. A persistent mismatch

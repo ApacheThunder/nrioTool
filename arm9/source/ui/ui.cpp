@@ -177,7 +177,13 @@ void MenuProgressCancel(void) {
 	progressQueued = false;
 }
 
+static volatile unsigned menuFrames;
+unsigned MenuFrameCount(void) {
+	return menuFrames;
+}
+
 void MenuProgressVBlank(void) {
+	++menuFrames;
 	if (!progressQueued) return;
 	MenuCanvasWriteRow(progressY, pendingProgress);
 	progressQueued = false;

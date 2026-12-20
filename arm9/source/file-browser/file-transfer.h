@@ -14,7 +14,7 @@ typedef bool (*nrio_file_progress)(void *context, bool verifying,
 // Synchronous browser operations expose progress without changing the callback ABI.
 struct nrio_transfer_info {
     const char *phase;
-    uint64_t offset, resumed;
+    uint64_t offset, resumed, resume_bytes;
     unsigned retries;
     bool retained;
 };

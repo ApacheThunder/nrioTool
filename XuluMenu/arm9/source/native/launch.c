@@ -346,6 +346,9 @@ static bool read_checked_chunk(uint32_t lba, void *buf)
     return ok && !nrio_bus_fault;
 }
 
+#ifdef XULU_STANDALONE_TWL
+#include "../twl-launch.h"
+#endif
 #include "b7-verify.inc"
 
 static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mounted_nrio, unsigned banked)
@@ -473,7 +476,7 @@ rebuild: ;
                 }
             }
             if (refresh) {
-                DLDI_Shutdown();
+                if (!mounted_nrio) DLDI_Shutdown();
                 second = true;
                 goto rebuild;
             }

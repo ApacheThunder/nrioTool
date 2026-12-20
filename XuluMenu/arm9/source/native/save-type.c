@@ -32,7 +32,8 @@ unsigned xulu_save_type(const uint8_t code[4])
         fclose(file);
     }
 
-    if (special) return 4;
+    // White (Italy) uses 512 KiB. Keep explicit cart profiles authoritative.
+    if (special || !memcmp(code,"IRAI",4)) return 4;
     uint32_t key = (uint32_t)code[0] << 24 | (uint32_t)code[1] << 16 |
                    (uint32_t)code[2] << 8 | code[3];
     unsigned begin = 0, end = sizeof(defaults) / sizeof(defaults[0]);

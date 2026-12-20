@@ -16,6 +16,7 @@
 #include "cart/launch-check.h"
 #include "file-browser.h"
 #include "file-transfer.h"
+#include "transfer-eta.h"
 #include "../../nrio-driver/ftl/state.h"
 #include "save-export.h"
 #include "folder-copy.h"
@@ -432,7 +433,11 @@ static enum action item_menu(const struct entry *item, const struct clipboard *c
     return result;
 }
 
-struct transfer_status { unsigned file, count, last, phase; const char *name; };
+struct transfer_status {
+    unsigned file, count, last, phase;
+    const char *name;
+    struct transfer_eta eta;
+};
 
 static bool progress(void *context, bool verify, uint64_t done, uint64_t total)
 {
@@ -449,6 +454,14 @@ static bool progress(void *context, bool verify, uint64_t done, uint64_t total)
         // The legend supplies its own one-column margin on every row.
         WorkspaceAt(0, 160);
         nrio_button_legend("B Stop batch", NULL);
+    }
+    const bool resuming = !verify && done < nrio_transfer.resume_bytes;
+    enum transfer_phase phase = verify ? ETA_VERIFY : resuming ? ETA_RESUME : ETA_COPY;
+    if (eta_sample(&p->eta, phase, done, MenuFrameCount()) || done == total) {
+        char line[31];
+        eta_text(line, &p->eta, (resuming ? nrio_transfer.resume_bytes : total) - done);
+        WorkspaceAt(8, 64);
+        printf("%-30s", line);
     }
     if (!done || percent != p->last || (unsigned)verify != p->phase) {
         p->last = percent;
@@ -639,7 +652,7 @@ static bool paste(const struct volume *volumes, unsigned count, unsigned volume,
             if (choice == KEEP_BOTH && !unique_path(dest, dir, name)) { ++failed; ++i; continue; }
             replace = choice == REPLACE;
         } else if (errno != ENOENT) { ++failed; ++i; continue; }
-        struct transfer_status status = {completed + skipped + failed + 1, total, 0, 0, name};
+        struct transfer_status status = {completed + skipped + failed + 1, total, 0, 0, name, {0}};
         nrio_transfer = (struct nrio_transfer_info){0};
         if (!progress(&status, false, 0, 1)) { stopped = true; break; }
         enum nrio_file_result result = nrio_file_transfer(source, dest, clip->mode == CUTTING,
@@ -747,7 +760,7 @@ static bool paste_folder(const char *dir, const char *label, struct clipboard *c
         if (key & KEY_A) break;
     }
 
-    struct transfer_status status = {0, stats.files, 0, 0, name};
+    struct transfer_status status = {0, stats.files, 0, 0, name, {0}};
     nrio_transfer = (struct nrio_transfer_info){0};
     result = nrio_folder_copy(source, dest, &stats, folder_poll,
                               folder_next_file, folder_progress, &status);

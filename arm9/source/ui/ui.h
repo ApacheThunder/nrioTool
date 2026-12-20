@@ -32,6 +32,7 @@ void MenuCanvasShade(unsigned x, unsigned y, unsigned w, unsigned h);
 void MenuProgressQueue(unsigned y, const char *text);
 void MenuProgressCancel(void);
 void MenuProgressVBlank(void);
+unsigned MenuFrameCount(void);
 void consoleClearTop(bool KeepTopSelected);
 
 void PrintToTop(const char* Message, int data, bool clearScreen);

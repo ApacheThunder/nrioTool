@@ -9,6 +9,8 @@ bool nrio_read_save_window(unsigned char *out){(void)out; return false;}' >"$t/s
 compile() {
  cc -std=gnu11 -Wall -Wextra -Werror -O2 -Iarm9/source "$d/file-transfer.c" "$d/save-export.c" "$@"
 }
+cc -std=gnu11 -Wall -Wextra -Werror -O2 -Iarm9/source tests/transfer-eta.c -o "$t/eta"
+"$t/eta"
 compile tests/save-export.c -o "$t/export"
 compile tests/folder-copy.c "$d/folder-copy.c" "$t/stub.c" -o "$t/folder"
 compile tests/copy-retry.c "$t/stub.c" -Wl,--wrap=read,--wrap=write,--wrap=fsync -o "$t/retry"
