@@ -12,7 +12,13 @@
 
 namespace browser {
 Preferences prefs;
-Shelf favorites={},recent={},forcedDS={};
+Shelf favorites={},recent={},forcedDS={},verboseGames={};
+bool verboseLaunch=false;
+extern "C" void xulu_report_slot(uint32_t slot,uint32_t entries,bool reused) {
+    if (!verboseLaunch) return;
+    printf("B7 %08lX %s\n%lu map entries\n",(unsigned long)slot,
+           reused?"reused":"published",(unsigned long)entries);
+}
 static const char *files[][3]={
     {"fat:/DSYSTEM/XULU.LST","fat:/DSYSTEM/XULU.LNW","fat:/DSYSTEM/XULU.LBK"},
     {"fat:/DSYSTEM/XULU.INI","fat:/DSYSTEM/XULU.CNW","fat:/DSYSTEM/XULU.CBK"}
@@ -61,8 +67,9 @@ void readState() {
                 for (int j=0;j<Options;++j) if (!strcasecmp(settingKeys[j],line) &&
                     value[0]>='0' && value[0]<=(j==Volume?'4':'1') && !value[1])
                     prefs.value[j]=value[0]-'0';
-            } else if (!strcmp(line,"Favorite") || !strcmp(line,"Recent") || !strcmp(line,"DSMode")) {
-                Shelf &s=*line=='F'?favorites:*line=='D'?forcedDS:recent;
+            } else if (!strcmp(line,"Favorite") || !strcmp(line,"Recent") || !strcmp(line,"DSMode") ||
+                       !strcmp(line,"Verbose")) {
+                Shelf &s=*line=='F'?favorites:*line=='D'?forcedDS:*line=='V'?verboseGames:recent;
                 Path tmp;
                 const char *leaf;
                 if (splitLocation(value,tmp,leaf) && s.find(value)<0) s.push(value,false);
@@ -95,7 +102,7 @@ static bool failed(const char *step,int code) {
 // shorter file replaces a longer one. Avoid a second library-sized buffer.
 static bool records(FILE *f,bool settings,bool verify) {
     char line[pathSize+20],actual[pathSize+20];
-    const int count=settings?Options+1:favorites.count+recent.count+forcedDS.count;
+    const int count=settings?Options+1:favorites.count+recent.count+forcedDS.count+verboseGames.count;
     for (int i=0;i<count;i++) {
         int n;
         if (settings && i<Options)
@@ -104,7 +111,11 @@ static bool records(FILE *f,bool settings,bool verify) {
         else if (i<favorites.count) n=snprintf(line,sizeof(line),"Favorite=%s\n",favorites.items[i]);
         else if (i<favorites.count+recent.count)
             n=snprintf(line,sizeof(line),"Recent=%s\n",recent.items[i-favorites.count]);
-        else n=snprintf(line,sizeof(line),"DSMode=%s\n",forcedDS.items[i-favorites.count-recent.count]);
+        else {
+            int j=i-favorites.count-recent.count;
+            if (j<forcedDS.count) n=snprintf(line,sizeof(line),"DSMode=%s\n",forcedDS.items[j]);
+            else n=snprintf(line,sizeof(line),"Verbose=%s\n",verboseGames.items[j-forcedDS.count]);
+        }
         if (n<0 || size_t(n)>=sizeof(line)) return false;
         if (verify) {
             if (fread(actual,1,n,f)!=size_t(n) || memcmp(actual,line,n)) return false;
@@ -171,6 +182,29 @@ bool updateLibrary(Shelf &s,int removeAt,const char *path) {
     return false;
 }
 
+// Commit both overrides in one verified library transaction. Appending
+// and dropping by index lets us undo a failure without a large stack copy.
+static void setFlag(Shelf &s,int previous,const char *path,bool enabled) {
+    if (enabled && previous<0) s.push(path,false);
+    if (!enabled && previous>=0) s.drop(previous);
+}
+const char *updateGame(const char *path,bool ds,bool verbose) {
+    const int mode=forcedDS.find(path),log=verboseGames.find(path);
+    if (ds==(mode>=0) && verbose==(log>=0)) return nullptr;
+    if (!*path || strlen(path)>=pathSize || strpbrk(path,"\r\n")) return "Invalid game path";
+    if (ds && mode<0 && forcedDS.count==16) return "DS mode list full";
+    if (verbose && log<0 && verboseGames.count==16) return "Verbose list full";
+    setFlag(forcedDS,mode,path,ds);
+    setFlag(verboseGames,log,path,verbose);
+    if (!storeState(false)) {
+        setFlag(forcedDS,forcedDS.find(path),path,mode>=0);
+        setFlag(verboseGames,verboseGames.find(path),path,log>=0);
+        return stateError();
+    }
+    if (!ds && !verbose) return "Game defaults restored";
+    return "Game settings saved";
+}
+
 // Keep progress in RAM while the NAND map is live. Write the launch target
 // before setup, and append the trace only after a return to the browser.
 static char trace[4096];
@@ -178,6 +212,7 @@ static unsigned length;
 static bool recording;
 static const char *logPath="fat:/DSYSTEM/XULU.LOG";
 void traceStart(const char *path) {
+    verboseLaunch=verboseGames.find(path)>=0;
     if (!prefs.value[Logging]) return;
     BrowserWrite scope;
     FILE *f=fopen(logPath,"wb");
@@ -194,6 +229,7 @@ void traceText(const char *p,size_t n) {
     while (n--) trace[length++%sizeof(trace)]=*p++;
 }
 void traceFinish() {
+    verboseLaunch=false;
     if (!recording) return;
     recording=false;
     BrowserWrite scope;

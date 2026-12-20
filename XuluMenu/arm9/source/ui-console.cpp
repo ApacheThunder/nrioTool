@@ -10,8 +10,11 @@ static Console console;
 static ssize_t writeConsole(struct _reent *,void *,const char *data,size_t len) {
 #ifndef XULU_BRIDGE
     browser::traceText(data,len);
+    const bool verbose=browser::verboseLaunch;
+#else
+    const bool verbose=false;
 #endif
-    for (size_t i=0;i<len;++i) console.put(uint8_t(data[i]));
+    for (size_t i=0;i<len;++i) console.put(uint8_t(data[i]),verbose);
     return len;
 }
 void clearConsole() { console.clear(); }

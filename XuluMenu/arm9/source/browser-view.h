@@ -215,7 +215,7 @@ struct View {
         ui::label(bottom,240-digits-room,0,room,path,ink(HeadText));
         ui::label(bottom,248-digits,0,digits,pos,ink(HeadText));
         bar(bottom,0,176,Foot);
-        ui::label(bottom,4,176,248,modeHint?modeHint:"A Open  B Back  R Saves  Y *  Start",ink(FootText),ui::Center);
+        ui::label(bottom,4,176,248,modeHint?modeHint:"A Open  B Back  X Info  R Saves  Y *",ink(FootText),ui::Center);
         if (!count) ui::label(bottom,8,88,240,"No launchable files",c[Message],ui::Center);
         const Picker posNow=moving?*moving:Picker::position(active,index,total);
         if (count) drawRows(names,posNow.y,0,rows-1);

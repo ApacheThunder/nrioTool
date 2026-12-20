@@ -192,11 +192,12 @@ inline uint16_t bannerCRC(const uint8_t *p, unsigned length) {
 
 struct Banner {
     uint8_t base[0x840], anim[0x1180];
-    char title[3][128];
+    char title[3][385];
     uint16_t frame;
     unsigned index, left;
     bool valid, folder, damaged;
-    uint8_t unit, gameCode[4];
+    uint8_t unit, gameCode[4], revision;
+    bool nand;
     const char *platform() const {
         switch (unit) {
             case 0: return "NDS";
@@ -210,7 +211,7 @@ struct Banner {
         return damaged?"Invalid banner":"No banner";
     }
     void reset(bool dir) {
-        folder=dir; unit=0xff; valid=damaged=false; frame=index=left=0;
+        folder=dir; unit=0xff; revision=0; nand=false; memset(gameCode,0,4); valid=damaged=false; frame=index=left=0;
         memset(title,0,sizeof(title));
     }
     void load(FILE *f) {
@@ -218,9 +219,11 @@ struct Banner {
         damaged=true;
         // Read the system byte and banner offset together. The banner
         // version alone cannot tell a DS title from a DSi-enhanced one.
-        uint8_t header[0x6c];
+        uint8_t header[0x98];
         if (fseek(f,0,SEEK_SET) || fread(header,1,sizeof(header),f)!=sizeof(header)) return;
         unit=header[0x12];
+        revision=header[0x1e];
+        nand=header[0x96] || header[0x97];
         memcpy(gameCode,header+12,sizeof(gameCode));
         uint32_t off=dword(header+0x68);
         if (!off) { damaged=false; return; }
@@ -237,21 +240,36 @@ struct Banner {
         if (word(base+2)!=bannerCRC(base+32,0x820)) return;
         damaged=false;
         valid=true;
-        const uint8_t *s=base+0x340;
-        if (!word(s) || word(s)==0xffff) s-=256;
-        for (int i=0,r=0,c=0;i<128 && r<3;++i) {
+        // Prefer English, then Japanese, then the remaining CRC-checked titles.
+        const unsigned order[]={1,0,2,3,4,5};
+        const uint8_t *s=nullptr;
+        for (unsigned lang:order) {
+            const uint8_t *candidate=base+0x240+256*lang;
+            for (unsigned i=0;i<128;++i) {
+                unsigned c=word(candidate+2*i);
+                if (!c || c==0xffff) break;
+                if (c>32 && c!=0x3000) { s=candidate; break; }
+            }
+            if (s) break;
+        }
+        for (unsigned i=0,r=0,c=0;s && i<128 && r<3;++i) {
             unsigned ch=word(s+2*i);
             if (!ch || ch==0xffff) break;
             if (ch=='\n') { ++r; c=0; continue; }
-            if (ch<32 || c>124) continue;
-            if (ch<128) title[r][c++]=ch;
+            if (ch<32) continue;
+            if (ch>=0xd800 && ch<=0xdfff) {
+                unsigned low=i<127?word(s+2*i+2):0;
+                if (ch<0xdc00 && low>=0xdc00 && low<0xe000) {
+                    ch=0x10000+((ch-0xd800)<<10)+(low-0xdc00);
+                    ++i;
+                } else ch=0xfffd;
+            }
+            unsigned n=ch<128?1:ch<2048?2:ch<65536?3:4;
+            if (c+n>=sizeof(title[r])) { c=sizeof(title[r]); continue; }
+            if (n==1) title[r][c++]=ch;
             else {
-                if (ch<2048) title[r][c++]=0xc0|(ch>>6);
-                else {
-                    title[r][c++]=0xe0|(ch>>12);
-                    title[r][c++]=0x80|((ch>>6)&63);
-                }
-                title[r][c++]=0x80|(ch&63);
+                title[r][c++]=(n==2?0xc0:n==3?0xe0:0xf0)|(ch>>(6*(n-1)));
+                while (--n) title[r][c++]=0x80|((ch>>(6*(n-1)))&63);
             }
         }
         if (version==0x103 && !fseek(f,off+0x1240,SEEK_SET) &&

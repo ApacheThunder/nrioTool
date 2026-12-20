@@ -7,7 +7,7 @@
 | Up / Down | Move one row |
 | Left / Right | Move a page |
 | A / B | Open the selection / return to the parent |
-| X | Choose a launch mode for a DSi-enhanced retail game in the DSi browser |
+| X | View game information, change launch mode on compatible titles, or choose diagnostics |
 | R shoulder | Open save backups for the selected retail game |
 | Y | Add or remove a file from Favorites |
 | SELECT | Open the library. Left or Right changes tabs, A locates the file, Y removes it, B exits. |
@@ -52,6 +52,28 @@ Pending journals or unfinished save swaps block changes. This does not
 add NAND save support or native DSi 4 Mbit saving. The operation works
 on files only. It never writes directly to the SRAM or raw save banks.
 
+### Game information and per-game settings
+
+Highlight a retail game and press **X**. The heading shows the game code,
+revision and platform. The lower rows show the selected save type, file
+size, filename, number of 16 KiB chunks needed for the ROM and presence
+of FIX or FX2 files. The chunk count comes from file length. The actual
+map depends on FAT allocation and is verified during launch. A listed
+repair file has not yet been checked against NAND.
+
+Use **D-pad Up/Down** to pick a setting and **D-pad Left/Right** to
+change it. **Start** previews this file's defaults. **A** saves changes,
+and **B** cancels them. A DS-only game has a fixed launch mode.
+**Compact** shows the latest launch step. **Verbose** retains scrolling
+progress and reports the selected B7 slot and actual entry count.
+Verbose output is local to the screen. The separate launch log setting
+controls recording to disk. Up to 16 paths can use verbose mode.
+
+The browser warns before launching a title with a NAND save indication.
+Press **B** to return without launching. The size limit, DSi-only
+restriction and native DSi 4 Mbit limitation are shown separately.
+No additional secure-area test is performed.
+
 ### Choose DS mode for one game
 
 In the DSi browser, highlight a compatible DSi-E retail game and press
@@ -88,6 +110,21 @@ separate 12-entry banner cache lasts until the browser closes. Holding
 B at cart startup still bypasses stock autorun. **Start at** chooses
 between the browser root and highlighting the last requested title. It
 does not change firmware boot order or auto-launch a game.
+
+## Text preview
+
+Open **Start → Select** from the browser to preview international text.
+Press **B** to return to Settings and **B** again to leave without saving.
+The gold filename scrolls when animations are enabled. The paired É and
+ガ samples show precomposed and decomposed text. Each pair should look
+identical. The preview needs no extra games, font files or network access.
+
+The file menu uses the 8,201 characters mapped by M PLUS Rounded 1c Medium.
+It covers extended Latin, Greek, Cyrillic, kana and a subset of CJK
+ideographs. The font lacks Hangul and many emoji. Unavailable characters
+display as a hollow square. Filename rendering does not rename files.
+The browser prefers the English banner, then Japanese, then the first
+nonempty remaining title covered by the base DS banner checksum.
 
 ## Settings
 

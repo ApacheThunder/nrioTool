@@ -27,6 +27,7 @@
 #include <errno.h>
 #include "browser-state.h"
 #include "save-library.h"
+#include "native/rom-map.h"
 #include "menu-audio.h"
 #include "retail-header.h"
 extern "C" {
@@ -205,7 +206,7 @@ void browserShow(int index,int total,const char *names[],uint32_t fileBytes,bool
         bool forced=resolved && forcedDS.find(full)>=0;
         if ((!active && !forced) || xuluNdsKind(names[i])!=XULU_NDS_TWL_ENHANCED) continue;
         if (forced) view->dsOverrides|=1u<<i;
-        if (active) view->modeHint=forced?"A DS  X Mode  R Saves  B Back":"A DSi  X Mode  R Saves  B Back";
+        if (active) view->modeHint=forced?"A DS  X Info  R Saves  B Back":"A DSi  X Info  R Saves  B Back";
 #endif
     }
     view->compose(path,names,index,total,fileBytes,time(nullptr),slide);
@@ -252,9 +253,9 @@ static void drawMenu(const char *heading,const char *footer,const char *notice) 
     ui::label(screen,4,176,248,footer,ice,ui::Center);
     if (notice) view->notice(notice);
 }
-static void option(int row,const char *label,const char *value,bool current) {
+static void option(int row,const char *label,const char *value,bool current,int inset=0) {
     int pitch=value?15:19;
-    int y=22+row*pitch;
+    int y=22+row*pitch+inset;
     if (current) View::rect(view->lower,4,y,248,pitch,browser::rgb(4,15,24));
     ui::label(view->lower,10,y+!value,value?109:235,label,current?white:ice);
     if (value) ui::label(view->lower,119,y,125,value,current?gold:ice,ui::Right);
@@ -268,37 +269,119 @@ static int input() {
         if (k) return k;
     }
 }
+static const char *gameWarning(uint32_t bytes,bool only,bool nand,bool enhanced,unsigned type) {
+    if (only) return "DSi-only game unsupported";
+    if (bytes>XULU_ROM_MAX_BYTES) return "Over 256 MiB map limit";
+    if (nand) return "NAND saves unsupported";
+    if (enhanced && type==4) return "4 Mbit needs DS mode";
+    return nullptr;
+}
+
+// Advisory checks before leaving the picker. The loader still validates
+// the selected file independently and never uses these values as a map.
+bool browserLaunchReview(const char *name) {
+    const Banner &b=view->entries[view->active];
+    if (!b.nand && b.unit!=2 && b.unit!=3 && view->fileBytes<=XULU_ROM_MAX_BYTES) return true;
+    auto kind=xuluNdsKind(name);
+    if (kind==XULU_NDS_HOMEBREW) return true;
+    if (kind==XULU_NDS_TWL_ONLY && !isDSiMode()) return true; // existing homebrew fallback
+    bool enhanced=kind==XULU_NDS_TWL_ENHANCED && isDSiMode() && !forceDS(name);
+    const char *warning=gameWarning(view->fileBytes,kind==XULU_NDS_TWL_ONLY,b.nand,enhanced,
+                                    enhanced?xulu_save_type(b.gameCode):0);
+    if (!warning) return true;
+    bool canTry=b.nand && kind!=XULU_NDS_TWL_ONLY && view->fileBytes<=XULU_ROM_MAX_BYTES;
+    drawMenu("Launch check",canTry?"B  Back    A  Launch anyway":"A / B  Back",nullptr);
+    option(0,name,nullptr,false);
+    option(2,warning,nullptr,true);
+    if (canTry) option(4,"Progress may be lost.",nullptr,false);
+    else if (kind==XULU_NDS_TWL_ONLY) option(4,"Choose an NDS or DSi-E game.",nullptr,false);
+    else if (view->fileBytes>XULU_ROM_MAX_BYTES) option(4,"Choose a smaller ROM.",nullptr,false);
+    else option(4,"Press X and select DS mode.",nullptr,false);
+    int key;
+    do {key=input();} while (!(key&(KEY_A|KEY_B)));
+    return canTry && key==KEY_A;
+}
+
+static const char *repairFiles(const char *name) {
+    Path file;
+    size_t n=strlen(name);
+    if (n<5 || n>=sizeof(file) || name[n-4]!='.') return "Unknown";
+    memcpy(file,name,n-4);
+    unsigned present=0;
+    for (unsigned i=0;i<2;i++) {
+        strcpy(file+n-4,i?".FX2":".FIX");
+        struct stat st;
+        if (stat(file,&st)) {
+            if (errno!=ENOENT) return "Read error";
+        } else {
+            if (!S_ISREG(st.st_mode) || st.st_size<=0 || st.st_size%16384 || st.st_size>1048576)
+                return "Check files";
+            present|=1u<<i;
+        }
+    }
+    const char *labels[]={"None","FIX","FX2 only","FIX + FX2"};
+    return labels[present];
+}
+
 const char *browserLaunchMode(const char *name) {
-    if (!isDSiMode() || xuluNdsKind(name)!=XULU_NDS_TWL_ENHANCED)
-        return "Choose a DSi-E game";
+    const auto kind=xuluNdsKind(name);
+    if (kind==XULU_NDS_HOMEBREW) return "Select a retail game";
     Path path,save;
     if (!absoluteName(name,path) || strlen(name)+5>=sizeof(save)) return "Path too long";
-    int at=forcedDS.find(path);
-    bool ds=at>=0;
-    const Banner &banner=view->entries[view->active];
-    if (banner.unit!=2) return "Check game header";
+    const Banner &b=view->entries[view->active];
+    const bool only=kind==XULU_NDS_TWL_ONLY;
+    const bool canChoose=isDSiMode() && kind==XULU_NDS_TWL_ENHANCED;
+    const bool stored=forcedDS.find(path)>=0;
+    bool ds=stored,verbose=verboseGames.find(path)>=0;
+    int selected=canChoose?0:1;
+    char heading[48],mapping[32],size[16];
+    snprintf(heading,sizeof heading,"%.4s   Rev %u   %s",(const char *)b.gameCode,
+             unsigned(b.revision),only?"DSI":kind==XULU_NDS_TWL_ENHANCED?"DSi-E":"NDS");
+    unsigned chunks=view->fileBytes/16384+(view->fileBytes%16384!=0);
+    snprintf(mapping,sizeof mapping,"%u chunks",chunks);
+    const char *repairs=repairFiles(name);
+    const unsigned dsType=xulu_launch_selector(name,b.gameCode);
+    const unsigned dsiType=canChoose?xulu_save_type(b.gameCode):0;
+    const char *types[]={"None","EEP 4 Kbit","EEP 64/512K","Flash 2 Mbit","Flash 4 Mbit"};
     for (;;) {
-        drawMenu("Launch mode","D-pad Left/Right   A Set   B Cancel",nullptr);
-        option(1,"Mode",ds?"DS":"DSi (default)",true);
-        unsigned type=ds?xulu_launch_selector(name,banner.gameCode):xulu_save_type(banner.gameCode);
+        bool enhanced=canChoose && !ds;
+        unsigned type=enhanced?dsiType:dsType;
+        const char *warning=gameWarning(view->fileBytes,only,b.nand,enhanced,type);
         strcpy(save,name);
         char *ext=strrchr(save,'.');
         if (!ext) return "Invalid filename";
-        strcpy(ext,ds?".SAV":".dsi.SAV");
-        option(3,"Save in game folder",nullptr,false);
+        strcpy(ext,enhanced?".dsi.SAV":".SAV");
+        struct stat st;
+        if (!type || only || b.nand || (enhanced && type==4)) strcpy(size,"--");
+        else if (!stat(save,&st)) formatBytes(size,(uint32_t)st.st_size);
+        else strcpy(size,errno==ENOENT?"None":"Read error");
+        drawMenu(heading,only?"B Back":"A Save   B Cancel   Start Reset",nullptr);
+        option(0,"Launch mode",only?"Unsupported":enhanced?"DSi (default)":canChoose?"DS":"DS (fixed)",!only && selected==0);
+        option(1,"Diagnostics",verbose?"Verbose":"Compact",!only && selected==1);
+        if (!only) for (int x:{4,250})
+            View::rect(view->lower,x,22+selected*15,2,15,browser::rgb(8,27,31));
+        View::rect(view->lower,8,54,240,1,browser::rgb(8,20,27));
+        option(2,"Save type",b.nand?"NAND":only || type>=5?"Unknown":types[type],false,6);
+        option(3,"On disk",size,false,6);
+        option(4,"B7 map",mapping,false,6);
+        option(5,"Repair files",repairs,false,6);
         const char *tail=save;
-        while (*tail && ui::measure(tail)>222) ui::next(tail);
-        option(4,!type?"No save":!ds && type==4?"4 Mbit requires DS mode":tail,nullptr,true);
-        option(6,"DS and DSi saves are separate.",nullptr,false);
+        while (*tail && ui::measure(tail)>230) ui::next(tail);
+        if (!only && type && !b.nand && !(enhanced && type==4))
+            ui::label(view->lower,10,121,235,tail,white);
+        ui::label(view->lower,10,139,235,warning?warning:canChoose?
+            "DS and DSi saves are separate.":"Settings apply to this file only.",warning?gold:ice);
+        if (!only) ui::label(view->lower,10,156,235,"D-pad Left/Right to change",ice);
         int k=input();
         if (k&KEY_B) return nullptr;
-        if (k&KEY_A) {
-            if (ds==(at>=0)) return nullptr;
-            if (ds && forcedDS.count==16) return "DS mode list full";
-            if (!updateLibrary(forcedDS,at,ds?path:nullptr)) return stateError();
-            return ds?"DS mode selected":"DSi default restored";
+        if (only) continue;
+        if (k==KEY_START) {ds=false;verbose=false;continue;}
+        if (k==KEY_A) return updateGame(path,ds,verbose);
+        if (canChoose && (k&(KEY_UP|KEY_DOWN))) selected^=1;
+        else if (k&(KEY_LEFT|KEY_RIGHT)) {
+            if (selected) verbose=!verbose;
+            else ds=!ds;
         }
-        if (k&(KEY_LEFT|KEY_RIGHT)) ds=!ds;
     }
 }
 #ifndef XULU_BANK_CHECK
@@ -422,6 +505,38 @@ static int scanThemes() {
     }
     return !strcmp(prefs.theme,".")?1:selected;
 }
+// Exercise the same label clipping and scrolling as the browser, without
+// requiring files named in each script or changing the current theme.
+static void textPreview() {
+    drawMenu("Text preview","B  Back to settings",nullptr);
+    const char *lines[]={"Montréal   España   München","Łódź   Český   İstanbul",
+                         "Ελληνικά   Αθήνα","Русский   Київ","日本語   ひらがな   カタカナ",
+                         "É  E\u0301    ガ  カ\u3099    ★  ™  €"};
+    for (unsigned i=0;i<6;++i)
+        ui::label(view->lower,10,25+18*i,236,lines[i],i%2?ice:white);
+    View::rect(view->lower,8,135,240,1,browser::rgb(8,20,27));
+    const char *sample="ゲーム / São Paulo / Warszawa / Θεσσαλονίκη / Москва.nds";
+    const int travel=ui::measure(sample)-236;
+    int offset=0,delta=1,hold=45;
+    present(Frame::all<<Frame::strips);
+    for (;;) {
+        unsigned dirty=refreshHeader();
+        if (hold==45 || (!hold && view->motion && travel>0)) {
+            View::rect(view->lower,10,146,236,16,navy);
+            ui::marquee(view->lower,10,146,236,sample,offset,gold);
+            dirty|=Frame::span(146,16)<<Frame::strips;
+        }
+        if (hold) --hold;
+        else if (view->motion && travel>0) {
+            offset+=delta;
+            if (!offset || offset==travel) {delta=-delta;hold=45;}
+        }
+        present(dirty);
+        scanKeys();
+        if (keysDown()&(KEY_A|KEY_B|KEY_SELECT)) return;
+    }
+}
+
 void browserSettings() {
     Preferences original=prefs;
     const bool wasAlternate=view->skin.desktop==view->skin.alternate;
@@ -430,7 +545,7 @@ void browserSettings() {
     const char *volume[]={"Muted","25%","50%","75%","100%"};
     const char *note=nullptr;
     for (;;) {
-        drawMenu("XuluMenu   /   Settings",current==Options?"A Preview    Start Save    B Cancel":"<> Change    Start Save    B Cancel",note);
+        drawMenu("XuluMenu   /   Settings",current==Options?"A Preview    Start Save    B Cancel":"Select Text   Start Save   B Back",note);
         for (int i=0;i<Options;++i) {
             bool on=prefs.value[i];
             const char *value=on?"On":"Off";
@@ -442,6 +557,7 @@ void browserSettings() {
         option(Options,labels[Options],missingTheme?"Unavailable":theme==0?"DSYSTEM":theme==1?"Built-in":themes[theme],current==Options);
         int k=input();
         note=nullptr;
+        if (k==KEY_SELECT) { textPreview(); continue; }
         if (k&KEY_B) {
             prefs=original;
             missingTheme=!loadSkin(prefs.theme);

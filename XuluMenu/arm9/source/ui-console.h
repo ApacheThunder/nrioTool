@@ -43,7 +43,7 @@ struct Console {
     }
 #endif
     int x, y, escape;
-    unsigned code, continuation;
+    unsigned code, continuation, minimum;
     void clear() {
         for (int i=0;i<tileCount*16;++i) tiles[i]=0;
         for (int i=0;i<tileCount;++i) map[i]=first+i;
@@ -66,11 +66,21 @@ struct Console {
         for (int col=0;col<32;++col) for (int j=0;j<2*inset;++j)
             tiles[bodyStart+16*col+j]=0;
     }
-    void put(unsigned c) {
+    void put(unsigned c,bool verbose=false) {
+        if (continuation && (c&0xc0)!=0x80) {
+            continuation=0;
+            put(0xfffd,verbose);
+        }
         if (c==27) { escape=1; continuation=0; return; }
         if (escape) {
             if (c==unsigned("[2J"[escape-1])) {
-                if (++escape==4) clear();
+                if (++escape==4) {
+                    if (!verbose) clear();
+                    else {
+                        escape=0;
+                        if (x!=6) newline();
+                    }
+                }
             } else escape=0;
             return;
         }
@@ -81,9 +91,10 @@ struct Console {
         if (continuation && (c&0xc0)==0x80) {
             code=(code<<6)|(c&63);
             if (--continuation) return;
-            c=code;
+            c=scalar(code,minimum)?code:0xfffd;
         } else if (c>=194 && c<=244) {
             continuation=c<224?1:c<240?2:3;
+            minimum=c<224?128:c<240?2048:65536;
             code=c&((1u<<(6-continuation))-1);
             return;
         } else continuation=0;

@@ -171,7 +171,7 @@ string browseForFile(const vector<string>& extensionList, string& selected) {
 #ifndef XULU_BANK_CHECK
             pressed|=keysDown()&(KEY_START|KEY_SELECT|KEY_Y);
             if (graphics) pressed|=keysDown()&KEY_R;
-            if (graphics && isDSiMode()) pressed|=keysDown()&KEY_X;
+            if (graphics) pressed|=keysDown()&KEY_X;
 #endif
             if (!pressed && settled) pressed=pendingDirection;
             if (pressed || pendingDirection) gesture=TouchGesture{};
@@ -213,7 +213,7 @@ string browseForFile(const vector<string>& extensionList, string& selected) {
         }
 #endif
         if ((pressed&KEY_X) && !(pressed&KEY_B)) {
-            notice=(!n || files[current].isDirectory)?"Choose a DSi-E game":
+            notice=(!n || files[current].isDirectory)?"Select a retail game":
                 browserLaunchMode(files[current].name.c_str());
             page=-1;
             continue;
@@ -240,6 +240,12 @@ string browseForFile(const vector<string>& extensionList, string& selected) {
         } else if (pressed&KEY_A) {
             const DirEntry &entry=files[current];
             if (!entry.isDirectory) {
+#ifndef XULU_BANK_CHECK
+                if (graphics && !browserLaunchReview(entry.name.c_str())) {
+                    page=-1;
+                    continue;
+                }
+#endif
                 if (graphics) browserClose();
                 menuCue(MENU_LAUNCH);
                 selected=entry.name;

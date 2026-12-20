@@ -120,6 +120,10 @@ static bool erase_slot_block(void *context, uint32_t block)
     return !nrio_bus_fault;
 }
 
+#if defined(ARM9) && defined(XULU_MENU)
+extern void xulu_report_slot(uint32_t slot, uint32_t entries, bool reused);
+#endif
+
 static uint32_t publish_game_map(const uint32_t *map, uint32_t entries)
 {
     // The stock launch window is separate from the live FTL and FAT data.
@@ -135,11 +139,21 @@ static uint32_t publish_game_map(const uint32_t *map, uint32_t entries)
     if (xulu_find_stock_slot(&io, erase_bytes, nrio_nand_data_base, nrio_nand_end,
                              map, entries, &preferred, &matched) != XULU_SLOT_OK || nrio_bus_fault)
         return 0;
-    if (matched) return preferred;
+    if (matched) {
+#if defined(ARM9) && defined(XULU_MENU)
+        xulu_report_slot(preferred, entries, true);
+#endif
+        return preferred;
+    }
     if (preferred) {
         enum xulu_slot_result result = xulu_publish_stock_slot(&io, preferred, erase_bytes,
             nrio_nand_data_base, nrio_nand_end, map, entries);
-        if (result == XULU_SLOT_OK) return preferred;
+        if (result == XULU_SLOT_OK) {
+#if defined(ARM9) && defined(XULU_MENU)
+            xulu_report_slot(preferred, entries, false);
+#endif
+            return preferred;
+        }
         if (result == XULU_SLOT_INVALID || nrio_bus_fault) return 0;
     }
     for (uint32_t slot = XULU_RETAIL_FIRST_SLOT; slot < XULU_RETAIL_END_SLOTS;
@@ -147,7 +161,12 @@ static uint32_t publish_game_map(const uint32_t *map, uint32_t entries)
         if (preferred && (slot & ~(erase_bytes - 1)) == preferred) continue;
         enum xulu_slot_result result = xulu_publish_stock_slot(&io, slot, erase_bytes,
             nrio_nand_data_base, nrio_nand_end, map, entries);
-        if (result == XULU_SLOT_OK) return slot;
+        if (result == XULU_SLOT_OK) {
+#if defined(ARM9) && defined(XULU_MENU)
+            xulu_report_slot(slot, entries, false);
+#endif
+            return slot;
+        }
         if (result == XULU_SLOT_INVALID || nrio_bus_fault) break;
     }
     return 0;

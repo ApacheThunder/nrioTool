@@ -76,7 +76,9 @@ struct TouchGesture {
     }
 };
 extern Preferences prefs;
-extern Shelf favorites,recent,forcedDS;
+extern Shelf favorites,recent,forcedDS,verboseGames;
+extern bool verboseLaunch;
+const char *updateGame(const char *path,bool ds,bool verbose);
 bool forceDS(const char *name);
 void readState();
 bool storeState(bool settings);

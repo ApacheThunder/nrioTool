@@ -32,5 +32,6 @@ void browserClose();
 #include "browser-state.h"
 void browserSettings();
 const char *browserSaves(const char *name);
+bool browserLaunchReview(const char *name);
 const char *browserLaunchMode(const char *name);
 bool browserLibrary(browser::Path &choice);

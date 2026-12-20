@@ -1,11 +1,27 @@
 #pragma once
 #include "ui-atlas.h"
+#ifndef XULU_BRIDGE
+#include "ui-extra.h"
+#endif
 
 namespace ui {
 constexpr int lineHeight=16;
 constexpr int statusInset=4, statusHeight=lineHeight+2*statusInset;
 constexpr uint16_t statusBackground=0x8000 | 2 | (7<<5) | (14<<10);
 enum Align { Left, Center, Right };
+
+#ifndef XULU_BRIDGE
+template<unsigned N>
+inline unsigned lookup(const uint32_t (&values)[N],unsigned c) {
+    unsigned lo=0,hi=N;
+    while (lo<hi) {
+        unsigned mid=lo+(hi-lo)/2;
+        if (values[mid]<c) lo=mid+1;
+        else hi=mid;
+    }
+    return lo<N && values[lo]==c ? lo : N;
+}
+#endif
 
 inline const uint8_t *glyph(unsigned c) {
     unsigned i='?'-32;
@@ -16,20 +32,49 @@ inline const uint8_t *glyph(unsigned c) {
     else if (c==0x2019) i=193;
     else if (c==0x2013) i=194;
     else if (c==0x2014) i=195;
+#ifndef XULU_BRIDGE
+    else {
+        unsigned at=lookup(extraPoints,c);
+        if (at==sizeof(extraPoints)/sizeof(*extraPoints)) at=lookup(extraPoints,0x25a1);
+        return extraAtlas+extraOffsets[at];
+    }
+#endif
     return atlas+offsets[i];
 }
 
-// Keep filename clipping and rendering on the same UTF-8 boundaries.
-inline unsigned next(const char *&s) {
-    unsigned c=uint8_t(*s++);
+inline bool scalar(unsigned c,unsigned minimum) {
+    return c>=minimum && c<=0x10ffff && (c<0xd800 || c>0xdfff);
+}
+inline unsigned decode(const char *&s) {
+    unsigned c=uint8_t(*s);
+    if (!c) return 0;
+    ++s;
     if (c<128) return c;
-    if (c<194 || c>244) return '?';
+    if (c<194 || c>244) return 0xfffd;
     int n=c<224?1:c<240?2:3;
+    const unsigned minimum=n==1?128:n==2?2048:65536;
     c&=(1u<<(6-n))-1;
     while (n--) {
-        if ((*s&0xc0)!=0x80) return '?';
+        if ((*s&0xc0)!=0x80) return 0xfffd;
         c=(c<<6)|(*s++&63);
     }
+    return scalar(c,minimum)?c:0xfffd;
+}
+
+// Use the same boundaries for measurement, clipping and marquee drawing.
+inline unsigned next(const char *&s) {
+    unsigned c=decode(s);
+#ifndef XULU_BRIDGE
+    while (c<=0xffff && uint8_t(*s)>=0xc0) {
+        const char *after=s;
+        unsigned mark=decode(after);
+        if (!(mark>=0x300 && mark<=0x36f) && mark!=0x3099 && mark!=0x309a) break;
+        unsigned at=lookup(pairKeys,(c<<16)|mark);
+        if (at==sizeof(pairKeys)/sizeof(*pairKeys)) break;
+        c=pairValues[at];
+        s=after;
+    }
+#endif
     return c;
 }
 inline int measure(const char *s) {
@@ -40,6 +85,21 @@ inline int measure(const char *s) {
 
 template<class Plot>
 inline void drawGlyph(const uint8_t *g, int x,int y, Plot plot) {
+#ifndef XULU_BRIDGE
+    if (g[1]&128) {
+        static constexpr uint8_t coverage[]={0,2,4,6,9,11,13,15};
+        const uint8_t *src=g+3;
+        unsigned bits=0,held=0;
+        for (int j=g[1]&127;j<g[2];++j) for (int i=0;i<g[0];++i) {
+            if (held<3) { bits|=unsigned(*src++)<<held; held+=8; }
+            unsigned alpha=coverage[bits&7];
+            if (alpha) plot(x+i,y+j,alpha);
+            bits>>=3;
+            held-=3;
+        }
+        return;
+    }
+#endif
     int n=0;
     for (int j=g[1];j<g[2];++j) for (int i=0;i<g[0];++i,++n) {
         unsigned alpha=(g[3+n/2]>>((n&1)*4))&15;
