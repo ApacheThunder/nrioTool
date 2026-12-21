@@ -7,6 +7,28 @@ any files you want to keep to separate storage. Hidden uDisk or XuluMenu
 firmware and the `xmenu.dat` menu file are different things. If the
 firmware works and only the files are missing, skip the firmware install.
 
+## XuluDisk Manager
+
+For an experimental firmware review, use independent storage and place the
+release file at `nrioFiles/XuluDisk.nds`. Keep the DSi preview separate.
+Open **Utility Menu → XuluDisk Manager → Review / verify (read only)**.
+The review checks the installed image, safe-mode route, secondary map and
+six padded allocations. On matching installations it stops after checking
+the live image. Otherwise it checks the candidate and simulates the block plan.
+A review creates no backup and makes no changes to NAND.
+
+The manager accepts the pinned v0.4 release, SHA-256 prefix `6a9f7d797d57`.
+It requires a recognized safe-mode route, the supported six-allocation
+map and a known complete image of Autoboot Compact, stock 1.45 or a
+supported XuluDisk build. Other builds stop. A self-built file may differ.
+
+The separate **Install / update XuluDisk** action checks the save journal,
+backs up affected erase blocks under a new `region-NNN` directory and
+requests confirmation. Keep the main and spare block backups, block 0
+and a separate copy of cart files. A failed write can prevent booting.
+**Return to stock uDisk 1.45** installs stock firmware. It does not restore
+a previous custom build. Both operations still need physical validation.
+
 ## First XuluMenu setup
 
 Use this checklist on a working N-Card. If recent progress is missing,
@@ -17,13 +39,12 @@ booting the cart again.
    mode. Run **Utility Menu → Check Cart**. Stop on an unsupported layout
    or read errors. [Back up block 0](diagnose-and-back-up.md#make-a-recovery-backup)
    and copy the files and saves you want to keep off the cart separately.
-2. **Check the starting state.** In **Utility Menu → Run checks (read only)**,
+2. **Check the starting state.** In **Utility Menu → Diagnostics → Run checks (read only)**,
    note the boot files and save state. A first install may have no
    backups or registered banks. Resolve a pending save, unreadable journal
    or backup mismatch before proceeding. If the cart already matches the
    verified bundle, skip installation.
-3. **Install once.** Keep power connected. Choose **Utility Menu →
-   Install XuluMenu (file)**. This starts immediately. Wait for the
+3. **Install once.** Keep power connected. Choose **Utility Menu → XuluMenu → Install XuluMenu (file)**. This starts immediately. Wait for the
    verified result. If the tool reports an override, preserve that file and
    [review the boot order](#boot-a-launcher-automatically) before moving it.
 4. **Verify the result.** Run the read-only checks again. Look for
@@ -38,7 +59,7 @@ booting the cart again.
 
 ## Restore stock XMenu
 
-Use **Utility Menu → Restore stock XMenu (file)** to return the N-Card's
+Use **Utility Menu → XuluMenu → Restore stock XMenu** to return the N-Card's
 root `xmenu.dat` to stock. This leaves the hidden uDisk, settings, save
 files and boot overrides in place. If you have pending progress, complete
 writeback in your working XuluMenu first. Never clear a pending journal
@@ -58,12 +79,19 @@ to get past a warning.
    and checks the new root menu, stock source and rollback copies before
    removing the temporary `XULU.RBK`. Repeating the action with stock
    already installed makes no changes. Earlier boot overrides may still
-   take priority. Use **XuluMenu status** to check the route.
+   take priority. Use **XuluMenu → Status** to check the route.
 
 If interrupted, keep the SD rollback and the cart's `STOCK.NEW`,
 `STOCK.TMP`, `XULU.RBK` and `xmenu.dat` if present. Reopen the restore
 action from SD. It can resume a missing root menu when both staged files
-and the SD rollback verify. Stop on any conflict and preserve all copies.
+and the SD rollback verify.
+
+If stock XMenu already replaced the root menu but the last check was
+interrupted, the review offers **A Finish**. This checks the installed
+stock file, backups and rollback copies again after remounting. It removes
+only the verified temporary `cart:/XULU.RBK` and keeps the SD rollback
+file. **B** leaves all files in place. Stop on any conflict and preserve
+all copies.
 A failed swap attempts to reinstate the verified XuluMenu file.
 
 Use **Install XuluMenu (file)** to return to the bundled menu. Keep the
@@ -71,7 +99,7 @@ SD rollback if you need the exact previous version instead.
 
 ## Update or repair hidden firmware
 
-Open **Utility Menu → Advanced NAND tools → uDisk setup**.
+Open **Utility Menu → Recovery → Advanced NAND tools → uDisk setup**.
 
 | Option | When to use it |
 | --- | --- |
@@ -108,6 +136,19 @@ Use it for supported layouts with damaged stock firmware, not as
 a first step if only menu files are missing. It restores the bundled
 1.45 payload and its secondary map, and leaves block 0 alone. This repair
 still needs physical-cart verification.
+
+**Experimental rollback.** The nrioTool stock installer can recognize
+XuluDisk v0.4 (`6a9f7d797d57` and `1fbff4c00e8f`) and two v0.3 builds (`755b432b2978` and
+`8d9c0fa251fc`) by their fingerprints on a standard secondary map. The
+identifiers shown here are SHA-256 prefixes. **Install stock uDisk 1.45** requires separate
+backup storage, a recognized safe-mode route and a match for all six
+allocations, including padding. A version label alone cannot qualify a build.
+The installer rechecks the primary route, source and backup after confirmation.
+**Repair stock uDisk** still refuses this firmware.
+
+Only simulated carts have passed this rollback test. Keep working carts
+on their current firmware. **Boot stock uDisk** in XuluDisk recovery runs
+the embedded copy for one session and leaves installed firmware in place.
 
 Review the backup and target shown on screen before holding **L + R**
 and pressing **A** for a NAND write. Wait for verification, run Check
@@ -157,7 +198,7 @@ only if you know it is the old forwarder and no longer need it.
 ## Restore a backed-up FAT sector 0
 
 If you know the logical FAT boot sector or MBR was damaged and have its
-exact 512-byte backup from the same cart, use **Utility Menu → DLDI Menu →
+exact 512-byte backup from the same cart, use **Utility Menu → More tools → DLDI Menu →
 Restore FAT sector 0** in DSi mode. Put the backup at
 `sd:/nrioFiles/nrio_fatsector0.bin`. The tool can restore it without
 mounting the filesystem, saves the current sector before confirmation,

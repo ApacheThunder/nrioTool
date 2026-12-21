@@ -10,6 +10,10 @@ struct nrio_boot_rom;
 const char *nrio_legacy_xulu_label(nrio_read_nand_sector read, void *context,
                                    uint32_t sectors, const struct nrio_boot_rom *rom);
 
+// Diagnostic comparison only. No flash operations or installer decisions.
+const char *nrio_compare_udisk_dump(nrio_read_nand_sector read, void *context,
+                                    uint32_t sectors, const char *path);
+
 struct nrio_gao_identity {
     uint8_t save_pair[2], trailer;
     /* Argument to the traced PC writer. 3 also represents its default. */

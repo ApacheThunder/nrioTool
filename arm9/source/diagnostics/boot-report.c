@@ -498,6 +498,14 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
         line(survivors, "Mapped sector %08lX", (unsigned long)second.address);
         print_fingerprint(survivors, info->sectors, "CRC", second.address, SECTOR);
     }
+    if (root && !save_only && secondary_label && second.address == 0x80000) {
+        char path[64];
+        int n = snprintf(path, sizeof path, "%s/udisk.nds", root);
+        if (n > 0 && (size_t)n < sizeof path) {
+            puts("Comparing uDisk dump...");
+            line(survivors, "%s", nrio_compare_udisk_dump(read_sector, NULL, info->sectors, path));
+        }
+    }
     line(survivors, "Match does not approve write.");
 
     const bool unstable_tail = early == KNOWN_HEADER && boot_tail_changed(first, has_gao);

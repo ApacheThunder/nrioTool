@@ -6,7 +6,7 @@ Start nrioTool from the DSi SD card or writable Slot-2 storage. Hold **L** if th
 
 ## Recover an unbootable cart from DSi SD
 
-1. Launch nrioTool from DSi SD. At the empty-slot startup screen, press **Y** to go straight to recovery. You can also press **B**, then open **Utility Menu → Recover unbootable cart**.
+1. Launch nrioTool from DSi SD. At the empty-slot startup screen, press **Y** to go straight to recovery. You can also press **B**, then open **Utility Menu → Recovery → Recover unbootable cart**.
 2. If the cart is already inserted when you open recovery, remove it first. Wait for the insert prompt, insert the target, then press **A** at **Cart detected** to check the NAND.
 3. Read the detailed NAND checks on the top screen or open `sd:/nrioFiles/COLD-NAND.TXT`. The test tries raw NAND before the ROM handshake. If that fails, it retries once with stock timings. It checks for matching NAND IDs and compares two reads of all block-0 main and spare bytes.
 
@@ -35,7 +35,7 @@ that the failed FTP replacement had left on SD.
 ## Restore block 0 from a backup
 
 1. Put the original `block0-NNN` folder, with `main.bin`, `spare.bin`, and `backup.info`, under `nrioFiles` on your separate storage. Backups from older builds without `backup.info` are not selectable here. Don’t substitute a dump from a different cart.
-2. Choose **Utility Menu → Advanced NAND tools → Restore block 0**. Use **Left/Right** to pick the backup and **A** to inspect it. The app checks sizes, CRCs, NAND geometry, and the saved anchor sectors at `0x40000` and `0x80000`. Both anchors must match the live cart. If it rejects the backup, recheck the backup and report before considering a force restore.
+2. Choose **Utility Menu → Recovery → Advanced NAND tools → Restore block 0**. Use **Left/Right** to pick the backup and **A** to inspect it. The app checks sizes, CRCs, NAND geometry, and the saved anchor sectors at `0x40000` and `0x80000`. Both anchors must match the live cart. If it rejects the backup, recheck the backup and report before considering a force restore.
 3. The app saves the current block in a separate folder. To proceed, hold **L + R** and press **A**. Use **B** to cancel before the write. Keep power on until the tool finishes.
 4. Wait for **Block-0 restore verified**, then rerun Check Cart and test a normal boot. This restores block 0 only. Damage in hidden uDisk or in the filesystem needs its own repair.
 
@@ -46,7 +46,7 @@ If a program or verification step fails after a write begins, keep the console p
 Use this when the normal restore cannot proceed and you have a suitable raw image starting at physical NAND offset zero. The app must still detect the NAND chip. It does not check the image against the cart's boot layout, anchors, or a backup manifest. A wrong image can leave the cart unbootable.
 
 1. On DSi SD or writable Slot-2 storage, put the raw image in `nrioFiles/force-block0/`. Name the main NAND image `main.bin` and the spare image `spare.bin`. Include only the files you intend to replace. No `backup.info` is needed.
-2. Open **Utility Menu → Advanced NAND Tools → Force restore boot region**. It accepts main images of **128, 256, or 512 KiB** (`0x20000`, `0x40000`, or `0x80000`) on either supported erase-block geometry. A 512 KiB image covers `0x00000–0x7FFFF` and leaves `0x80000` onward alone. An optional `spare.bin` covers physical block 0 only and must be exactly 4 KiB on a 64-page cart or 8 KiB on a 128-page cart.
+2. Open **Utility Menu → Recovery → Advanced NAND tools → Force restore boot region**. It accepts main images of **128, 256, or 512 KiB** (`0x20000`, `0x40000`, or `0x80000`) on either supported erase-block geometry. A 512 KiB image covers `0x00000–0x7FFFF` and leaves `0x80000` onward alone. An optional `spare.bin` covers physical block 0 only and must be exactly 4 KiB on a 64-page cart or 8 KiB on a 128-page cart.
 3. Check the displayed range and erase-block count. Hold **L + R** and press **A** to write, or press **B** to cancel. NAND erases main and spare together, so the tool reads and preserves any bytes the images do not supply, including the rest of a partially covered erase block. If that read fails, it stops before the first erase. It does not regenerate spare data or ECC.
 4. Wait for **Restore verified** before restarting. Each affected block is verified in full, including spare bytes. The tool writes block 0 last when restoring multiple blocks. A failure after the first erase can still leave a partial restore. Verification confirms the bytes match, not that the cart boots.
 

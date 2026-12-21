@@ -1,6 +1,7 @@
 #include "boot-identity.h"
 #include "recovery/region-recovery.h"
 #include <string.h>
+#include <stdio.h>
 
 bool nrio_gao_identity(const uint8_t sector[512], struct nrio_gao_identity *identity)
 {
@@ -71,4 +72,55 @@ const char *nrio_legacy_xulu_label(nrio_read_nand_sector read, void *context,
         return builds[i].label;
     }
     return NULL;
+}
+
+// Compare the six contiguous uDisk allocations with an existing raw dump.
+// Keep scratch buffers off the small ARM9 stack. Check Cart is synchronous.
+const char *nrio_compare_udisk_dump(nrio_read_nand_sector read, void *context,
+                                    uint32_t sectors, const char *path)
+{
+    enum { SECTOR = 512, FIRST = 0x80000, BLOCK = 0x20000, TOTAL = 6 * BLOCK };
+    static uint8_t first[SECTOR], repeat[SECTOR], saved[SECTOR];
+    if (!read || !path || sectors < (FIRST + TOTAL) / SECTOR) return "Dump check unavailable";
+    FILE *file = fopen(path, "rb");
+    if (!file) return "No readable uDisk dump";
+    const char *result = "Dump matches 6/6 blocks";
+    if (fseek(file, 0, SEEK_END) || ftell(file) != TOTAL || fseek(file, 0, SEEK_SET)) {
+        result = "Need 768 KiB uDisk dump";
+        goto done;
+    }
+    if (!read(context, 0x40000 / SECTOR, first) ||
+        !read(context, 0x40000 / SECTOR, repeat) || memcmp(first, repeat, SECTOR)) {
+        result = "Map read failed or changed";
+        goto done;
+    }
+    for (unsigned i = 0; i < TOTAL / 0x4000; ++i) {
+        const uint8_t *p = first + 4*i;
+        uint32_t address = p[0] | (uint32_t)p[1]<<8 | (uint32_t)p[2]<<16 | (uint32_t)p[3]<<24;
+        if (address != FIRST + i*0x4000) {
+            result = "Nonstandard uDisk map";
+            goto done;
+        }
+    }
+    for (unsigned i = 0; i < TOTAL / SECTOR; ++i) {
+        const unsigned lba = FIRST / SECTOR + i;
+        if (!read(context, lba, first) || !read(context, lba, repeat)) {
+            result = "uDisk read failed";
+            break;
+        }
+        if (memcmp(first, repeat, SECTOR)) {
+            result = "uDisk reads differ";
+            break;
+        }
+        if (fread(saved, 1, SECTOR, file) != SECTOR) {
+            result = "Dump read failed";
+            break;
+        }
+        if (memcmp(first, saved, SECTOR)) {
+            result = "Dump differs from cart";
+            break;
+        }
+    }
+done:
+    return fclose(file) ? "Dump close failed" : result;
 }

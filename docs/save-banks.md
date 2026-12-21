@@ -1,6 +1,6 @@
 # N-Card 4 Mbit save banks
 
-Select **Utility Menu → 4 Mbit save banks** in nrioTool on the DSi SD.
+Select **Utility Menu → Saves → 4 Mbit save banks** in nrioTool on the DSi SD.
 The standard build only inspects the cart on this page. The original
 XuluMenu installer, snapshot tool and firmware actions remain separate.
 

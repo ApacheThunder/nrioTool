@@ -149,8 +149,13 @@ static bool approveStockRestore(const filemenu::RestorePlan &plan) {
     printf("Rollback on SD\n%s\n",plan.rollback);
     printf("\nFirst file by boot route\nStock   %s\nXulu    %s\n",
            filemenu::firstBootFile(true),filemenu::firstBootFile(false));
-    puts(plan.resume ? "\nResume interrupted restore?" : "\nReplace cart:/xmenu.dat?");
-    puts("uDisk and saves unchanged.\nKeep power connected.\n\nA Restore    B Cancel");
+    if (plan.finishOnly) {
+        puts("\nStock XMenu is installed.\nVerify both rollback copies\nand remove cart:/XULU.RBK?");
+        puts("SD copy stays.\n\nA Finish    B Cancel");
+    } else {
+        puts(plan.resume ? "\nResume interrupted restore?" : "\nReplace cart:/xmenu.dat?");
+        puts("uDisk and saves unchanged.\nKeep power connected.\n\nA Restore    B Cancel");
+    }
     // Consume the picker key. A held during entry must not confirm.
     do { swiWaitForVBlank(); scanKeys(); }
     while (nrio_slot1_allowed() && (keysHeld() & (KEY_A|KEY_B)));
@@ -228,6 +233,14 @@ static bool saveChecks(char *path, size_t capacity, const char *report, size_t b
     return false;
 }
 
+bool XuluDiskSaveIdle() {
+    if (nrioTool_check_cart_filesystem()!=NRIO_CART_FS_READY || !nrioTool_mount_report_cart())
+        return false;
+    bool idle=filemenu::saveIdle();
+    nrioTool_unmount_setup_cart();
+    return idle && nrio_slot1_allowed();
+}
+
 void RunCartChecks() {
     SelectBotConsole();
     consoleClear();
@@ -269,7 +282,7 @@ void RunCartChecks() {
             (unsigned long)m.menu_crc, bundle ? "OK" : "FAILED", filemenu::versionLabel(installed),
             (unsigned long)installed.crc, bundle ? menu : "Comparison unavailable",
             stockBoot, xuluBoot, automatic, cartBak, sdBak, journal,
-            reason ? reason : plan.resume ? "Ready to resume" : "Ready", banks,
+            reason ? reason : plan.finishOnly ? "Ready to finish" : plan.resume ? "Ready to resume" : "Ready", banks,
             (unsigned long)nrio_reads.checked, (unsigned long)nrio_reads.corrected,
             (unsigned long)nrio_reads.code_bits, (unsigned long)nrio_reads.retries,
             (unsigned long)nrio_reads.failed);

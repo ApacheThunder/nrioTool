@@ -37,7 +37,7 @@ static size_t read_file(const char *name, uint8_t *out, size_t max)
 }
 static void expect(const char *name, const uint8_t *data, size_t n)
 {
-    static uint8_t check[BANK_BYTES];
+    static uint8_t check[SETUP_REGION];
     assert(read_file(name, check, sizeof check) == n && !memcmp(data, check, n));
 }
 int __real_rename(const char *, const char *);
@@ -241,14 +241,34 @@ int main(int argc, char **argv)
     assert(bank_install(&device, &job, NULL));
     expect(DB, starter, size);
     inspect();
-    for (unsigned i = 1; i <= 774; i += (i < 768 ? 37 : 1)) {
-        fresh(128, true);
-        plan();
-        fail_at = i;
-        assert(bank_install(&device, &job, NULL));
-        assert(writes == i);
-        expect(DB, starter, size);
-        inspect();
+    for (unsigned pages = 64; pages <= 128; pages *= 2) {
+        // Three passes over two banks. Each bank is erased in full before
+        // programming. Always include every erase and both ends of each block.
+        const unsigned blocks = 128 / pages;
+        const unsigned per_bank = blocks + 128;
+        unsigned tested = 0;
+        for (unsigned i = 0; i < 6 * per_bank; ++i) {
+            unsigned step = i % per_bank;
+            if (step >= blocks && (step - blocks) % pages != 0 &&
+                (step - blocks) % pages != pages - 1 && i % 37 && !getenv("BANK_ALL_FAULTS"))
+                continue;
+            fresh(pages, true);
+            plan();
+            fail_at = i + 1;
+            const char *result = bank_install(&device, &job, NULL);
+            assert(result && strstr(result, "Bank test failed"));
+            assert(writes == fail_at && programs + erases == i);
+            expect(DB, starter, size);
+            expect(NEW, job.db, size + 16);
+            expect("sd:/BANK000/ORIGINAL.SDB", starter, size);
+            expect("sd:/BANK000/WINDOW.BIN", job.image, SETUP_REGION);
+            expect("sd:/BANK000/PLAN.BIN", (const uint8_t *)&job.plan, sizeof job.plan);
+            assert(access(OLD, F_OK));
+            inspect();
+            ++tested;
+        }
+        printf("PASS %u pages: %u interrupted writes through operation %u\n",
+               pages, tested, 6 * per_bank);
     }
     puts("PASS changed media, journal, backup mismatch, failed publication and injected NAND "
          "faults");

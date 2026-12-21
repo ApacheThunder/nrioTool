@@ -192,8 +192,52 @@ static int check_legacy(const char *path, const char *expected)
     return 0;
 }
 
+static bool dump_read(void *context, uint32_t lba, uint8_t *data)
+{
+    unsigned *reads = context;
+    if (++*reads == 6) return false;
+    return read_sector(NULL, lba, data);
+}
+
+static int check_dump(const char *path)
+{
+    const unsigned sectors = NAND_BYTES / SECTOR, bytes = 0xc0000;
+    memset(nand, 0xff, sizeof nand);
+    for (unsigned i = 0; i < 48; i++)
+        le32(nand + 0x40000 + 4*i, FIRST + 0x4000*i);
+    for (unsigned i = 0; i < bytes; ++i) nand[FIRST+i] = (uint8_t)(i ^ (i >> 11));
+    for (unsigned size = bytes - 1; size <= bytes + 1; ++size) {
+        FILE *f = fopen(path, "wbx");
+        assert(f && fwrite(nand + FIRST, 1, size, f) == size && !fclose(f));
+        const char *result = nrio_compare_udisk_dump(read_sector, NULL, sectors, path);
+        if (size != bytes) {
+            assert(!strcmp(result, "Need 768 KiB uDisk dump") && !remove(path));
+            continue;
+        }
+        assert(!strcmp(result, "Dump matches 6/6 blocks"));
+        for (unsigned i = 1; i <= 6; ++i) {
+            nand[FIRST + i*0x20000 - 1] ^= 1;
+            assert(!strcmp(nrio_compare_udisk_dump(read_sector, NULL, sectors, path),
+                           "Dump differs from cart"));
+            nand[FIRST + i*0x20000 - 1] ^= 1;
+        }
+        unsigned reads = 0;
+        assert(!strcmp(nrio_compare_udisk_dump(dump_read, &reads, sectors, path), "uDisk read failed"));
+        reads = 0;
+        assert(!strcmp(nrio_compare_udisk_dump(unstable_read, &reads, sectors, path),
+                       "Map read failed or changed"));
+        nand[0x40000 + 47*4] ^= 1;
+        assert(!strcmp(nrio_compare_udisk_dump(read_sector, NULL, sectors, path),
+                       "Nonstandard uDisk map"));
+        assert(!remove(path));
+    }
+    puts("PASS full uDisk comparison, six mismatches, wrong lengths, map and read errors");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "dump")) return check_dump(argv[2]);
     if (argc == 2 && !strcmp(argv[1], "identity")) return check_identity();
     if (argc == 4 && !strcmp(argv[1], "legacy")) return check_legacy(argv[2], argv[3]);
     assert(argc == 5);

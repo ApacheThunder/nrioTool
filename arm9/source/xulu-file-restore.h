@@ -13,6 +13,7 @@ struct RestorePlan {
     const char *from;
     char rollback[48];
     bool resume;
+    bool finishOnly;
 };
 
 inline bool saveIdle()
@@ -52,7 +53,10 @@ inline const char *reviewRestore(RestorePlan &plan)
     const int found = present(live);
     if (found < 0)
         return "Cannot read xmenu.dat.";
-    if (found && nrio_file_matches(live, plan.stockId))
+    // Power can fail after publication but before the final remount.
+    // Only offer cleanup for a verified pair of rollback copies.
+    plan.finishOnly = found && nrio_file_matches(live, plan.stockId);
+    if (plan.finishOnly && present(restoreOld) == 0)
         return "Stock XMenu already installed.";
     if (!saveIdle())
         return "Pending save or journal error.\nFinish save in XuluMenu first.";
@@ -75,17 +79,19 @@ inline const char *reviewRestore(RestorePlan &plan)
         return "Unknown STOCK.NEW kept.";
     if (!found && !(old && next))
         return "Missing xmenu.dat.\nNo verified swap to resume.";
-    if (found && old)
+    if (plan.finishOnly && (!old || next))
+        return "Check STOCK.NEW / XULU.RBK.";
+    if (found && old && !plan.finishOnly)
         return "Existing XULU.RBK kept.\nCheck interrupted restore.";
     plan.resume = !found;
-    const char *installed = found ? live : restoreOld;
+    const char *installed = plan.resume || plan.finishOnly ? restoreOld : live;
     if (!nrio_file_identify(installed, limit, &plan.menuId) || !xulu(installed, plan.menuId.bytes))
         return "Unknown menu kept.";
     snprintf(plan.rollback, sizeof plan.rollback, "sd:/nrioFiles/%08lX.XUL",
              (unsigned long)plan.menuId.crc);
     int saved = present(plan.rollback);
     if (saved < 0 || (saved && !nrio_file_matches(plan.rollback, plan.menuId)) ||
-        (plan.resume && !saved) || present(rollbackTemp))
+        ((plan.resume || plan.finishOnly) && !saved) || present(rollbackTemp))
         return "Check SD rollback files.";
     return nullptr;
 }
@@ -110,8 +116,10 @@ inline const char *restoreStock(const RestorePlan &approved)
     if (auto stop = reviewRestore(plan))
         return stop;
     if (!same(approved.menuId, plan.menuId) || !same(approved.stockId, plan.stockId) ||
-        approved.resume != plan.resume || approved.from != plan.from)
+        approved.resume != plan.resume || approved.finishOnly != plan.finishOnly ||
+        approved.from != plan.from)
         return "Menu or backup changed.";
+    if (plan.finishOnly) return nullptr;
     if (!plan.resume) {
         puts("Preserving XuluMenu on SD...");
         if (!directory("sd:/nrioFiles") ||
@@ -141,9 +149,10 @@ inline const char *restoreStock(const RestorePlan &approved)
 // the published stock file and the independent SD rollback.
 inline const char *finishRestore(const RestorePlan &plan)
 {
-    if (!nrio_file_matches(live, plan.stockId) || !nrio_file_matches(plan.from, plan.stockId) ||
-        !nrio_file_matches(plan.rollback, plan.menuId) ||
-        !nrio_file_matches(restoreOld, plan.menuId))
+    RestorePlan checked{};
+    if (reviewRestore(checked) || !checked.finishOnly || checked.from != plan.from ||
+        !same(checked.stockId, plan.stockId) || !same(checked.menuId, plan.menuId) ||
+        strcmp(checked.rollback, plan.rollback))
         return "Recheck failed. Keep XULU.RBK.";
     if (unlink(restoreOld))
         return "Stock verified. XULU.RBK kept.";

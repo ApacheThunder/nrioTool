@@ -13,10 +13,15 @@ int BottomConsoleRow(void);
 void BottomConsoleQueuedColor(bool enabled);
 /* Bottom-only file workspace. Coordinates are pixels; rect x/width are even. */
 enum { WORK_BG = 1, WORK_PANEL, WORK_KEY, WORK_EDGE, WORK_FOCUS, WORK_ACCENT, WORK_INPUT };
+void DrawPicker(const char *title, const char *const *names, unsigned count,
+                unsigned first, unsigned selected, bool exits);
 void WorkspaceBegin(void);
 void WorkspaceEnd(void);
 void WorkspaceRect(unsigned x, unsigned y, unsigned w, unsigned h, unsigned color);
 void WorkspaceAt(unsigned x, unsigned y);
+unsigned WorkspaceTextWidth(const char *text);
+void WorkspaceLabel(unsigned x, unsigned y, unsigned width, const char *text,
+                    unsigned background, bool queued, int offset);
 void WorkspaceFooter(const char *label);
 void WorkspaceButton(unsigned x, unsigned y, unsigned w, unsigned h, const char *label, bool focused);
 /* Temporarily replace the top art with the debug background and restore it on exit. */

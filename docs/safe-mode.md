@@ -11,7 +11,7 @@ actually load before picking a repair.
 ## Fix a stock safe-mode ROM for DSi
 
 1. If the cart white-screens only when launched by another homebrew app, try launching the cart directly from the DSi System Menu first. These are different boot paths.
-2. In Check Cart, look at **Boot tables**. If the primary shows **Stock safe mode**, choose **Utility Menu → Advanced NAND tools → Patch safe mode for DSi**. The tool can prepare the patch from the cart’s own recognized ROM. You don’t need to supply a file.
+2. In Check Cart, look at **Boot tables**. If the primary shows **Stock safe mode**, choose **Utility Menu → Recovery → Advanced NAND tools → Patch safe mode for DSi**. The tool can prepare the patch from the cart’s own recognized ROM. You don’t need to supply a file.
 3. If you supply an optional `nrioFiles/safe-mode.nds`, it must match the live ROM outside the header and ARM7 sectors and carry a recognized relocation patch. The targeted patch requires the header and ARM7 sector to be in block 0.
 4. After the backup and preflight, hold **L + R** and press **A**. Wait for verification, then test direct boot from the DSi System Menu.
 
@@ -62,7 +62,7 @@ stop the conversion.
 This replaces the old direct-boot ROM route and can overwrite parts of its
 ROM. It does not format the filesystem. Power loss before completion can
 still interrupt the conversion, so keep the backup on independent storage.
-After verifying normal boot, choose **Utility Menu → Install XuluMenu (file)**
+After verifying normal boot, choose **Utility Menu → XuluMenu → Install XuluMenu (file)**
 to install the file menu while keeping the working firmware.
 
 Apache Thunder reported four successful direct-boot bootleg conversions.

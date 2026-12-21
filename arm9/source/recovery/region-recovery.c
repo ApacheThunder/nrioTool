@@ -85,10 +85,29 @@ static bool verify_archive_source(const struct nrio_raw_info *info,
                                    uint8_t *snapshot);
 
 struct verified_source {
+    struct nrio_boot_rom primary;
+    uint32_t primary_map[SAFE_LIMIT / MAP_BYTES];
     const uint8_t *table;
     const struct boot_payload_range *payload;
     const struct nrio_udisk_archive *archive;
 };
+
+/* A verified hidden image is safe to replace only while the same
+   primary recovery route still maps entirely below the secondary table. */
+static bool same_primary_route(const struct verified_source *source, uint32_t sectors)
+{
+    struct nrio_boot_rom current = nrio_inspect_boot(NRIO_RAW_PRIMARY_TABLE, sectors);
+    const struct nrio_boot_rom *old = &source->primary;
+    if (current.kind != old->kind || current.address != old->address ||
+        current.arm7_address != old->arm7_address || current.size != old->size ||
+        current.handoff != old->handoff || current.size > SAFE_LIMIT) return false;
+    for (uint32_t offset = 0; offset < current.size; offset += MAP_BYTES) {
+        uint32_t address;
+        if (!read_mapping(NRIO_RAW_PRIMARY_TABLE, offset, &address) ||
+            address != source->primary_map[offset / MAP_BYTES]) return false;
+    }
+    return true;
+}
 
 static const struct boot_payload_range *known_xulu_header(const uint8_t *header)
 {
@@ -330,7 +349,35 @@ static void report_boot_tail_hint(void)
 
 enum { MAX_CUSTOM_CHUNKS = 8, MAX_CUSTOM_BYTES = MAX_CUSTOM_CHUNKS * UDISK_ALLOCATION_BYTES };
 
+static bool read_upgrade_sector(void *unused, uint32_t lba, uint8_t sector[512])
+{
+    (void)unused;
+    return nrio_recovery_read(lba, 1, sector);
+}
+
+// Only the managed install uses the six-block stock secondary route.
+// An archive label or a compact header alone cannot qualify the cart.
+static bool disk_source(const struct nrio_raw_info *info, uint32_t *result)
+{
+    static uint8_t sector[SECTOR], again[SECTOR];
+    uint32_t map;
+    if (nrio_boot_fingerprint(read_upgrade_sector, NULL, info->sectors, NRIO_RAW_SECONDARY_TABLE,
+                              UDISK_ALLOCATION_BYTES, &map) != NRIO_BOOT_HASH_OK ||
+        map != 0xd9d5e30a) return false;
+    uint32_t crc = UINT32_MAX;
+    for (unsigned off = 0; off < UDISK_BYTES; off += SECTOR) {
+        uint32_t lba = (UDISK_PAYLOAD_NAND_OFFSET + off) / SECTOR;
+        if (!nrio_recovery_read(lba, 1, sector) || !nrio_recovery_read(lba, 1, again) ||
+            memcmp(sector, again, SECTOR)) return false;
+        crc = nrio_update_crc32(crc, sector, SECTOR);
+    }
+    *result = crc ^ UINT32_MAX;
+    return true;
+}
+
 struct hidden_payload {
+    const struct verified_source *disk_route;
+    uint32_t disk_crc;
     FILE *file;
     uint32_t chunks[MAX_CUSTOM_CHUNKS];
     uint32_t raw_bytes;
@@ -623,7 +670,14 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
             goto done;
         }
         const char *label = region_block_label(xulu, i);
-        if (block_count < 8) region_report("%s 0x%08lX ready\n", label, (unsigned long)lba * SECTOR);
+        if (xulu && xulu->disk_route) {
+            // Keep each row below 32 columns, including the secondary map.
+            region_report("%lu/%lu %-8s %08lX OK\n", (unsigned long)block_count + 1,
+                          (unsigned long)expected_blocks, i < xulu->payload_sectors ? "Firmware" : "Boot map",
+                          (unsigned long)lba * SECTOR);
+        } else if (block_count < 8) {
+            region_report("%s 0x%08lX ready\n", label, (unsigned long)lba * SECTOR);
+        }
         if (log) fprintf(log, "%s 0x%08lX backed up, CRC %08lX\n",
                          label, (unsigned long)lba * SECTOR, (unsigned long)header[3]);
         ++block_count;
@@ -637,6 +691,12 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
             goto done;
         }
         temporary[0] = '\0';
+    }
+    if (preview && xulu && xulu->disk_route) {
+        region_report("Review passed.\n%lu blocks reviewed.\nSafe mode kept. No writes.\n",
+                      (unsigned long)block_count);
+        success = true;
+        goto done;
     }
     if (preview) {
         nrio_region_screen("Conversion preview");
@@ -680,9 +740,19 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
         goto done;
     }
 
-    if (source && (source->archive
-        ? !verify_archive_source(info, source->archive, source->table, snapshot)
-        : bypass_source_payload(info, source->table, false) != source->payload)) {
+    if (xulu && xulu->disk_route) {
+        uint32_t current;
+        if (!same_primary_route(xulu->disk_route, info->sectors) ||
+            nrio_inspect_boot(NRIO_RAW_SECONDARY_TABLE, info->sectors).address != UDISK_PAYLOAD_NAND_OFFSET ||
+            !disk_source(info, &current) || current != xulu->disk_crc) {
+            region_report("Boot data changed. No writes.\n");
+            goto done;
+        }
+    }
+    if (source && (!same_primary_route(source, info->sectors) ||
+                   (source->archive
+                        ? !verify_archive_source(info, source->archive, source->table, snapshot)
+                        : bypass_source_payload(info, source->table, false) != source->payload))) {
         nrio_region_screen("Write stopped");
         region_report("%s\n", "Source firmware changed.\nNo NAND writes were made.");
         goto done;
@@ -1277,12 +1347,6 @@ done:
     free(original);
 }
 
-static bool read_upgrade_sector(void *unused, uint32_t lba, uint8_t sector[512])
-{
-    (void)unused;
-    return nrio_recovery_read(lba, 1, sector);
-}
-
 /* Match the installed executable through the live map, not just its
    header. Read only within the early allocations, allowing skipped blocks. */
 static const struct boot_payload_range *bypass_source_payload(const struct nrio_raw_info *info,
@@ -1471,6 +1535,10 @@ static void install_stock_udisk(const char *root, const struct nrio_raw_info *in
     enum nrio_udisk_layout layout = bios
         ? nrio_udisk_classify(read_upgrade_sector, NULL, info->sectors) : NRIO_UDISK_LAYOUT_UNKNOWN;
     bool known_safe_mode = primary.kind == NRIO_BOOT_STOCK || primary.kind == NRIO_BOOT_PATCHED;
+    if (layout == NRIO_UDISK_LAYOUT_READ_ERROR) {
+        region_report("%s\n", "Cannot read uDisk layout.\nNo changes made.");
+        return;
+    }
     if (layout == NRIO_UDISK_LAYOUT_STOCK_145 &&
         (known_safe_mode || (primary.kind == NRIO_BOOT_UDISK && primary.address == secondary.address))) {
         region_report("%s\n", "Stock uDisk 1.45 detected.\nNo upgrade needed.");
@@ -1519,7 +1587,7 @@ static void install_stock_udisk(const char *root, const struct nrio_raw_info *in
 
     uint8_t *map = NULL, *payload = NULL, *source_table = NULL, *archive_map = NULL;
     struct nrio_sector_patch *patches = NULL;
-    struct verified_source source = {0};
+    struct verified_source source = {.primary = primary};
     if (replace_xulu) {
         source_table = malloc(NRIO_RAW_TABLE_BYTES);
         if (!source_table ||
@@ -1553,6 +1621,10 @@ static void install_stock_udisk(const char *root, const struct nrio_raw_info *in
     }
     region_report("%s\n", "Using built-in 1.45 data.");
 
+    if (primary.size > SAFE_LIMIT) {
+        region_report("%s\n", "Primary safe mode too large.");
+        goto done;
+    }
     for (uint32_t offset = 0; offset < primary.size; offset += MAP_BYTES) {
         uint32_t address;
         if (!read_mapping(NRIO_RAW_PRIMARY_TABLE, offset, &address) ||
@@ -1560,6 +1632,7 @@ static void install_stock_udisk(const char *root, const struct nrio_raw_info *in
             region_report("%s\n", "Primary safe mode leaves its\nverified early NAND region.");
             goto done;
         }
+        source.primary_map[offset / MAP_BYTES] = address;
     }
 
     bool stock_map = true, empty_map = true;
@@ -1873,9 +1946,10 @@ bool nrio_convert_direct_boot(const char *root, const struct nrio_raw_info *info
 }
 
 /* A raw compact SRL, not a normal .nds or an updater with sector tags. */
-void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot)
+static void install_custom(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot,
+                           bool managed, bool preview)
 {
-    const char *title = "Install custom uDisk";
+    const char *title = managed ? "Install XuluDisk 0.4" : "Install custom uDisk";
     if (!root) {
         puts("Need independent storage\nfor the ROM and backup.");
         return;
@@ -1901,6 +1975,40 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
     }
     uint32_t map_address = direct ? NRIO_RAW_PRIMARY_TABLE : NRIO_RAW_SECONDARY_TABLE;
     struct nrio_boot_rom current = direct ? primary : secondary;
+    struct verified_source route = {.primary = primary};
+    uint32_t live_crc = 0;
+    if (managed) {
+        if (!safe || (isDSiMode() && primary.kind != NRIO_BOOT_PATCHED) ||
+            direct || seed_secondary || current.address != UDISK_PAYLOAD_NAND_OFFSET ||
+            !primary.size || primary.size > SAFE_LIMIT) {
+            puts("Unsupported boot route.\nKeep current firmware.");
+            return;
+        }
+        for (uint32_t off=0; off<primary.size; off+=MAP_BYTES) {
+            uint32_t addr;
+            if (!read_mapping(NRIO_RAW_PRIMARY_TABLE,off,&addr) ||
+                !full_map_entry(addr,info->sectors) || addr>=NRIO_RAW_SECONDARY_TABLE) {
+                puts("Unsafe primary map.");
+                return;
+            }
+            route.primary_map[off/MAP_BYTES]=addr;
+        }
+        puts("Checking six allocations...");
+        if (!disk_source(info,&live_crc)) {
+            puts("Map or read mismatch.");
+            return;
+        }
+        const char *source = live_crc == NRIO_XULUDISK_CRC ? NRIO_XULUDISK_NAME :
+            live_crc == 0x3dbef02e ? "Stock uDisk 1.45" :
+            live_crc == 0xb7ccd565 ? "Autoboot Compact" :
+            live_crc == 0x1818c963 || live_crc == 0x437e9ec8 ? "XuluDisk 0.3" : NULL;
+        printf("Cart %08lX\n%s\n", (unsigned long)live_crc, source ? source : "Unknown. No changes.");
+        if (!source) return;
+        if (live_crc == NRIO_XULUDISK_CRC) {
+            puts("Already installed. Verified.\nNo writes needed.");
+            return;
+        }
+    }
     bool replace_runtime = current.address == UDISK_PAYLOAD_NAND_OFFSET;
     /* Do not confuse a random compact ROM in the secondary slot with a
        writable standard runtime allocation. No relocation is attempted. */
@@ -1944,10 +2052,10 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
     uint8_t *before = malloc(UDISK_ALLOCATION_BYTES);
     struct nrio_sector_patch *patches = NULL;
     char path[64];
-    snprintf(path, sizeof(path), "%s/udisk-replacement.nds", root);
+    snprintf(path, sizeof(path), managed ? "%s/XuluDisk.nds" : "%s/udisk-replacement.nds", root);
     input.file = fopen(path, "rb");
     if (!buffer || !map || !before || !input.file || fseek(input.file, 0, SEEK_END)) {
-        puts("Need udisk-replacement.nds\nin nrioFiles and free RAM.");
+        puts(managed ? "Need nrioFiles/XuluDisk.nds\nand free RAM." : "Need udisk-replacement.nds\nin nrioFiles and free RAM.");
         goto done;
     }
     long length = ftell(input.file);
@@ -1958,7 +2066,7 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
     input.raw_bytes = (uint32_t)length;
     if (!read_custom_chunk(&input, 0, buffer)) goto done;
     uint32_t used = word(buffer + 0x80);
-    if (used != input.raw_bytes || !replacement_header(buffer, used)) {
+    if ((managed && used != NRIO_XULUDISK_BYTES) || used != input.raw_bytes || !replacement_header(buffer, used)) {
         puts("Need a compact ROM whose file\nsize matches its header.");
         goto done;
     }
@@ -2008,9 +2116,20 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
             }
         }
     }
+    uint32_t target_crc = UINT32_MAX;
     for (uint32_t i = 0; i < chunks; ++i) {
         if (!read_custom_chunk(&input, i, buffer)) goto done;
+        if (managed) target_crc = nrio_update_crc32(target_crc, buffer, UDISK_ALLOCATION_BYTES);
         input.chunks[i] = nrio_update_crc32(UINT32_MAX, buffer, UDISK_ALLOCATION_BYTES) ^ UINT32_MAX;
+    }
+    if (managed) {
+        if ((target_crc ^ UINT32_MAX) != NRIO_XULUDISK_CRC || payload_sectors * SECTOR != UDISK_BYTES) {
+            puts("Wrong XuluDisk build.\nNo changes made.");
+            goto done;
+        }
+        input.disk_route = &route;
+        input.disk_crc = live_crc;
+        puts("Target " NRIO_XULUDISK_NAME);
     }
     /* A 128-page erase block can include one trailing padding allocation. */
     if (payload_sectors < blocks * block_sectors) {
@@ -2069,8 +2188,17 @@ void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *inf
         : seed_secondary
             ? "Write uDisk payload first.\nCreate second table at 0x40000."
             : "Write uDisk payload first.\nUpdate second table at 0x40000.\nOther map bytes are kept.";
-    run_plan(root, info, snapshot, patches, payload_sectors + map_sectors, title,
-             false, buffer, NULL, &input, warning, PLAN_WRITE);
+    if (managed) warning = "Replace hidden uDisk only.\nKeep safe mode and files.\nDo not interrupt power.";
+    bool ok = run_plan(root, info, snapshot, patches, payload_sectors + map_sectors, title,
+                       false, buffer, NULL, &input, warning, preview ? PLAN_PREVIEW : PLAN_WRITE);
+    if (ok && managed && !preview) {
+        uint32_t check;
+        if (!same_primary_route(&route,info->sectors) || !disk_source(info,&check) ||
+            check != NRIO_XULUDISK_CRC) {
+            nrio_region_screen("Final check failed");
+            puts("Keep the backup and review\nCheck Cart before rebooting.");
+        } else puts("XuluDisk 0.4 verified.");
+    }
 done:
     if (previous.file) fclose(previous.file);
     if (input.file) fclose(input.file);
@@ -2078,6 +2206,17 @@ done:
     free(before);
     free(map);
     free(buffer);
+}
+
+void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot)
+{
+    install_custom(root,info,snapshot,false,false);
+}
+
+void nrio_manage_xuludisk(const char *root, const struct nrio_raw_info *info,
+                          uint8_t *snapshot, bool preview)
+{
+    install_custom(root,info,snapshot,true,preview);
 }
 
 void nrio_install_region(const char *root, const struct nrio_raw_info *info,

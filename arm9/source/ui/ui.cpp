@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "ui.h"
+#include "browser-art.h"
 #include "font.h"
 
 #include "topScreen.h"
@@ -16,7 +17,7 @@ static unsigned queuedPalette = 15;
 
 static int bg;
 static int bgSub;
-static bool workspaceActive;
+static bool workspaceActive, pickerPalette;
 static u8 menuShadow[256];
 static bool menuShadowReady;
 static bool topDebug;
@@ -51,21 +52,66 @@ void WorkspaceRect(unsigned x, unsigned y, unsigned w, unsigned h, unsigned colo
 	}
 }
 
-void WorkspaceBegin() {
+static void BeginPanel(bool menu) {
 	SelectBotConsole();
 	consoleClear();
 	BottomConsoleQueuedColor(false);
-	if (!workspaceActive) {
-		workspaceActive = true;
-		BG_PALETTE_SUB[WORK_BG] = RGB15(2, 4, 8);
-		BG_PALETTE_SUB[WORK_PANEL] = RGB15(4, 7, 12);
-		BG_PALETTE_SUB[WORK_KEY] = RGB15(7, 11, 16);
-		BG_PALETTE_SUB[WORK_EDGE] = RGB15(10, 15, 20);
-		BG_PALETTE_SUB[WORK_FOCUS] = RGB15(8, 14, 23);
-		BG_PALETTE_SUB[WORK_ACCENT] = RGB15(12, 23, 30);
-		BG_PALETTE_SUB[WORK_INPUT] = RGB15(3, 5, 9);
+	if (!workspaceActive || menu!=pickerPalette) {
+		workspaceActive=true;
+		pickerPalette=menu;
+		picker::palette(BG_PALETTE_SUB,botConsolePal,menu);
 	}
-	WorkspaceRect(0, 0, 256, 192, WORK_BG);
+}
+
+// Shared with the workspace label strip. Only one screen is active at a time.
+static u8 pixels[256*192] __attribute__((aligned(32)));
+
+void WorkspaceBegin() {
+	BeginPanel(false);
+	picker::backdrop(pixels,reinterpret_cast<const u8 *>(botConsoleBitmap));
+	DC_FlushRange(pixels,sizeof pixels);
+	dmaCopy(pixels,bgGetGfxPtr(bgSub),sizeof pixels);
+}
+
+void DrawPicker(const char *title, const char *const *names, unsigned count,
+                unsigned first, unsigned selected, bool exits) {
+	picker::render(pixels,reinterpret_cast<const u8 *>(botConsoleBitmap),title,names,{count,first,selected},exits);
+	DC_FlushRange(pixels,sizeof pixels);
+	swiWaitForVBlank();
+	BeginPanel(true);
+	dmaCopy(pixels,bgGetGfxPtr(bgSub),sizeof pixels);
+}
+
+static void PublishBrowser(bool top, bool wait) {
+	DC_FlushRange(pixels,sizeof pixels);
+	if (wait) swiWaitForVBlank();
+	if (top) {
+		SelectTopConsole();
+		consoleClear();
+		browserArt::colors(BG_PALETTE,botConsolePal);
+		dmaCopy(pixels,bgGetGfxPtr(bg),sizeof pixels);
+		SelectBotConsole();
+	} else {
+		BeginPanel(true);
+		browserArt::colors(BG_PALETTE_SUB,botConsolePal);
+		dmaCopy(pixels,bgGetGfxPtr(bgSub),sizeof pixels);
+	}
+}
+
+void DrawBrowser(const BrowserView *view, const BrowserActions *actions) {
+	browserArt::Canvas canvas{pixels,reinterpret_cast<const u8 *>(botConsoleBitmap)};
+	canvas.topScreen(*view,actions);
+	PublishBrowser(true,true);
+	if (actions) canvas.actionScreen(*actions);
+	else canvas.bottomScreen(*view);
+	PublishBrowser(false,true);
+}
+
+void BrowserDialog(const char *title,const char *body,const char *controls,int percent,int focus) {
+	browserArt::Canvas canvas{pixels,reinterpret_cast<const u8 *>(botConsoleBitmap)};
+	canvas.dialog(title,body,controls,percent,focus);
+	// Never wait a frame per chunk while the transfer callback owns I/O.
+	PublishBrowser(false,percent<0);
 }
 
 void WorkspaceEnd() {
@@ -82,20 +128,44 @@ void WorkspaceAt(unsigned x, unsigned y) {
 	btConsole.cursorY = y / 8 - btConsole.windowY;
 }
 
+unsigned WorkspaceTextWidth(const char *text) {
+	return ui::measure(text);
+}
+
+static void DrawLabel(unsigned x, unsigned y, unsigned w, const char *label, unsigned bg,
+                      bool queued, int offset, ui::Align alignment) {
+	if (x>=256 || y>192-ui::lineHeight || w>256-x || w<10) return;
+	// The 8-bit BG cannot be written one byte at a time. Keep both ends even.
+	if (x&1) { ++x; --w; }
+	w&=~1u;
+	const bool active=bg==WORK_FOCUS;
+	picker::Ink ink=queued?(active?picker::ActiveMark:picker::Mark):
+	    active?picker::Selected:bg==WORK_INPUT?picker::Field:bg==WORK_KEY?picker::Key:
+	    bg==WORK_BG?picker::Title:picker::Normal;
+	for (unsigned i=0;i<ui::lineHeight;++i) memset(pixels+i*256,bg,w);
+	picker::text(pixels,0,0,w,label,ink,alignment,offset);
+	volatile u16 *vram=bgGetGfxPtr(bgSub);
+	for (unsigned row=0;row<ui::lineHeight;++row) {
+		const u8 *src=pixels+row*256;
+		volatile u16 *dst=vram+(y+row)*128+x/2;
+		for (unsigned i=0;i<w;i+=2) dst[i/2]=src[i]|src[i+1]<<8;
+	}
+}
+
+void WorkspaceLabel(unsigned x, unsigned y, unsigned width, const char *text,
+                    unsigned background, bool queued, int offset) {
+	DrawLabel(x,y,width,text,background,queued,offset,ui::Left);
+}
+
 void WorkspaceFooter(const char *label) {
-	const unsigned cells = strnlen(label, 30);
-	WorkspaceRect(8, 172, 240, 18, WORK_PANEL);
-	WorkspaceAt(((32 - cells) / 2) * 8, 176);
-	printf("%.30s", label);
+	WorkspaceRect(8,172,240,18,WORK_PANEL);
+	DrawLabel(12,173,232,label,WORK_PANEL,false,-1,ui::Center);
 }
 
 void WorkspaceButton(unsigned x, unsigned y, unsigned w, unsigned h, const char *label, bool focused) {
-	WorkspaceRect(x + 2, y, w - 4, h, focused ? WORK_ACCENT : WORK_EDGE);
-	WorkspaceRect(x, y + 2, w, h - 4, focused ? WORK_FOCUS : WORK_KEY);
-	WorkspaceRect(x + 2, y + 2, w - 4, h - 4, focused ? WORK_FOCUS : WORK_KEY);
-	const unsigned ink = strlen(label) * 8;
-	WorkspaceAt((x + (w - ink + 8) / 2) & ~7u, (y + h / 2) & ~7u);
-	fputs(label, stdout);
+	WorkspaceRect(x+2,y,w-4,h,focused?WORK_ACCENT:WORK_EDGE);
+	WorkspaceRect(x,y+2,w,h-4,focused?WORK_FOCUS:WORK_KEY);
+	DrawLabel(x+2,y+(h-ui::lineHeight)/2,w-4,label,focused?WORK_FOCUS:WORK_KEY,false,-1,ui::Center);
 }
 
 void MenuCanvasBegin() {
@@ -229,21 +299,9 @@ void TopDebugOverlayBegin() {
 void BrowserHelp(const char *title, const char *first, const char *second, const char *third,
                  const char *detail, const char *name) {
 	if (!topOverlayActive) return;
-	SelectTopConsole();
-	consoleClear();
-	printf("%.29s\n\n", title);
-	if (first) printf("%.29s\n\n", first);
-	if (second) printf("%.29s\n\n", second);
-	if (third) printf("%.29s\n\n", third);
-	if (detail) printf("\n%.29s\n", detail);
-	// Wrap at 29 columns so the console never wraps underneath us.
-	// Replace unprintable bytes just as the bottom file listing does.
-	for (unsigned i = 0; name && name[i] && i < 116; ++i) {
-		if (i && i % 29 == 0) putchar('\n');
-		const unsigned char c = name[i];
-		putchar(i == 115 && name[i + 1] ? '~' : c >= 32 && c < 127 ? c : '?');
-	}
-	SelectBotConsole();
+	browserArt::Canvas canvas{pixels,reinterpret_cast<const u8 *>(botConsoleBitmap)};
+	canvas.help(title,first,second,third,detail,name);
+	PublishBrowser(true,false);
 }
 
 void TopDebugOverlayEnd() {

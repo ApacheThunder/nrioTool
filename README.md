@@ -36,13 +36,13 @@ It checks the NAND, boot spare records, boot tables, and filesystem without writ
 
 ## Check 4 Mbit save banks
 
-Use **Utility Menu → 4 Mbit save banks** to check registration and ECC
+Use **Utility Menu → Saves → 4 Mbit save banks** to check registration and ECC
 without changing the cartridge. See [bank results and setup limits](docs/save-banks.md).
 The regular build does not enable bank programming on this page.
 
 ## Inspect a cart before updating
 
-Choose **Utility Menu → XuluMenu status** on DSi. The report reads the
+Choose **Utility Menu → XuluMenu → Status** on DSi. The report reads the
 cart without installing anything. Both this screen and **Run checks (read only)**
 show the menu version and CRC32 for recognized builds. For example,
 `1.5.1-8` means eight commits after the XuluMenu 1.5.1 tag. The number
@@ -97,9 +97,14 @@ existing backups.
 
 ## Features
 
-* **Main Menu** opens **Utility Menu**, **Dump Cart Data**, or **File Browser**, in that order. The dump menu groups the ROM, banner, SRL, and raw NAND exports available for the cart. Use **Up/Down** and **A**, or tap a menu item to highlight it and tap the highlighted row to open it.
-* **Utility Menu → Recover unbootable cart** runs a raw NAND check and can restore block 0 from DSi SD. [Recovery guide](docs/recover-a-bricked-cart.md#recover-an-unbootable-cart-from-dsi-sd)
-* **Utility Menu** keeps **Check Cart**, **Export support reports**, and **Export recovery bundle** directly accessible. It also opens **Advanced NAND tools**, builds update files, and mounts USB with a detected Slot-2 writer. The C1 read test is grouped under **Advanced diagnostics**. In DSi mode it also provides **DLDI Menu**, **Open XuluMenu file browser**, and **Boot GodMode9Nrio**.
+* **Main Menu** opens **Utility Menu**, **Dump Cart Data**, or **File Browser**, in that order. The dump menu groups the ROM, banner, SRL, and raw NAND exports available for the cart. Use **D-pad Up/Down** and **A**, or tap a menu item to highlight it and tap the highlighted row to open it. Use **D-pad Left/Right** to page through long menus. **B** goes back.
+* **Utility Menu → Recovery → Recover unbootable cart** runs a raw NAND check and can restore block 0 from DSi SD. [Recovery guide](docs/recover-a-bricked-cart.md#recover-an-unbootable-cart-from-dsi-sd)
+* **Utility Menu** opens **Check Cart** and **XuluDisk Manager** directly. A detected Slot-2 writer adds **Mount USB drive**. The available groups depend on the console, cart and storage.
+  * **XuluMenu** contains the bundled browser, settings, version checks and file installation or restoration.
+  * **Saves** contains snapshots and 4 Mbit bank checks.
+  * **Diagnostics** contains combined checks, B7 review, support reports and advanced tests.
+  * **Recovery** contains the recovery bundle, unbootable cart support and advanced NAND tools.
+  * **More tools** contains GodMode9Nrio, the update file builder and DLDI operations.
 * **Convert direct-boot cart** installs safe mode and stock uDisk for recognized layouts. Apache Thunder reported four successful hardware conversions. Use **Preview cart conversion** first. [Conversion and recovery guide](docs/safe-mode.md#convert-a-direct-boot-cart)
 * **File Browser** switches between available volumes and supports whole-folder copy, batch file copy and cut, paste previews, filename conflict choices, rename, confirmed folder deletion, and a touch keyboard. Tap a drive tab to switch, or use **L/R**. Tap a row to select it and tap the selected row to open it. **Y** or **Exit** leaves from any folder. Physical controls and the selected name are on the top screen. Long selected names scroll in place. A long folder path scrolls when the selected name fits. Tap **Paste** after copying or cutting, or use **X → Paste here**. The keyboard has touch **Shift**, **Sym**, **Space**, and **Del**, plus **L/R** to move the filename cursor and **START** to save. GodMode9Nrio remains available.
 * **DLDI Menu** is available in DSi mode. It keeps the FAT-image dump and can dump or restore logical FAT sector 0 without mounting the cart filesystem. Restore requires an exact 512-byte FAT boot sector or FAT MBR, saves the existing sector, and verifies the write after restarting the driver. Just looking at the menu no longer forces a reboot.
@@ -114,7 +119,7 @@ make it bootable. Use the file installer for XuluMenu.
 In DSi mode, **Boot GodMode9Nrio** uses an existing
 `sd:/nrioFiles/GM9Nrio.nds` or extracts the bundled copy if needed.
 
-**Utility Menu → Open XuluMenu file browser** starts the included retail
+**Utility Menu → XuluMenu → Open file browser** starts the included retail
 launcher in DSi mode. Run `sd:/nrioTool.nds` with an N-Card inserted,
 then press **A** on a DS or DSi-enhanced game. Holding **B** while starting
 nrioTool opens the same browser. Standard DS saves use `.SAV` and DSi-enhanced
@@ -131,7 +136,7 @@ in place. Check for a [legacy boot override](docs/update-and-format.md#boot-a-la
 if Pokémon Diamond loads older progress.
 
 Run `sd:/nrioTool.nds` in DSi mode with the N-Card inserted. Choose
-**Utility Menu → Install XuluMenu (file)** once. The bundled menu installs
+**Utility Menu → XuluMenu → Install XuluMenu (file)** once. The bundled menu installs
 immediately. Keep power connected until the result appears. This operation
 uses the N-Card filesystem and SD only. It leaves hidden uDisk, save banks,
 save files and pending save records untouched.
@@ -152,12 +157,13 @@ save files and pending save records untouched.
   `XULU.NEW` can resume. Preserve any `XULU.OLD` until you have verified
   the working menu.
 
-To return to stock, select **Utility Menu → Restore stock XMenu (file)**.
-The first screen is read-only. **B** cancels and **A** confirms the swap.
+To return to stock, select **Utility Menu → XuluMenu → Restore stock XMenu**.
+The first screen is read-only. **B** cancels. **A** confirms the swap or
+finishes verification if stock XMenu was already restored before an interruption.
 Read the [backup requirements and interruption instructions](docs/update-and-format.md#restore-stock-xmenu)
 before confirming.
 
-**Utility Menu → XuluMenu settings** on DSi edits the N-Card's
+**Utility Menu → XuluMenu → Settings** on DSi edits the N-Card's
 `DSYSTEM/XULU.INI`. Use **D-pad Up/Down** to select an option, **D-pad Left/Right**
 to change it, START to save and B to cancel. Saving verifies a temporary
 copy, rotates the previous settings to `XULU.CBK` and checks the final file.
@@ -178,7 +184,7 @@ initializes Slot-1 on both CPUs, checks the existing ROM map, and starts
 XMenu without rebuilding that map or installing firmware. The menu file
 does not have to match the bundled XMenu. The map check supports FAT12,
 FAT16, and FAT32 with clusters of at least 16 KiB. If the map check fails, use
-**Utility Menu → Advanced diagnostics → Compare XMenu map** to see what
+**Utility Menu → Diagnostics → Advanced diagnostics → Compare XMenu map** to see what
 differs. Move any `autorun1.nds`, `autorun2.nds`, or `autorun3.nds` aside
 if it takes priority. Back out if uDisk shows a format prompt.
 
@@ -189,7 +195,7 @@ read-only capture of NAND `0x200000–0x2FFFFF`.
 `nrioFiles/cart-rom-NNN.nds` on DSi SD or separate writable Slot-2
 storage. This is different from the 22-sector raw `stage1.bin` below.
 
-To collect both views, use **Utility Menu → Export recovery bundle**.
+To collect both views, use **Utility Menu → Recovery → Export recovery bundle**.
 It can save a block-0 backup and Check Cart report even if the ROM
 cannot be read. [Recovery bundle instructions](docs/diagnose-and-back-up.md#export-a-recovery-bundle)
 
@@ -233,6 +239,8 @@ The recovery features were developed with assistance from AI language models. So
 
 ## Credits
 
+The menu, browser and touch controls share XuluMenu’s offline M PLUS Rounded 1c Medium atlas. See the [SIL Open Font License](XuluMenu/assets/fonts/OFL.txt). Technical reports retain the fixed-width console so addresses and checksums line up.
+
 - lifehackerhansol for improvements to file read logic.
 - SylverReZ for troubleshooting bugs.
 
@@ -267,7 +275,7 @@ still stops the transfer. Remount before retrying. Run
 ## Read-only save snapshots
 
 Launch nrioTool directly from the DSi SD with the N-Card inserted, before
-booting the cart's menu. Choose **Utility Menu → Save snapshot (read only)**.
+booting the cart's menu. Choose **Utility Menu → Saves → Save snapshot (read only)**.
 Use **A** to capture the pending save. If the journal is missing, use **X**
 to choose a comparison `.SAV` or **A** to capture raw memory alone. A valid
 pending record takes precedence over the comparison file.
@@ -307,6 +315,6 @@ The reviewer does not install saves or change the N-Card.
 
 ### Combined checks
 
-On a DSi with SD access and an unlocked N-Card, choose **Utility Menu → Run checks (read only)**. This checks the menu build, boot file priority, Auto XMenu, stock backups, save journal, restore readiness, bank registration and read errors in one session. It uses a read-only cart mount and saves a new verified report on the SD starting at `sd:/QA000.TXT`. Press **A** or **B** to return.
+On a DSi with SD access and an unlocked N-Card, choose **Utility Menu → Diagnostics → Run checks (read only)**. This checks the menu build, boot file priority, Auto XMenu, stock backups, save journal, restore readiness, bank registration and read errors in one session. It uses a read-only cart mount and saves a new verified report on the SD starting at `sd:/QA000.TXT`. Press **A** or **B** to return.
 
 A pending save can block a restore. Leave the journal and backups in place. The review never starts a restore. Read counters cover this session only and do not represent a full surface scan.

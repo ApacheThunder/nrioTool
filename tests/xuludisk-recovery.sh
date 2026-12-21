@@ -1,0 +1,63 @@
+#!/bin/sh
+# Local files only. Supply nrioTool.nds for the full restore and fault matrix.
+# Set NRIO_TEST_DSI=1 to exercise the DSi safe-mode requirement.
+set -eu
+if [ "$#" != 2 ] && [ "$#" != 3 ]; then
+    echo "Usage: $0 safe-replacement.nds XuluDisk.nds [nrioTool.nds]" >&2
+    exit 2
+fi
+safe=$(realpath "$1")
+disk=$(realpath "$2")
+if [ "$#" = 3 ]; then bundle=$(realpath "$3"); fi
+mode=
+case "${NRIO_TEST_DSI:-0}" in
+    0) ;;
+    1) mode=-DNRIO_TEST_DSI ;;
+    *) exit 2 ;;
+esac
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+"${HOST_CC:-cc}" $mode -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+    -Iarm9/source -Itests/mocks/archive tests/direct-boot-conversion.c \
+    arm9/source/recovery/archive-safe-mode.c arm9/source/recovery/region-recovery.c \
+    arm9/source/recovery/session-undo.c arm9/source/diagnostics/boot-identity.c \
+    arm9/source/diagnostics/fireline-layout.c arm9/source/udisk/updater.c \
+    arm9/source/udisk/menu/udisk-upgrade-check.c arm9/source/dump-cart/srl-dump.c \
+    arm9/source/recovery_nand/restore.c -Wl,--gc-sections -o "$tmp/check"
+cd "$tmp"
+
+if [ "$#" = 3 ]; then
+    python3 - "$bundle" <<'PYTHON'
+from pathlib import Path
+import struct, sys, zlib
+
+rom = Path(sys.argv[1]).read_bytes()
+bundle = rom[rom.rindex(b"NRIOSD01"):]
+output = bytearray()
+for pos, length, size, crc in struct.iter_unpack("<4I", bundle[12:108]):
+    data = zlib.decompress(bundle[pos:pos+length])
+    assert len(data) == size == 0x20000 and zlib.crc32(data) == crc
+    output.extend(data)
+assert zlib.crc32(output) == 0x3dbef02e
+Path("stock.bin").write_bytes(output)
+PYTHON
+    ./check --xuludisk "$safe" "$disk" stock.bin
+    test "$(grep -cF 'Cannot read uDisk layout.' replay/ADVANCED.TXT)" -eq 2
+    test "$(grep -cF 'Source firmware changed.' replay/ADVANCED.TXT)" -eq 8
+    if [ "${NRIO_TEST_MANAGER:-0}" = 1 ]; then
+        ./check --disk-manager "$safe" "$disk" stock.bin >manager.log
+        test "$(grep -cF 'Safe mode kept. No writes.' manager.log)" -eq 2
+        test "$(grep -cF 'Already installed. Verified.' manager.log)" -eq 2
+        awk '/^[0-9]+\/[0-9]+ (Firmware|Boot map) / {
+            if (length($0) >= 32) exit 1
+            if ($1 == "4/4" && $2 == "Boot") four++
+            if ($1 == "7/7" && $2 == "Boot") seven++
+        } END { if (!four || !seven) exit 1 }' manager.log
+        tail -1 manager.log
+    fi
+    ./check --stock-repair "$safe" stock.bin
+    test "$(grep -cF 'Block backup did not verify.' stock/ADVANCED.TXT)" -eq 2
+else
+    ./check --xuludisk "$safe" "$disk"
+fi

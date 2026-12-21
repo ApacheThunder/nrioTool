@@ -1097,8 +1097,9 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
 {
     struct nrio_raw_info info;
     // Retired XuluMenu firmware actions must never fall through to safe mode.
-    if (action < 0 || action > 17 || action == 10) return NRIO_FOLLOWUP_NONE;
-    const bool show_log = action == 7 || action == 8 || action == 11;
+    const bool disk = action == NRIO_DISK_REVIEW || action == NRIO_DISK_INSTALL;
+    if (!disk && (action < 0 || action > 17 || action == 10)) return NRIO_FOLLOWUP_NONE;
+    const bool show_log = disk || action == 7 || action == 8 || action == 11;
     if (show_log) {
         TopDebugOverlayBegin();
         SelectTopConsole();
@@ -1111,7 +1112,7 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
     if (action == 2) mode = NRIO_RAW_MAIN_READ;
     if (action == 4 || action == 12) mode = NRIO_RAW_SD_BLOCK0_RESTORE;
     if (action == 13) mode = NRIO_RAW_SD_FORCE_BLOCK0;
-    if ((action >= 6 && action <= 11) || (action >= 14 && action <= 18)) mode = NRIO_RAW_SD_REGION_INSTALL;
+    if (disk || (action >= 6 && action <= 11) || (action >= 14 && action <= 18)) mode = NRIO_RAW_SD_REGION_INSTALL;
     if (!select_view(mode, &info)) {
         uint32_t id;
         enum nrio_cart_probe_state probe = nrio_cart_probe_result(&id);
@@ -1140,6 +1141,8 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
         repair_boot_padding(root, &info);
     } else if (action == 12) {
         patch_main_marker(root, &info);
+    } else if (disk) {
+        nrio_manage_xuludisk(root, &info, restore_image, action == NRIO_DISK_REVIEW);
     } else if (action == 11) {
         nrio_install_custom_udisk(root, &info, restore_image);
     } else if (action == 9) {

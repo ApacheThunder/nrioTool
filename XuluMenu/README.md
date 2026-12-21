@@ -15,7 +15,7 @@ If a launch stalls, record the last step and any displayed counts.
 
 ## Install
 
-Use **Utility Menu → Install XuluMenu (file)** in nrioTool. Leave working
+Use **Utility Menu → XuluMenu → Install XuluMenu (file)** in nrioTool. Leave working
 hidden firmware alone. Check for a root boot override before playing.
 The [browser settings](docs/browser-plus.md) live on the cart.
 

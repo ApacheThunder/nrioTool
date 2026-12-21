@@ -149,7 +149,7 @@ used to store browser preferences.
 | AutoXMenu | 1 | Try xmenu.dat after the overrides and numbered slots on DS cart boot |
 | Theme | Default, then built-in | Empty selects DSYSTEM, a single dot selects built-in, otherwise the subfolder name |
 
-In nrioTool on DSi, open **Utility Menu → XuluMenu settings**.
+In nrioTool on DSi, open **Utility Menu → XuluMenu → Settings**.
 Press Left or Right to change a value, START to save, or B to cancel.
 This edits the N-Card copy and leaves theme selection to XuluMenu.
 AutoXMenu applies on the next boot of the updated DS uDisk replacement.

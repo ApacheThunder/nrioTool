@@ -51,8 +51,12 @@ bool nrio_asset_stream(unsigned i,FILE *out) {
     return i==NRIO_ASSET_XMENU && fwrite(original.data(),1,original.size(),out)==original.size();
 }
 static string readFile(const char *path) {
-    std::ifstream f(path,std::ios::binary);
-    assert(f);return string(std::istreambuf_iterator<char>(f),{});
+    std::ifstream f(path,std::ios::binary | std::ios::ate);
+    assert(f && f.tellg()>=0);
+    string bytes(static_cast<size_t>(f.tellg()),'\0');
+    f.seekg(0);
+    assert(f.read(bytes.data(),bytes.size()));
+    return bytes;
 }
 static void put(const char *path,const string &s) {
     std::ofstream f(path,std::ios::binary); f<<s;f.close();assert(f);
@@ -69,30 +73,84 @@ static void run(const char *msg) {
     assert(!strcmp(msg,result));
 }
 int main(int argc,char **argv) {
-    assert(argc==3 || argc==4);
+    assert(argc==3 || argc==5);
     menu=readFile(argv[1]); original=readFile(argv[2]);
     id={menu.size(),uint32_t(crc32(0,(const Bytef*)menu.data(),menu.size()))};
     // Optional disposable FAT image supplied by file-menu-fat.sh.
-    if (argc==4) {
-        string phase=argv[3], prior=menu;
-        prior.back()^=1;
-        if (phase=="first" || phase=="stock") {
+    if (argc==5) {
+        const string phase=argv[3];
+        const string earlier=readFile(argv[4]);
+        const bool first=phase=="first" || phase=="stock";
+        const bool oldMenu=first || phase=="repeat-old";
+        assert(!earlier.empty() && earlier!=menu);
+        if (oldMenu) {
+            menu=earlier;
+            id={menu.size(),uint32_t(crc32(0,(const Bytef*)menu.data(),menu.size()))};
+        }
+        const char *session="cart:/DSYSTEM/LASTSAVE.SDB";
+        const char *ds="cart:/White.SAV", *dsi="cart:/White.dsi.SAV";
+        RestorePlan plan{};
+        plan.menuId=id;
+        plan.from=backup;
+        assert(nrio_asset_info(NRIO_ASSET_XMENU,&plan.stockId.bytes,&plan.stockId.crc));
+        snprintf(plan.rollback,sizeof(plan.rollback),"sd:/nrioFiles/%08lX.XUL",(unsigned long)id.crc);
+        if (first) {
             if (phase=="stock") put(live,original);
             put(source,menu);
-            put("cart:/KEEP.SAV","save sentinel");
             run("XuluMenu installed and verified.");
+            put(ds,string(524288,'D'));
+            put(dsi,string(524288,'I'));
+            put(session,string(512,0));
         } else if (phase=="upgrade") {
-            put(live,prior);
+            assert(readFile(live)==earlier);
+            put(source,menu);
             run("XuluMenu updated and verified.");
-        } else {
-            assert(phase=="repeat");
+        } else if (phase=="repeat" || phase=="repeat-old" || phase=="repeat-final") {
             readOnly=true;
             run("XuluMenu already installed.");
-            RestorePlan plan{};
             assert(!reviewRestore(plan) && !plan.resume);
+        } else if (phase=="interrupt") {
+            assert(!reviewRestore(plan) && !plan.resume);
+            // Fail publication and the immediate rollback, then remount.
+            fault=6;
+            assert(restoreStock(plan));
+        } else if (phase=="review-gap") {
+            readOnly=true;
+            run("Check interrupted stock restore.");
+            assert(!reviewRestore(plan) && plan.resume);
+        } else if (phase=="restore" || phase=="resume") {
+            assert(!reviewRestore(plan) && plan.resume==(phase=="resume"));
+            assert(!restoreStock(plan));
+        } else if (phase=="review-finish") {
+            readOnly=true;
+            assert(!reviewRestore(plan) && plan.finishOnly && !plan.resume);
+            assert(!restoreStock(plan));
+        } else if (phase=="finish") {
+            assert(readFile(restoreOld)==menu);
+            assert(!strcmp(finishRestore(plan),"Stock XMenu restored. Verified."));
+        } else if (phase=="stock-check") {
+            readOnly=true;
+            RestorePlan check{};
+            const char *msg=reviewRestore(check);
+            assert(msg && !strcmp(msg,"Stock XMenu already installed."));
+        } else {
+            assert(phase=="reinstall" && readFile(live)==original);
+            run("XuluMenu installed and verified.");
         }
-        assert(readFile(live)==menu && readFile(backup)==original && readFile(sdBackup)==original);
-        assert(readFile("cart:/KEEP.SAV")=="save sentinel");
+        const bool gap=phase=="interrupt" || phase=="review-gap";
+        const bool swapping=phase=="restore" || phase=="resume" || phase=="review-finish";
+        if (gap) assert(!present(live) && readFile(restoreNew)==original);
+        else {
+            const bool restored=swapping || phase=="finish" || phase=="stock-check";
+            assert(readFile(live)==(restored ? original : menu) && !present(restoreNew));
+        }
+        if (swapping || gap) assert(readFile(restoreOld)==menu);
+        else assert(!present(restoreOld));
+        if (!oldMenu && phase!="upgrade" && phase!="repeat")
+            assert(readFile(plan.rollback)==menu);
+        assert(readFile(backup)==original && readFile(sdBackup)==original);
+        assert(readFile(ds)==string(524288,'D') && readFile(dsi)==string(524288,'I'));
+        assert(readFile(session)==string(512,0));
         assert(!present(previous) && !present(staged));
         return 0;
     }
@@ -262,6 +320,23 @@ int main(int argc,char **argv) {
     denyBackupRead=true;
     assert(!strcmp(finishRestore(plan),"Recheck failed. Keep XULU.RBK."));
     assert(readFile(restoreOld)==menu);
-    denyBackupRead=false;review("Stock XMenu already installed.");
+    denyBackupRead=false;
+    review();
+    assert(plan.finishOnly && !plan.resume);
+    put(plan.rollback,"changed");
+    assert(restoreStock(plan) && readFile(restoreOld)==menu);
+    put(plan.rollback,menu);
+    assert(!restoreStock(plan));
+    put(journal,"pending");
+    assert(!strcmp(finishRestore(plan),"Recheck failed. Keep XULU.RBK."));
+    assert(readFile(restoreOld)==menu);
+    assert(!unlink(journal));
+    put(restoreNew,original);
+    assert(restoreStock(plan) && readFile(restoreOld)==menu);
+    assert(!unlink(restoreNew));
+    assert(!strcmp(finishRestore(plan),"Stock XMenu restored. Verified."));
+    assert(!present(restoreOld) && readFile(plan.rollback)==menu);
+    review("Stock XMenu already installed.");
+    puts("PASS post-publication resume, changed rollback, late journal and conflicting stage");
     puts("PASS failed publish, torn menu, interrupted restore, resume and failed recheck");
 }

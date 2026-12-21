@@ -18,6 +18,7 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
     -Wl,--gc-sections -o "$tmp/check"
 
 "$tmp/check" identity
+"$tmp/check" dump "$tmp/dump.bin"
 if [ "$1" = --legacy ]; then
     while IFS='|' read -r label file; do
         "$tmp/check" legacy "$file" "$label"

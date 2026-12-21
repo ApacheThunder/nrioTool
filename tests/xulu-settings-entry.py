@@ -36,7 +36,12 @@ def hook(u, pc, size, data):
         return
     events.append(name)
     result = stubs[name]
-    if name == "_ZnwjRKSt9nothrow_t":
+    if name == "_ZN8filemenu13reviewRestoreERNS_11RestorePlanE":
+        # ARM9 RestorePlan ends with two flags after IDs, pointer and path.
+        p = u.reg_read(UC_ARM_REG_R0)
+        state = "finish" if events.count(name)>1 else review_mode
+        u.mem_write(p,bytes(68)+bytes([state=="resume",state=="finish"]))
+    elif name == "_ZnwjRKSt9nothrow_t":
         result=0x02a00000+events.count(name)*0x10000
     elif name == "_ZN8b7review6Review4scanEPFbvE":
         start=u.reg_read(UC_ARM_REG_R0)
@@ -149,7 +154,7 @@ print("PASS linked 4 Mbit bank check, read-only mount, failure and close")
 review = "_ZN8filemenu13reviewRestoreERNS_11RestorePlanE"
 restore = "_ZN8filemenu12restoreStockERKNS_11RestorePlanE"
 stubs.update({review:0, restore:0, "keysHeld":0, "unlink":0})
-for button in (2, 3, 1):
+for review_mode,button in [(m,b) for m in ("replace","resume","finish") for b in (2,3,1)]:
     events.clear()
     held = [1, 1, 0]
     keys[:] = [button, 2] if button == 1 else [button]
@@ -158,11 +163,12 @@ for button in (2, 3, 1):
     cpu.emu_start(sym["_Z16RestoreStockMenuv"] | 1, STOP, count=50000)
     assert cpu.reg_read(UC_ARM_REG_PC) == STOP and not keys and not held
     assert events.count("nrioTool_mount_report_cart")==1
-    assert events.count(review)==1
+    assert events.count(review)==1+int(button==1)
     assert events.count("nrioTool_mount_setup_cart")== (2 if button==1 else 0)
     assert events.count(restore)==events.count("unlink")==int(button==1)
     assert events.count("nrioTool_unmount_setup_cart")== (3 if button==1 else 1)
-print("PASS restore review, held A, cancel, A+B, confirmation and remount")
+review_mode="replace"
+print("PASS restore, resume and finish controls, held A, cancel, A+B, confirmation and remount")
 
 # One read-only session. Keep the real report formatter and CRC implementation.
 import zlib

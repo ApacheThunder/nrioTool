@@ -73,8 +73,7 @@ static void draw_editor(const char *title, const char *name, unsigned len, unsig
                 "SEL Sym  START Save  B Back", hint ? hint :
                 symbol ? "Symbols" : upper ? "Uppercase" : "Lowercase", NULL);
     WorkspaceBegin();
-    WorkspaceAt(8, 24);
-    printf("%.15s", title);
+    WorkspaceLabel(8,18,132,title,WORK_BG,false,-1);
     WorkspaceButton(144, 18, 56, 18, "Cancel", false);
     WorkspaceButton(202, 18, 46, 18, "Save", true);
     WorkspaceRect(8, 37, 240, 19, WORK_INPUT);

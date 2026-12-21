@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "ui/ui.h"
+#include "ui/picker.h"
 #include "ui/menu-sound.h"
 #include "cart/nrio_card.h"
 #include "my_sd.h"
@@ -86,7 +87,6 @@ DTCM_DATA volatile bool wasDSi = false;
 DTCM_DATA volatile bool ntrMode = false;
 DTCM_DATA volatile bool WarningPosted = false;
 DTCM_DATA volatile bool UpdateProgressText = false;
-DTCM_DATA volatile bool UpdateDebugText = false;
 
 DTCM_DATA char gameTitle[13] = {0};
 
@@ -96,7 +96,6 @@ static bool rawNandAvailable;
 const char* textBuffer = "X------------------------------X\nX------------------------------X";
 const char* textProgressBuffer = "X------------------------------X\nX------------------------------X";
 
-bool debugMode = false;
 extern bool TopSelected;
 
 ITCM_CODE void SetSCFG() {
@@ -549,7 +548,6 @@ void DoImageDump() {
 	textBuffer = "Dumping sectors to\nnrio_fatimage_dump.bin\n\nPress [B] to abort...\n\n\n";
 	textProgressBuffer = "Blocks Remaining: ";
 	bool readEndedEarly = false;
-	UpdateDebugText = debugMode;
 	for (int i = 0; i < ReadSize; i++) {
 		if (io_dldi_data->ioInterface.readSectors((i * 4), 4, FATBuffer)) {
 			fwrite(FATBuffer, 0x800, 1, dest); // Used Region
@@ -565,7 +563,6 @@ void DoImageDump() {
 	}
 	fclose(dest);
 	while (UpdateProgressText)swiWaitForVBlank();
-	if(UpdateDebugText)UpdateDebugText = false;
 	consoleClear();
 	if (!readEndedEarly) {
 		printf("Image dump finished!\n\n");
@@ -821,7 +818,7 @@ static void ServiceSlot1Change() {
 		const u32 status = CardInit();
 		if (nrio_slot1_allowed()) RefreshSrlLayout();
 		WarningPosted = status || !rawNandAvailable;
-		LoadTopScreen(WarningPosted || debugMode);
+		LoadTopScreen(WarningPosted);
 		consoleClearTop(false);
 		if (nrio_cart_probe_is_foreign()) PrintToTop("This is not an N-Card.\n", -1, false);
 		else if (!rawNandAvailable) PrintToTop("New cart: NAND not ready.\n", -1, false);
@@ -969,7 +966,7 @@ static void PrintColdDiagnostic(const char *line) {
 
 static void EndColdDiagnostics() {
 	consoleClearTop(false);
-	LoadTopScreen(WarningPosted || debugMode);
+	LoadTopScreen(WarningPosted);
 }
 
 static void DrawColdStatus(const char *status, const char *note, const char *controls) {
@@ -1099,16 +1096,17 @@ void InstallXuluMenu();
 void RestoreStockMenu();
 void XuluStatus();
 void RunCartChecks();
+bool XuluDiskSaveIdle();
 void ReviewB7();
 
 enum class MenuAction {
-	Back, CartChanged,
+	Back, CartChanged, MenuGroup, SaveGroup, CheckGroup, RecoveryGroup, ToolsGroup,
 	Utility, Dldi, FileBrowser,
 	DumpMain, DumpStage2, DumpUdisk, DumpFireline, DumpBanner, DumpCartRom, Dumps, QuickNandDump, FullNandDump, UdiskMapDump,
 	BootCart, BatchChecks, ReviewB7, XuluStatus, InstallFileMenu, RestoreStockMenu, BankSetup, SaveSnapshot, XuluSettings, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
 	CheckCart, ColdRecovery, ExportRecovery, ExportSupport, CompareC1, SaveBlock0, Advanced, BuildUpdate,
 	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, RepairBootPadding, ReplaceSafeMode, ConvertDirectBoot, PreviewConversion, UndoConversion, RepairUdisk, UdiskSetup, QuickFormat, FullFormat, Format32kTest,
-	InstallUdisk, InstallCustomUdisk, SetupStockMenu, CopyXMenu, RemoveUpdater,
+	DiskManager, DiskReview, DiskInstall, InstallUdisk, InstallCustomUdisk, SetupStockMenu, CopyXMenu, RemoveUpdater,
 	DumpFatSector, RestoreFatSector, DumpFatImage, FormatHelp,
 };
 
@@ -1125,111 +1123,61 @@ static void PrintPickerLabel(const char *label, unsigned y, unsigned limit) {
 	printf("%.*s", (int)length, label);
 }
 
+static MenuAction PickVisible(const char *title, const MenuItem *const *visible,
+                              unsigned count, bool exits) {
+	picker::Layout menu{count,0,0};
+	MenuAction result=MenuAction::Back;
+	bool redraw=true;
+	while (true) {
+		if (redraw) {
+			menu.reveal();
+			const char *names[picker::rows]={};
+			for (unsigned i=0;i<picker::rows && menu.first+i<count;++i)
+				names[i]=visible[menu.first+i]->label;
+			DrawPicker(title,names,count,menu.first,menu.selected,exits);
+			redraw=false;
+		}
+		swiWaitForVBlank();
+		if (nrio_slot1_changed()) { result=MenuAction::CartChanged; break; }
+		scanKeys();
+		const u32 keys=keysDown();
+		if (keys & KEY_B) break;
+		if (!count) continue;
+		const unsigned previous=menu.selected;
+		if (keys & KEY_UP) menu.selected=previous?previous-1:count-1;
+		else if (keys & KEY_DOWN) menu.selected=(previous+1)%count;
+		else if (keys & (KEY_LEFT|KEY_RIGHT)) menu.page(keys & KEY_RIGHT);
+		else if (keys & KEY_A) {
+			result=visible[menu.selected]->action;
+			break;
+		} else if (keys & KEY_TOUCH) {
+			touchPosition tap;
+			touchRead(&tap);
+			if (tap.py>=170 && tap.px<116 && count>picker::rows) {
+				menu.page(tap.px>=58);
+			} else {
+				const unsigned hit=menu.hit(tap.px,tap.py);
+				if (hit==picker::none) continue;
+				if (hit==previous) { result=visible[hit]->action; break; }
+				menu.selected=hit;
+			}
+		}
+		if (menu.selected!=previous) {
+			nrioMenuClick();
+			redraw=true;
+		}
+	}
+	WorkspaceEnd();
+	return result;
+}
+
 template <size_t count>
 static MenuAction PickAction(const char *title, const MenuItem (&items)[count], bool exits = false) {
 	const MenuItem *visible[count];
-	size_t visibleCount = 0;
-	for (const auto &item : items) {
-		if (item.available) visible[visibleCount++] = &item;
-	}
-
-	constexpr unsigned PanelLeft = 8, PanelRight = 248;
-	constexpr unsigned PanelWidth = PanelRight - PanelLeft;
-	constexpr unsigned ArrowWidth = 24;
-	constexpr unsigned ListTop = 40, ListBottom = 168, FooterTop = 166;
-	constexpr unsigned TitleTop = 12, TitleHeight = 18;
-	const bool compact = visibleCount > 5;
-	const unsigned step = compact ? 16 : 24;
-	const unsigned rowHeight = compact ? 14 : 18;
-	const unsigned highlightInset = (rowHeight - 8) / 2;
-	const size_t rows = (ListBottom - ListTop) / step;
-	const unsigned contentHeight = (visibleCount < rows ? visibleCount : rows) * step;
-	const unsigned firstTextY = compact ? ListTop :
-		ListTop + 8 + ((ListBottom - ListTop - contentHeight) / 16) * 8;
-	const unsigned hitTop = firstTextY - highlightInset;
-	size_t selected = 0, from = 0;
-	MenuAction result = MenuAction::Back;
-	bool redraw = true;
-
-	for (;;) {
-		if (redraw) {
-			if (selected < from) from = selected;
-			if (selected >= from + rows) from = selected - rows + 1;
-			const size_t to = from + rows < visibleCount ? from + rows : visibleCount;
-			MenuCanvasBegin();
-			const bool paged = visibleCount > rows;
-			MenuCanvasShade(PanelLeft, TitleTop, PanelWidth, TitleHeight);
-			PrintPickerLabel(title, 16, 24);
-			if (from) {
-				WorkspaceAt(PanelLeft + 8, 16);
-				putchar('^');
-			}
-			if (to < visibleCount) {
-				WorkspaceAt(PanelRight - 16, 16);
-				putchar('v');
-			}
-			for (size_t i = from; i < to; ++i) {
-				const unsigned textY = firstTextY + (i - from) * step;
-				if (i == selected)
-					MenuCanvasShade(PanelLeft, textY - highlightInset, PanelWidth, rowHeight);
-				PrintPickerLabel(visible[i]->label, textY, 28);
-			}
-
-			MenuCanvasShade(PanelLeft, FooterTop, PanelWidth, 192 - FooterTop);
-			const char *controls = exits ? "Up/Down  A Select  B Exit" : "Up/Down  A Select  B Back";
-			PrintPickerLabel(controls, 176, 28);
-			if (paged) {
-				char position[20];
-				snprintf(position, sizeof(position), "%u of %u",
-				         (unsigned)(selected + 1), (unsigned)visibleCount);
-				PrintPickerLabel(position, 168, 28);
-			}
-			redraw = false;
-		}
-
-		swiWaitForVBlank();
-		if (nrio_slot1_changed()) { result = MenuAction::CartChanged; break; }
-		scanKeys();
-		const u32 keys = keysDown();
-		if (keys & KEY_B) break;
-		if (!visibleCount) continue;
-		const size_t previousSelection = selected;
-		if (keys & KEY_UP) {
-			selected = selected ? selected - 1 : visibleCount - 1;
-			redraw = true;
-		} else if (keys & KEY_DOWN) {
-			selected = (selected + 1) % visibleCount;
-			redraw = true;
-		} else if (keys & KEY_A) {
-			result = visible[selected]->action;
-			break;
-		} else if (keys & KEY_TOUCH) {
-			touchPosition touch;
-			touchRead(&touch);
-			if (touch.py >= TitleTop && touch.py < TitleTop + TitleHeight) {
-				if (touch.px >= PanelLeft && touch.px < PanelLeft + ArrowWidth && from) {
-					from = from >= rows ? from - rows : 0;
-					selected = from;
-					redraw = true;
-				} else if (touch.px >= PanelRight - ArrowWidth && touch.px < PanelRight && from + rows < visibleCount) {
-					from += rows;
-					selected = from;
-					redraw = true;
-				}
-			} else if (touch.px >= PanelLeft && touch.px < PanelRight && touch.py < FooterTop) {
-				if (touch.py < hitTop) continue;
-				const size_t row = (touch.py - hitTop) / step;
-				if (row >= rows || from + row >= visibleCount ||
-				    (touch.py - hitTop) % step >= rowHeight) continue;
-				if (selected == from + row) { result = visible[selected]->action; break; }
-				selected = from + row;
-				redraw = true;
-			}
-		}
-		if (selected != previousSelection) nrioMenuClick();
-	}
-	MenuCanvasEnd();
-	return result;
+	unsigned total=0;
+	for (const auto &item : items)
+		if (item.available) visible[total++]=&item;
+	return PickVisible(title,visible,total,exits);
 }
 
 static void RunRecoveryAction(int action, const char *startupRecoveryRoot) {
@@ -1322,6 +1270,33 @@ static void RunGuidedSetup(const char *root, nrio_recovery_followup step) {
 	}
 }
 
+static void RunDiskManager(const char *root) {
+    if (!root) return;
+    const MenuItem items[] = {
+        {MenuAction::DiskReview, "Review / verify (read only)"},
+        {MenuAction::SaveBlock0, "Back up block 0"},
+        {MenuAction::DiskInstall, "Install / update XuluDisk"},
+        {MenuAction::InstallUdisk, "Return to stock uDisk 1.45"},
+    };
+    for (;;) {
+        MenuAction action=PickAction("XuluDisk Manager",items);
+        switch (action) {
+            case MenuAction::DiskReview: nrioTool_sd_recovery(NRIO_DISK_REVIEW,root); break;
+            case MenuAction::SaveBlock0: nrioTool_sd_recovery(2,root); break;
+            case MenuAction::DiskInstall:
+            case MenuAction::InstallUdisk:
+                if (!XuluDiskSaveIdle()) {
+                    DoError("Pending save or read error.\nCheck XuluMenu first.\nNo firmware changes.",false);
+                    break;
+                }
+                nrioTool_sd_recovery(action==MenuAction::DiskInstall ? NRIO_DISK_INSTALL : 8,root);
+                break;
+            default: return;
+        }
+        if (nrio_slot1_changed()) return;
+    }
+}
+
 static void RunUdiskSetupMenu(const char *backupRoot) {
 	const bool canFormat = CanFormatCart();
 	const MenuItem items[] = {
@@ -1359,7 +1334,7 @@ static void RunUdiskSetupMenu(const char *backupRoot) {
 }
 
 static void RunAdvancedMenu(const char *startupRecoveryRoot) {
-	LoadTopScreen(WarningPosted || debugMode);
+	LoadTopScreen(WarningPosted);
 	const MenuItem items[] = {
 		{MenuAction::InstallBanner, "Install custom banner"},
 		{MenuAction::PatchSafeMode, "Patch safe mode for DSi"},
@@ -1438,62 +1413,108 @@ static void RunDiagnosticsMenu(const char *startupRecoveryRoot) {
 }
 
 static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
-	LoadTopScreen(WarningPosted || debugMode);
+	LoadTopScreen(WarningPosted);
+	MenuAction group=MenuAction::Utility;
 	const bool recoveryOnly = startupRecoveryRoot != nullptr;
 	while (!ErrorState) {
 		if (recoveryOnly) ServiceSlot1Change();
-		const bool recoveryAvailable = recoveryOnly || RecoveryStorageRoot() != nullptr;
+		const char *root=recoveryOnly?startupRecoveryRoot:RecoveryStorageRoot();
+		const bool recoveryAvailable = root != nullptr;
 		const bool foreign = nrio_cart_probe_is_foreign();
 		const bool dsiToolsAvailable = wasDSi && !recoveryOnly && !foreign;
-		const MenuItem items[] = {
-			{MenuAction::Advanced, "Advanced NAND tools", recoveryAvailable && !foreign},
-			{MenuAction::Dldi, "DLDI Menu", dsiToolsAvailable},
+		const bool cart=dsiToolsAvailable && nrio_slot1_allowed();
+		const bool raw=recoveryAvailable && !foreign;
+		const bool cold=wasDSi && SCFGUnlocked && sdMounted;
+		const bool checks=cart && SCFGUnlocked && sdMounted && nitroFSMounted;
+		const bool advancedChecks=!foreign && (recoveryAvailable || dsiToolsAvailable);
+		const bool build=!recoveryOnly || foreign;
+		const MenuItem home[] = {
 			{MenuAction::CheckCart, "Check Cart"},
-			{MenuAction::ColdRecovery, "Recover unbootable cart", wasDSi && SCFGUnlocked && sdMounted},
-			{MenuAction::ExportSupport, "Export support reports", recoveryAvailable},
-			{MenuAction::ExportRecovery, "Export recovery bundle", recoveryAvailable && !foreign},
-			{MenuAction::Diagnostics, "Advanced diagnostics", !foreign && (recoveryAvailable || dsiToolsAvailable)},
-			{MenuAction::BootCart, "Open XuluMenu file browser", dsiToolsAvailable && nrio_slot1_allowed()},
-			{MenuAction::BatchChecks, "Run checks (read only)", dsiToolsAvailable && SCFGUnlocked && sdMounted && nitroFSMounted && nrio_slot1_allowed()},
-			{MenuAction::ReviewB7, "Review B7 files", dsiToolsAvailable && sdMounted && nrio_slot1_allowed()},
-			{MenuAction::XuluStatus, "XuluMenu status", dsiToolsAvailable && nitroFSMounted && nrio_slot1_allowed()},
-			{MenuAction::InstallFileMenu, "Install XuluMenu (file)", dsiToolsAvailable && sdMounted && nitroFSMounted && nrio_slot1_allowed()},
-			{MenuAction::RestoreStockMenu, "Restore stock XMenu (file)", dsiToolsAvailable && sdMounted && nrio_slot1_allowed()},
-			{MenuAction::BankSetup, "4 Mbit save banks", dsiToolsAvailable && SCFGUnlocked && nrio_slot1_allowed()},
-			{MenuAction::SaveSnapshot, "Save snapshot (read only)", dsiToolsAvailable && sdMounted && nrio_slot1_allowed()},
-			{MenuAction::XuluSettings, "XuluMenu settings", dsiToolsAvailable && nrio_slot1_allowed()},
-			{MenuAction::BootGm9, "Boot GodMode9Nrio", dsiToolsAvailable},
-			{MenuAction::BuildUpdate, "Build Update File", !recoveryOnly || foreign},
+			{MenuAction::MenuGroup, "XuluMenu", cart},
+			{MenuAction::DiskManager, "XuluDisk Manager", raw},
+			{MenuAction::SaveGroup, "Saves", cart && (sdMounted || SCFGUnlocked)},
 			{MenuAction::Usb, "Mount USB drive", !foreign && UsbMountAvailable()},
+			{MenuAction::CheckGroup, "Diagnostics", checks || advancedChecks || recoveryAvailable || (cart && sdMounted)},
+			{MenuAction::RecoveryGroup, "Recovery", raw || cold},
+			{MenuAction::ToolsGroup, "More tools", dsiToolsAvailable || build},
 		};
-		switch (PickAction("Utility Menu", items, recoveryOnly)) {
+		const MenuItem menus[] = {
+			{MenuAction::BootCart, "Open file browser", cart},
+			{MenuAction::XuluSettings, "Settings", cart},
+			{MenuAction::XuluStatus, "Status", cart && nitroFSMounted},
+			{MenuAction::InstallFileMenu, "Install XuluMenu (file)", cart && sdMounted && nitroFSMounted},
+			{MenuAction::RestoreStockMenu, "Restore stock XMenu", cart && sdMounted},
+		};
+		const MenuItem saves[] = {
+			{MenuAction::SaveSnapshot, "Save snapshot (read only)", cart && sdMounted},
+			{MenuAction::BankSetup, "4 Mbit save banks", cart && SCFGUnlocked},
+		};
+		const MenuItem diagnostics[] = {
+			{MenuAction::BatchChecks, "Run checks (read only)", checks},
+			{MenuAction::ReviewB7, "Review B7 files", cart && sdMounted},
+			{MenuAction::ExportSupport, "Export support reports", recoveryAvailable},
+			{MenuAction::Diagnostics, "Advanced diagnostics", advancedChecks},
+		};
+		const MenuItem recovery[] = {
+			{MenuAction::ExportRecovery, "Export recovery bundle", raw},
+			{MenuAction::ColdRecovery, "Recover unbootable cart", cold},
+			{MenuAction::Advanced, "Advanced NAND tools", raw},
+		};
+		const MenuItem tools[] = {
+			{MenuAction::BootGm9, "Boot GodMode9Nrio", dsiToolsAvailable},
+			{MenuAction::BuildUpdate, "Build Update File", build},
+			{MenuAction::Dldi, "DLDI Menu", dsiToolsAvailable},
+		};
+		MenuAction action;
+		switch (group) {
+			case MenuAction::MenuGroup: action=PickAction("XuluMenu",menus); break;
+			case MenuAction::SaveGroup: action=PickAction("Saves",saves); break;
+			case MenuAction::CheckGroup: action=PickAction("Diagnostics",diagnostics); break;
+			case MenuAction::RecoveryGroup: action=PickAction("Recovery",recovery); break;
+			case MenuAction::ToolsGroup: action=PickAction("More tools",tools); break;
+			default: action=PickAction("Utility Menu",home,recoveryOnly); break;
+		}
+		switch (action) {
+			case MenuAction::MenuGroup:
+			case MenuAction::SaveGroup:
+			case MenuAction::CheckGroup:
+			case MenuAction::RecoveryGroup:
+			case MenuAction::ToolsGroup:
+				group=action;
+				break;
+			case MenuAction::Back:
+				if (group==MenuAction::Utility) return;
+				group=MenuAction::Utility;
+				break;
 			case MenuAction::CartChanged:
-				if (recoveryOnly) continue;
+				if (recoveryOnly) { group=MenuAction::Utility; continue; }
 				return;
+			case MenuAction::DiskManager:
+				RunDiskManager(root);
+				LoadTopScreen(WarningPosted);
+				break;
 			case MenuAction::Advanced:
 				RunAdvancedMenu(startupRecoveryRoot);
-				LoadTopScreen(WarningPosted || debugMode);
+				LoadTopScreen(WarningPosted);
 				break;
 			case MenuAction::Dldi:
 				RunDldiMenu();
-				if (!ErrorState) LoadTopScreen(WarningPosted || debugMode);
+				if (!ErrorState) LoadTopScreen(WarningPosted);
 				break;
-			case MenuAction::CheckCart: {
-				const char *root = startupRecoveryRoot ? startupRecoveryRoot : RecoveryStorageRoot();
+			case MenuAction::CheckCart:
 				RunGuidedSetup(root, nrioTool_sd_recovery(5, root));
 				break;
-			}
 			case MenuAction::ColdRecovery: RunColdRecovery(); break;
 			case MenuAction::ExportSupport:
-				if (const char *root = recoveryOnly ? startupRecoveryRoot : RecoveryStorageRoot())
+				if (root)
 					nrioTool_export_support(root);
 				break;
 			case MenuAction::ExportRecovery:
-				if (const char *root = recoveryOnly ? startupRecoveryRoot : RecoveryStorageRoot()) {
+				if (root) {
 					LoadTopScreen(true);
 					SelectBotConsole();
 					nrioTool_export_recovery(root);
-					LoadTopScreen(WarningPosted || debugMode);
+					LoadTopScreen(WarningPosted);
 				}
 				break;
 			case MenuAction::BootCart: DoCartBoot(); break;
@@ -1549,7 +1570,7 @@ static bool PrepareDldiAction() {
 }
 
 static void RunDldiMenu() {
-	LoadTopScreen(WarningPosted || debugMode);
+	LoadTopScreen(WarningPosted);
 	const MenuItem items[] = {
 		{MenuAction::DumpFatSector, "Dump FAT sector 0"},
 		{MenuAction::DumpFatImage, "Dump FAT image"},
@@ -1642,13 +1663,7 @@ void vblankHandler (void) {
 		iprintf("%d \n", ProgressTracker);
 		UpdateProgressText = false;
 	}
-	if (UpdateDebugText) {
-		PrintToTop("%02x ", *(u8*)0x40001A1, false);
-		PrintToTop("%08x", *(u32*)0x40001A8, false);
-		PrintToTop("%08x ", *(u32*)0x40001AC, false);
-		PrintToTop("%08x\n", *(u32*)0x40001A4, false);
-		// UpdateDebugText = false;
-	}
+
 }
 
 int main(int argc, char **argv) {

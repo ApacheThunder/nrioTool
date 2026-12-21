@@ -4,7 +4,7 @@ Wait for any in-game write to finish. Power off. Leave the N-Card inserted
 and launch nrioTool directly from the DSi SD. Booting the cart menu can
 process the pending record before you inspect it.
 
-1. In a build with **Utility Menu → Save snapshot (read only)**, press **A**
+1. In a build with **Utility Menu → Saves → Save snapshot (read only)**, press **A**
    for the pending title. If there is no pending record, press **X** to
    select a known comparison save. Selecting a file does not prove it
    owns the SRAM window.

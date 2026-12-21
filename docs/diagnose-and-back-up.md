@@ -4,7 +4,7 @@
 
 ## Share a report without dumping the cart
 
-**Utility Menu → Export support reports** saves a new
+**Utility Menu → Diagnostics → Export support reports** saves a new
 `nrioFiles/capture-NNN/` folder with `CHECK-CART.TXT`, a build stamp
 and, when available, the latest region session log recorded for the
 same NAND ID. A matching NAND ID does not identify a unique cart. No
@@ -45,7 +45,7 @@ rejected, save the report instead of using a format to test it.
 
 ## Compare the final C1 command
 
-Use **Utility Menu → Advanced diagnostics → Compare C1 NAND reads** on a working cart from DSi
+Use **Utility Menu → Diagnostics → Advanced diagnostics → Compare C1 NAND reads** on a working cart from DSi
 SD or separate writable Slot-2 storage. Keep the same cart in all three
 passes. On DS, reinsert it when asked. A recognized DSGB ROM supplies its
 actual setup word. This test does not guess a word for an unreadable ROM.
@@ -83,7 +83,7 @@ the NAND or reconstruct an erased block 0.
 
 ## Make a recovery backup
 
-1. Open **Utility Menu → Advanced NAND tools → Dump block 0**.
+1. Open **Utility Menu → Recovery → Advanced NAND tools → Dump block 0**.
 2. Keep `main.bin`, `spare.bin`, and `backup.info` together in their new `nrioFiles/block0-NNN` folder. Label your off-device copy with the exact cart and date. Even identically branded carts can have different layouts.
 3. In **Check Cart**, press **X** if the backup option is shown, choose the folder, and inspect the result. nrioTool reopens new backups to check sizes and CRCs before calling them saved. It can also compare saved anchors against the current cart.
 
@@ -92,7 +92,7 @@ A block-0 backup holds the first physical erase block and its spare records. It 
 ## Export a recovery bundle
 
 1. Launch from DSi SD or separate writable Slot-2 storage. If normal startup fails, hold **L** when launching.
-2. Open **Utility Menu → Export recovery bundle**. Press **A** to save Check Cart and, if readable, the block-0 backup in a new `nrioFiles/capture-NNN` folder. You can use **B** to skip the ROM and still keep those files.
+2. Open **Utility Menu → Recovery → Export recovery bundle**. Press **A** to save Check Cart and, if readable, the block-0 backup in a new `nrioFiles/capture-NNN` folder. You can use **B** to skip the ROM and still keep those files.
 3. To include the ROM, choose **Add ROM dump**. If the DS prompts you to reinsert the cart, use the same one. A failed or cancelled ROM read does not delete the earlier raw backup or report.
 
 The folder contains `CAPTURE.TXT` with the outcome of each step.
@@ -273,7 +273,7 @@ address alone. The dumper still validates the full declared block map.
 
 ## Review B7 files
 
-On DSi with an SD card, open **Utility Menu → Review B7 files**. The
+On DSi with an SD card, open **Utility Menu → Diagnostics → Review B7 files**. The
 initial scan mounts the N-Card read-only. Press **B** to stop or exit.
 Use **D-pad Up/Down** to review each entry and **D-pad Left/Right** to
 page through long paths. The preview counts file entries, so one game

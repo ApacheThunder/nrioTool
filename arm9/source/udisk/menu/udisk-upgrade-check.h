@@ -43,6 +43,11 @@ struct nrio_udisk_archive {
     uint32_t image_crc[6];
 };
 
+/* Pinned SD release. Firmware checks cover six complete allocations. */
+#define NRIO_XULUDISK_BYTES 0xa1440u
+#define NRIO_XULUDISK_CRC 0xea67783du
+#define NRIO_XULUDISK_NAME "XuluDisk 0.4 (6a9f7d79)"
+
 /* Diagnostic fingerprint only. Never use it to authorize a write. */
 const struct nrio_udisk_archive *nrio_identify_archived_udisk(
     nrio_read_nand_sector read, void *context, uint32_t physical_sectors, uint32_t table);

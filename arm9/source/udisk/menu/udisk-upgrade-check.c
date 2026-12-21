@@ -152,6 +152,13 @@ const struct nrio_udisk_archive *nrio_identify_archived_udisk(
         {{"uDisk 1.42", 0x90440, false, {0}}, 0x2b48d9e9, 0x86381aa4},
         {{"uDisk 1.41 / Linker 1.40", 0x90440, false, {0x992a7515, 0xebc41b7a}}, 0x2b48d9e9, 0x7c908e1e},
         {{"uDisk 1.43", 0x91e40, false, {0xa9832196}}, 0xdf310827, 0x67634b4e},
+        /* XuluDisk builds. Each unwrapped image CRC
+           covers all six allocations, including erased trailing bytes.
+           Only the stock installer checks this CRC and the full map. */
+        {{NRIO_XULUDISK_NAME, NRIO_XULUDISK_BYTES, false, {NRIO_XULUDISK_CRC}}, 0x15f80aaa, 0x938efc6b},
+        {{"XuluDisk 0.4 (1fbff4c0)", 0xa1240, false, {0xc2795ef7}}, 0x06f918f1, 0x6de5bcd3},
+        {{"XuluDisk 0.3 (8d9c0fa2)", 0xa0640, false, {0x1818c963}}, 0xfbdb1d0a, 0x46b86bbd},
+        {{"XuluDisk 0.3 (755b432b)", 0xa0640, false, {0x437e9ec8}}, 0x43dd8c78, 0x57e71667},
         {{"uDisk 1.44", 0x91c40, false, {0x0703601d}}, 0x4d9daf2c, 0xc3ec801b},
     };
     uint8_t sector[SECTOR];

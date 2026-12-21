@@ -58,8 +58,11 @@ bool nand_program_page(u32 page, const u8 *in)
     return true;
 }
 uint32_t nrio_recovery_pages_per_block(void) { return pages; }
+static unsigned fail_header_read;
 bool nrio_recovery_read(uint32_t sector, uint32_t count, void *out)
 {
+    if (sector == 0x80000 / SECTOR_SIZE && fail_header_read && !--fail_header_read)
+        return false;
     assert(sector + count <= END / SECTOR_SIZE);
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t at = sector + i;
@@ -102,7 +105,25 @@ bool nrio_recovery_restore_session_block(uint32_t lba, const uint8_t *backup, ui
 }
 void nrio_recovery_get_write_error(struct nrio_raw_write_error *out) { *out = error; }
 bool nrio_confirm_padding_erase(void) { abort(); }
-bool nrio_confirm_write(void) { backup_ready = true; return allow_write; }
+static char damage_backup[96];
+static unsigned change_after_confirm;
+bool nrio_confirm_write(void)
+{
+    backup_ready = true;
+    if (change_after_confirm) {
+        flash[change_after_confirm] ^= 1;
+        change_after_confirm = 0;
+    }
+    if (damage_backup[0]) {
+        FILE *f = fopen(damage_backup, "r+b");
+        assert(f && !fseek(f, -1, SEEK_END));
+        int last = fgetc(f);
+        assert(last != EOF && !fseek(f, -1, SEEK_END));
+        assert(fputc(last ^ 1, f) != EOF && !fclose(f));
+        damage_backup[0] = 0;
+    }
+    return allow_write;
+}
 void nrio_region_screen(const char *title) { puts(title); }
 
 uint32_t nrio_update_crc32(uint32_t crc, const uint8_t *data, size_t size)
@@ -157,8 +178,218 @@ static void copy_image(const char *source, const char *target)
     assert(!ferror(in) && !fclose(in) && !fclose(out));
 }
 
+static void map_fixture(const char *path, unsigned table, unsigned start, unsigned limit)
+{
+    FILE *f = fopen(path, "rb");
+    assert(f);
+    size_t size = fread(main_dump + start, 1, limit, f);
+    assert(size && fgetc(f) == EOF && !ferror(f) && !fclose(f));
+    assert(size >= 512 && word(main_dump + start + 0x80) <= size);
+    for (unsigned offset = 0; offset < limit; offset += 0x4000) {
+        for (unsigned j = 0; j < 4; ++j)
+            main_dump[table + offset / 0x4000 * 4 + j] = (start + offset) >> (8 * j);
+    }
+}
+
+static unsigned raw_offset(unsigned address)
+{
+    return address / PAGE_SIZE * PAGE_RECORD_SIZE + address % PAGE_SIZE;
+}
+
+static void check_region_backup(unsigned session, const struct nrio_raw_info *info)
+{
+    char path[96];
+    snprintf(path, sizeof path, "replay/region-%03u/blocks.bin", session);
+    FILE *f = fopen(path, "rb");
+    uint8_t tag[12];
+    assert(f && fread(tag, 1, sizeof tag, f) == sizeof tag && !memcmp(tag, "NRIOREG1", 8));
+    unsigned blocks = sizeof stock / (pages * PAGE_SIZE);
+    assert(word(tag + 8) == blocks + 1);
+    for (unsigned i = 0; i <= blocks; ++i) {
+        unsigned address = i == blocks ? 0x40000 : 0x80000 + i * pages * PAGE_SIZE;
+        uint32_t header[4];
+        assert(fread(header, 1, sizeof header, f) == sizeof header);
+        assert(header[0] == address / SECTOR_SIZE && header[1] == info->nand_id);
+        assert(header[2] == info->workspace_bytes && header[2] <= sizeof workspace);
+        assert(fread(workspace, 1, header[2], f) == header[2]);
+        assert(!memcmp(workspace, before + raw_offset(address), header[2]));
+        assert(header[3] == nrio_update_crc32(UINT32_MAX, workspace, header[2]));
+    }
+    assert(fgetc(f) == EOF && !ferror(f) && !fclose(f));
+}
+
+static int check_xuludisk(const char *safe, const char *disk, const char *payload)
+{
+    if (payload) load_fixture(payload, stock, sizeof stock);
+    memset(main_dump, 0xff, sizeof(main_dump));
+    map_fixture(safe, 0x8000, 0x20000, 0x20000);
+    map_fixture(disk, 0x40000, 0x80000, sizeof(stock));
+    uint32_t allocations[UDISK_ALLOCATION_COUNT];
+    for (unsigned i = 0; i < UDISK_ALLOCATION_COUNT; ++i)
+        allocations[i] = i < 6 ? 0x80000 + i * UDISK_ALLOCATION_BYTES : UINT32_MAX;
+    udisk_build_secondary_chunk(allocations, main_dump + 0x40000);
+    memset(before, 0xff, sizeof(before));
+    for (unsigned i = 0; i < MAX_PAGES; ++i)
+        memcpy(before + i * PAGE_RECORD_SIZE, main_dump + i * PAGE_SIZE, PAGE_SIZE);
+    for (pages = 64; pages <= 128; pages *= 2) {
+        const struct nrio_raw_info info = {0x40000, pages * PAGE_RECORD_SIZE, 0x2555d5ec};
+        reset(true, false);
+        assert(nrio_inspect_boot(0x8000, info.sectors).kind == NRIO_BOOT_PATCHED);
+        assert(nrio_inspect_boot(0x40000, info.sectors).kind == NRIO_BOOT_COMPACT);
+        // The repair action and a stock install without backup storage must refuse.
+        nrio_install_region("replay", &info, snapshot_buffer, true, false);
+        nrio_install_region(NULL, &info, snapshot_buffer, true, true);
+        assert(!backup_ready && !erases && !memcmp(flash, before, STORAGE));
+        // First read succeeds during inspection, then the layout probe fails.
+        fail_header_read = 2;
+        nrio_install_region("replay", &info, snapshot_buffer, true, true);
+        assert(!fail_header_read && !backup_ready && !erases && !memcmp(flash, before, STORAGE));
+        if (!payload) continue;
+
+        // Changed primary, map, footer, fingerprints, body and padding.
+        const unsigned damage[] = {0x20000, 0x40010, 0x5ffff, 0x80000, 0x88000, 0xa0000, END-1};
+        for (unsigned i = 0; i < sizeof damage / sizeof *damage; ++i) {
+            reset(true, false);
+            flash[raw_offset(damage[i])] ^= 1;
+            nrio_install_region("replay", &info, snapshot_buffer, true, true);
+            flash[raw_offset(damage[i])] ^= 1;
+            assert(!backup_ready && !erases && !memcmp(flash, before, STORAGE));
+        }
+        reset(false, false);
+        nrio_install_region("replay", &info, snapshot_buffer, true, true);
+        assert(backup_ready && !erases && !memcmp(flash, before, STORAGE));
+        const unsigned changes[] = {0xa0000, 0x40010, 0x20000, 0x8008};
+        for (unsigned i = 0; i < sizeof changes / sizeof *changes; i++) {
+            reset(true, false);
+            change_after_confirm = raw_offset(changes[i]);
+            nrio_install_region("replay", &info, snapshot_buffer, true, true);
+            assert(backup_ready && !change_after_confirm && !erases);
+        }
+        reset(true, false);
+        unsigned session = next_region("replay");
+        nrio_install_region("replay", &info, snapshot_buffer, true, true);
+        check_region_backup(session, &info);
+        assert(backup_ready && erases);
+        assert(!memcmp(flash, before, raw_offset(0x40000)));
+        assert(!memcmp(flash + raw_offset(0x60000), before + raw_offset(0x60000),
+                       raw_offset(0x80000) - raw_offset(0x60000)));
+        assert(nrio_inspect_boot(0x40000, info.sectors).kind == NRIO_BOOT_UDISK);
+        assert(nrio_recovery_read(0x80000 / SECTOR_SIZE, sizeof stock / SECTOR_SIZE, main_dump));
+        assert(!memcmp(main_dump, stock, sizeof stock));
+        unsigned previous = erases;
+        backup_ready = false;
+        nrio_install_region("replay", &info, snapshot_buffer, true, true);
+        assert(!backup_ready && erases == previous);
+    }
+    puts("PASS XuluDisk stock installer safeguards on both geometries");
+    return 0;
+}
+
+/* Positive control for the refusal test. An erased stock area with a
+   known primary route should reach confirmation and support repair. */
+static int check_stock_repair(const char *safe, const char *payload)
+{
+    load_fixture(payload, stock, sizeof(stock));
+    memset(main_dump, 0xff, sizeof(main_dump));
+    map_fixture(safe, 0x8000, 0x20000, 0x20000);
+    memset(before, 0xff, sizeof(before));
+    for (unsigned i = 0; i < MAX_PAGES; ++i)
+        memcpy(before + i * PAGE_RECORD_SIZE, main_dump + i * PAGE_SIZE, PAGE_SIZE);
+    for (pages = 64; pages <= 128; pages *= 2) {
+        const struct nrio_raw_info info = {0x40000, pages * PAGE_RECORD_SIZE, 0x2555d5ec};
+        reset(false, false);
+        nrio_install_region("stock", &info, snapshot_buffer, true, false);
+        assert(backup_ready && !erases && !memcmp(flash, before, STORAGE));
+        reset(true, false);
+        snprintf(damage_backup, sizeof damage_backup, "stock/region-%03u/blocks.bin",
+                 next_region("stock"));
+        nrio_install_region("stock", &info, snapshot_buffer, true, false);
+        assert(backup_ready && !damage_backup[0] && !erases && !memcmp(flash, before, STORAGE));
+        reset(true, true);
+        nrio_install_region("stock", &info, snapshot_buffer, true, false);
+        assert(erases == 1 && erase_order[0] == 0x80000 && error.stage == NRIO_RAW_WRITE_VERIFY_DATA);
+        reset(true, false);
+        nrio_install_region("stock", &info, snapshot_buffer, true, false);
+        // Already-erased payload blocks can be skipped. Publish the map last.
+        assert(erases >= 2 && erase_order[erases-1] == 0x40000);
+        for (unsigned i = 0; i + 1 < erases; ++i)
+            assert(erase_order[i] >= 0x80000 && erase_order[i] < END);
+        assert(!memcmp(flash, before, 0x40000 / PAGE_SIZE * PAGE_RECORD_SIZE));
+        assert(nrio_inspect_boot(0x40000, info.sectors).kind == NRIO_BOOT_UDISK);
+        assert(nrio_recovery_read(0x80000 / SECTOR_SIZE, sizeof(stock)/SECTOR_SIZE, main_dump));
+        assert(!memcmp(main_dump, stock, sizeof(stock)));
+    }
+    puts("PASS stock repair, cancellation, damaged backup and first block verification failure on both geometries");
+    return 0;
+}
+
+static int check_disk_manager(const char *safe, const char *disk, const char *payload)
+{
+    load_fixture(payload, stock, sizeof stock);
+    memset(main_dump, 0xff, sizeof main_dump);
+    map_fixture(safe, 0x8000, 0x20000, 0x20000);
+    uint32_t slots[UDISK_ALLOCATION_COUNT];
+    for (unsigned i=0; i<UDISK_ALLOCATION_COUNT; ++i)
+        slots[i] = i<6 ? 0x80000 + i*UDISK_ALLOCATION_BYTES : UINT32_MAX;
+    udisk_build_secondary_chunk(slots, main_dump + 0x40000);
+    memcpy(main_dump + 0x80000, stock, sizeof stock);
+    memset(before, 0xff, sizeof before);
+    for (unsigned i=0; i<MAX_PAGES; ++i)
+        memcpy(before+i*PAGE_RECORD_SIZE,main_dump+i*PAGE_SIZE,PAGE_SIZE);
+    assert(!mkdir("manager",0700));
+    const char *candidate = "manager/XuluDisk.nds";
+    copy_image(disk,candidate);
+    for (pages=64; pages<=128; pages*=2) {
+        const struct nrio_raw_info info = {0x400000,pages*PAGE_RECORD_SIZE,0x2555d5ec};
+        unsigned id = next_region("manager");
+        reset(true,false);
+        nrio_manage_xuludisk("manager",&info,snapshot_buffer,true);
+        assert(!backup_ready && !erases && next_region("manager")==id && !memcmp(before,flash,STORAGE));
+        FILE *f = fopen(candidate,"r+b");
+        assert(f && !fseek(f,-1,SEEK_END));
+        int last = fgetc(f);
+        assert(last!=EOF && !fseek(f,-1,SEEK_END) && fputc(last^1,f)!=EOF && !fclose(f));
+        nrio_manage_xuludisk("manager",&info,snapshot_buffer,false);
+        assert(!backup_ready && !erases && next_region("manager")==id);
+        copy_image(disk,candidate);
+        for (unsigned i=0; i<2; ++i) {
+            reset(true,false);
+            flash[raw_offset(i?0x40004:0x90000)] ^= 1;
+            nrio_manage_xuludisk("manager",&info,snapshot_buffer,false);
+            assert(!backup_ready && !erases && next_region("manager")==id);
+        }
+        reset(false,false);
+        nrio_manage_xuludisk("manager",&info,snapshot_buffer,false);
+        assert(backup_ready && !erases && !memcmp(before,flash,STORAGE));
+        reset(true,false);
+        change_after_confirm = raw_offset(0x8008);
+        nrio_manage_xuludisk("manager",&info,snapshot_buffer,false);
+        assert(backup_ready && !change_after_confirm && !erases);
+        reset(true,false);
+        nrio_manage_xuludisk("manager",&info,snapshot_buffer,false);
+        assert(backup_ready && erases && !memcmp(before,flash,raw_offset(0x40000)));
+        unsigned count=erases;
+        id=next_region("manager");
+        backup_ready=false;
+        nrio_manage_xuludisk("manager",&info,snapshot_buffer,false);
+        assert(!backup_ready && erases==count && next_region("manager")==id);
+        erases=0;
+        nrio_install_region("manager",&info,snapshot_buffer,true,true);
+        assert(backup_ready && erases && !memcmp(before,flash,raw_offset(0x40000)));
+        assert(nrio_recovery_read(0x80000/SECTOR_SIZE,sizeof stock/SECTOR_SIZE,main_dump));
+        assert(!memcmp(main_dump,stock,sizeof stock));
+    }
+    puts("PASS XuluDisk Manager review, corruption, cancel, install, repeat and return to stock");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 5 && !strcmp(argv[1], "--disk-manager"))
+        return check_disk_manager(argv[2],argv[3],argv[4]);
+    if (argc == 4 && !strcmp(argv[1], "--stock-repair")) return check_stock_repair(argv[2], argv[3]);
+    if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--xuludisk"))
+        return check_xuludisk(argv[2], argv[3], argc == 5 ? argv[4] : NULL);
     assert(argc >= 6 && argc <= 9);
     load_fixture(argv[5], blank_map, sizeof(blank_map));
     load_fixture(argv[4], stock, sizeof(stock));

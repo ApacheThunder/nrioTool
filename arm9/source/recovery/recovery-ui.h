@@ -14,6 +14,7 @@ enum nrio_recovery_followup {
     NRIO_FOLLOWUP_PADDING,
 };
 
+enum { NRIO_DISK_REVIEW = 20, NRIO_DISK_INSTALL = 21 };
 enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root);
 
 #ifdef __cplusplus
