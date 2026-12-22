@@ -145,9 +145,12 @@ struct View {
             rect(top,76,4,15,8,navy);
             rect(top,77,5,(level*13+14)/15,6,col);
             if (battery&128) {
-                Pixel plus=level<9?white:navy;
-                rect(top,82,5,2,6,plus);
-                rect(top,80,7,6,2,plus);
+                // Contrast the bolt against a full bar as well as an empty one.
+                rect(top,80,4,8,8,navy);
+                for (int y=0;y<8;++y) {
+                    static const unsigned char left[]={4,3,2,1,1,4,3,2};
+                    rect(top,80+left[y],y+4,y==3 || y==4 ? 6 : 2,1,rgb(31,27,5));
+                }
             }
         }
         ui::label(top,97,0,155,stampText,ink(HeadText),ui::Right);

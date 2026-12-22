@@ -32,12 +32,12 @@ static inline bool nrio_ram_image_valid(const uint32_t *header, uint32_t length)
                                   0x02380000, 0x023fc000));
 }
 
-// The bundled XUTW image uses libnds CRT load addresses. The extended
+// XUTW and XUFM use the same libnds CRT load addresses. The extended
 // sections are relocated by the CRT and have no independent entry point.
-static inline bool nrio_twl_image_valid(const uint32_t *header, uint32_t length)
+static inline bool nrio_twl_layout_valid(const uint32_t *header, uint32_t length)
 {
     if (length < 0x4000 || length > NRIO_TWL_LIMIT || (length & 3) ||
-        header[0x210 / 4] != length || header[3] != UINT32_C(0x57545558) || ((header[4] >> 16) & 0xff) != 3)
+        header[0x210 / 4] != length)
         return false;
     static const uint32_t fields[] = {0x20/4, 0x30/4, 0x1c0/4, 0x1d0/4};
     static const uint32_t bases[] = {0x02000000, 0x02380000, 0x02400000, 0x02e80000};
@@ -52,6 +52,20 @@ static inline bool nrio_twl_image_valid(const uint32_t *header, uint32_t length)
         end = seg[0] + seg[3];
     }
     return true;
+}
+
+// Only RAM launches use this tag in place of an SD file cluster.
+#define NRIO_CART_MENU_TAG UINT32_C(0x4d465558)
+static inline bool nrio_cart_menu_valid(const uint32_t *header, uint32_t length)
+{
+    return nrio_twl_layout_valid(header, length) && header[3] == NRIO_CART_MENU_TAG &&
+           (header[4] & 0xffffff) == 0x023130;
+}
+
+static inline bool nrio_twl_image_valid(const uint32_t *header, uint32_t length)
+{
+    return nrio_twl_layout_valid(header, length) && header[3] == UINT32_C(0x57545558) &&
+           ((header[4] >> 16) & 0xff) == 3;
 }
 
 #endif

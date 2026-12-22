@@ -24,6 +24,8 @@
 #include "common/assets/bundle-assets.h"
 #include "load_bin.h"
 #include "launch_engine.h"
+#include "slot1-watch.h"
+#include "udisk/menu/udisk-setup-io.h"
 #include "read_card.h"
 #include "../../../bootloader/source/ram-launch.h"
 
@@ -129,4 +131,56 @@ bool launchBundledXuluMenu(void)
     // A RAM launch with SD enabled selects the four-section DSi handoff.
     launchEngine(-1, 0, true, manifest.dsi_bytes);
     return false;
+}
+
+// Read only the root menu on the caller's guarded mount. A zero length
+// on success selects the existing stock uDisk path.
+const char *stageCartXuluMenu(u32 bytes, u32 *staged)
+{
+    *staged = 0;
+    const char *path = "cart:/xmenu.dat";
+    FILE *file = fopen(path, "rb");
+    if (!file) return "Cannot open xmenu.dat.";
+    u8 prefix[512];
+    bool read = fread(prefix, 1, sizeof prefix, file) == sizeof prefix && !ferror(file);
+    if (!read || memcmp(prefix+12, "XUFM", 4)) {
+        int closed = fclose(file);
+        return read && !closed ? NULL : "Cannot read menu header.";
+    }
+    if (!isDSiMode() || !(REG_SCFG_EXT & BIT(15)) || bytes < 0x4000 || bytes > NRIO_TWL_LIMIT ||
+        memcmp(prefix, "XULUMENU\0\0\0\0XUFM01\2", 19)) {
+        fclose(file);
+        return "Unsupported XuluMenu file.";
+    }
+    u8 *image = (u8 *)NRIO_TWL_IMAGE;
+    memcpy(image, prefix, sizeof prefix);
+    bool ok = fread(image+sizeof prefix, 1, bytes-sizeof prefix, file) == bytes-sizeof prefix &&
+              fgetc(file) == EOF && !ferror(file);
+    if (fclose(file) || !ok || !nrio_slot1_allowed() ||
+        !nrio_cart_menu_valid((const u32 *)image, bytes))
+        return "Cart menu read or layout error.";
+
+    // These older builds have the same four-section startup as the
+    // matching XUTW binaries. Do not infer compatibility from the name.
+    const u32 crc = crc32(0, image, bytes);
+    struct nrio_xulu_manifest m;
+    const bool known = (bytes == 967680 && crc == 0xc8806839) ||
+                       (bytes == 968704 && crc == 0xa71b9d02) ||
+                       (bytes == 970240 && crc == 0xe1b99490) ||
+                       (bytes == 970752 && crc == 0x79837dc6) ||
+                       (nrio_asset_expand(NRIO_ASSET_XULU_MANIFEST, &m, sizeof m) &&
+                        bytes == m.menu_bytes && crc == m.menu_crc);
+    if (!known) return "Unrecognized XuluMenu build.";
+    if (!nrio_file_matches(path, (struct nrio_file_id){bytes,crc}) || !nrio_slot1_allowed())
+        return "Cart menu changed on reread.";
+    *staged = bytes;
+    return NULL;
+}
+
+void launchCartXuluMenu(u32 bytes)
+{
+    if (!nrio_slot1_allowed() || !isDSiMode() || !(REG_SCFG_EXT & BIT(15)) ||
+        !nrio_cart_menu_valid((const u32 *)NRIO_TWL_IMAGE, bytes)) return;
+    DC_FlushRange((void *)NRIO_TWL_IMAGE, bytes);
+    launchEngine(-1, NRIO_CART_MENU_TAG, true, bytes);
 }

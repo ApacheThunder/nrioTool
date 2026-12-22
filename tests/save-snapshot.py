@@ -102,3 +102,5 @@ with tempfile.TemporaryDirectory() as temp:
             overlay.write_bytes(data)
             run(2,warn=True)
         print('PASS',case.name)
+
+    subprocess.run(['./snap', 'retention'], check=True)

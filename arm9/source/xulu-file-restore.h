@@ -121,13 +121,13 @@ inline const char *restoreStock(const RestorePlan &approved)
         return "Menu or backup changed.";
     if (plan.finishOnly) return nullptr;
     if (!plan.resume) {
-        puts("Preserving XuluMenu on SD...");
+        showStep("Preserving XuluMenu on SD...");
         if (!directory("sd:/nrioFiles") ||
             (!present(plan.rollback) &&
              nrio_copy_new_file(live, plan.rollback, rollbackTemp, plan.menuId) != NRIO_FILE_OK) ||
             !nrio_file_matches(plan.rollback, plan.menuId))
             return "Cannot verify SD rollback.";
-        puts("Staging stock XMenu...");
+        showStep("Staging stock XMenu...");
         if (!present(restoreNew) &&
             nrio_copy_new_file(plan.from, restoreNew, restoreTemp, plan.stockId) != NRIO_FILE_OK)
             return "Cannot stage stock menu.";
@@ -135,9 +135,12 @@ inline const char *restoreStock(const RestorePlan &approved)
             !saveIdle() || otherTransaction() || present(restoreOld) || rename(live, restoreOld))
             return "Swap stopped. Check cart.";
     }
-    puts("Publishing stock XMenu...");
-    if (present(live) != 0 || !nrio_file_matches(restoreOld, plan.menuId) || !saveIdle() ||
-        rename(restoreNew, live))
+    showStep("Publishing stock XMenu...");
+    // The rollback and staged image can change during the swap. Check
+    // them before publication, including when resuming an earlier attempt.
+    if (present(live) != 0 || !nrio_file_matches(restoreOld, plan.menuId) ||
+        !nrio_file_matches(plan.rollback, plan.menuId) || !nrio_file_matches(restoreNew, plan.stockId) ||
+        otherTransaction() || !saveIdle() || rename(restoreNew, live))
         return undoRestore(plan, false);
     if (!nrio_file_matches(live, plan.stockId) || !nrio_file_matches(plan.from, plan.stockId) ||
         !nrio_file_matches(plan.rollback, plan.menuId))

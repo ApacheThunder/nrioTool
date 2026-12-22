@@ -312,7 +312,16 @@ static uint32_t batch_limit(const struct nrio_sector_patch *patches, uint32_t co
 
 void nrio_format_write_error(char *message, size_t size, const struct nrio_raw_write_error *error)
 {
-    if (error->stage == NRIO_RAW_WRITE_SNAPSHOT_READBACK) {
+    if (error->stage == NRIO_RAW_WRITE_VERIFY_DATA && error->detail) {
+        uint32_t offset = NRIO_RAW_SNAPSHOT_OFFSET(error->detail);
+        bool spare = offset >= PAGE;
+        snprintf(message, size, "Stage 6 verify, page 0x%lX\n"
+                 "%s byte +0x%lX\nExpected %02lX, read %02lX.\n",
+                 (unsigned long)error->page, spare ? "Spare" : "Main",
+                 (unsigned long)(spare ? offset - PAGE : offset),
+                 (unsigned long)NRIO_RAW_SNAPSHOT_SAVED(error->detail),
+                 (unsigned long)NRIO_RAW_SNAPSHOT_LIVE(error->detail));
+    } else if (error->stage == NRIO_RAW_WRITE_SNAPSHOT_READBACK) {
         uint32_t offset = NRIO_RAW_SNAPSHOT_OFFSET(error->detail);
         bool spare = offset >= PAGE;
         snprintf(message, size, "Snapshot changed at page 0x%lX\n"
@@ -355,7 +364,7 @@ static bool read_upgrade_sector(void *unused, uint32_t lba, uint8_t sector[512])
     return nrio_recovery_read(lba, 1, sector);
 }
 
-// Only the managed install uses the six-block stock secondary route.
+// Managed installs and returns to stock use the six-allocation secondary route.
 // An archive label or a compact header alone cannot qualify the cart.
 static bool disk_source(const struct nrio_raw_info *info, uint32_t *result)
 {
@@ -373,6 +382,15 @@ static bool disk_source(const struct nrio_raw_info *info, uint32_t *result)
     }
     *result = crc ^ UINT32_MAX;
     return true;
+}
+
+// The address can be populated even if a later header or ARM7 read failed.
+static bool disk_route_matches(const struct nrio_raw_info *info, uint32_t expected_crc)
+{
+    struct nrio_boot_rom rom = nrio_inspect_boot(NRIO_RAW_SECONDARY_TABLE, info->sectors);
+    enum nrio_boot_kind expected = expected_crc == stock_payload.image_crc ?
+                                   NRIO_BOOT_UDISK : NRIO_BOOT_COMPACT;
+    return rom.address == UDISK_PAYLOAD_NAND_OFFSET && rom.kind == expected;
 }
 
 struct hidden_payload {
@@ -423,6 +441,29 @@ static bool load_bios_block(uint32_t lba, uint32_t sectors, uint8_t *buffer,
         } else if (chunk >= NRIO_ASSET_UDISK_CHUNKS ||
                    !nrio_asset_expand(NRIO_ASSET_UDISK_0 + chunk, buffer + offset,
                                       UDISK_ALLOCATION_BYTES)) return false;
+    }
+    return true;
+}
+
+// Reopen the exact path after the user prompt. An old file handle can
+// still read the original bytes after replacement. Reuse the block buffer
+// to check all six allocations before any erase, then check each again
+// during programming.
+static bool recheck_disk_file(const char *root, struct hidden_payload *input, uint8_t *buffer)
+{
+    char path[64];
+    if (!root || !input->file || !buffer) return false;
+    int length = snprintf(path, sizeof path, "%s/XuluDisk.nds", root);
+    if (length < 0 || (size_t)length >= sizeof path) return false;
+    int closed = fclose(input->file);
+    input->file = NULL;
+    if (closed) return false;
+    input->file = fopen(path, "rb");
+    if (!input->file || fseek(input->file, 0, SEEK_END) ||
+        ftell(input->file) != (long)input->raw_bytes) return false;
+    for (unsigned off = 0; off < UDISK_BYTES; off += UDISK_ALLOCATION_BYTES) {
+        if (!load_bios_block((UDISK_PAYLOAD_NAND_OFFSET + off) / SECTOR,
+                             UDISK_ALLOCATION_BYTES / SECTOR, buffer, input)) return false;
     }
     return true;
 }
@@ -563,7 +604,7 @@ static bool save_undo_manifest(const char *directory, struct nrio_undo_manifest 
 static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot,
                      const struct nrio_sector_patch *patches, uint32_t count,
                      const char *title, bool allow_padding, uint8_t *bios_data,
-                     const struct verified_source *source, const struct hidden_payload *xulu,
+                     const struct verified_source *source, struct hidden_payload *xulu,
                      const char *warning, enum region_plan_mode mode)
 {
     if (!count) {
@@ -580,7 +621,7 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
     uint32_t ram_crc[7];
     char directory[48] = {0}, path[72] = {0}, temporary[72] = {0};
     FILE *backup = NULL, *log = NULL;
-    bool success = false, write_attempted = false;
+    bool success = false, write_attempted = false, backup_verified = false;
     uint32_t verified_blocks = 0, active_lba = 0;
     if (root && !preview) {
         if (!make_backup_dir(root, directory)) {
@@ -693,6 +734,11 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
         temporary[0] = '\0';
     }
     if (preview && xulu && xulu->disk_route) {
+        char review[160];
+        snprintf(review, sizeof review,
+                 "Target\t" NRIO_XULUDISK_LABEL "\nBlocks checked\t%lu\nSafe mode\tKept\n"
+                 "No changes made.\nSee the boot map above.", (unsigned long)block_count);
+        nrio_disk_panel("Review passed", review, true);
         region_report("Review passed.\n%lu blocks reviewed.\nSafe mode kept. No writes.\n",
                       (unsigned long)block_count);
         success = true;
@@ -733,6 +779,13 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
         if (log) fprintf(log, "%s\n", warning);
     }
     if (log) fflush(log);
+    if (bios && mode == PLAN_WRITE) {
+        char body[224];
+        snprintf(body, sizeof body, "!Write hidden firmware?\nBlocks\t%lu\n#Backup location\n%s\n"
+                 "Review the warning above.\nKeep power connected.\nHold L and R, then press A.",
+                 (unsigned long)block_count, root ? directory : "No external backup");
+        nrio_disk_panel(title, body, false);
+    }
     if (!nrio_confirm_write()) {
         nrio_region_screen("Write cancelled");
         region_report("%s\n", "Cancelled before write.");
@@ -743,7 +796,7 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
     if (xulu && xulu->disk_route) {
         uint32_t current;
         if (!same_primary_route(xulu->disk_route, info->sectors) ||
-            nrio_inspect_boot(NRIO_RAW_SECONDARY_TABLE, info->sectors).address != UDISK_PAYLOAD_NAND_OFFSET ||
+            !disk_route_matches(info, xulu->disk_crc) ||
             !disk_source(info, &current) || current != xulu->disk_crc) {
             region_report("Boot data changed. No writes.\n");
             goto done;
@@ -770,8 +823,19 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
             region_report("%s\n", "Block backup did not verify.\nNo NAND writes were made.");
             goto done;
         }
+        backup_verified = true;
     } else {
         puts("Rechecking NAND in memory.\nDo not turn off the console.");
+    }
+
+    if (xulu && xulu->disk_route) {
+        region_report("Rechecking XuluDisk file...\n");
+        if (!recheck_disk_file(root, xulu, bios_data)) {
+            nrio_region_screen("Write stopped");
+            region_report("XuluDisk file changed or\nread failed. No writes.\n");
+            if (log) fputs("XuluDisk file recheck failed before erase.\n", log);
+            goto done;
+        }
     }
 
     uint32_t current_block = 1;
@@ -792,13 +856,23 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
             goto done;
         }
         nrio_region_screen("Writing NAND");
+        if (bios && mode == PLAN_WRITE) {
+            char body[144];
+            snprintf(body, sizeof body, "Block\t%lu / %lu\nAddress\t0x%08lX\n"
+                     "Writing and verifying...\n!Do not interrupt power.",
+                     (unsigned long)current_block,(unsigned long)block_count,(unsigned long)lba * SECTOR);
+            nrio_disk_panel("Writing firmware", body, false);
+        }
         printf("Block %lu/%lu at 0x%08lX\n", (unsigned long)current_block,
                (unsigned long)block_count, (unsigned long)lba * SECTOR);
         const char *label = region_block_label(xulu, i);
         if (xulu && xulu->table_label) puts(label);
         puts("Checking, writing, verifying.\nDo not turn off the console.");
-        if (log) fprintf(log, "Checking and writing %s 0x%08lX.\n",
-                         xulu && xulu->table_label ? label : "block", (unsigned long)lba * SECTOR);
+        if (log) {
+            fprintf(log, "Checking and writing %s 0x%08lX.\n",
+                    xulu && xulu->table_label ? label : "block", (unsigned long)lba * SECTOR);
+            fflush(log);
+        }
         const bool verified = bios && lba >= UDISK_SECONDARY_MAP_NAND_OFFSET / SECTOR
             ? nrio_recovery_patch_udisk_snapshot(lba, snapshot, patches + i, end - i, true)
             : nrio_recovery_patch_snapshot(lba, snapshot, patches + i, end - i, true,
@@ -824,7 +898,28 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
         }
         i = end;
     }
+    // Keep the session open until the full image and both routes have
+    // been checked. A successful page readback alone is insufficient.
+    const struct verified_source *route = xulu ? xulu->disk_route : source;
+    if (route) {
+        uint32_t check;
+        uint32_t expected = xulu ? NRIO_XULUDISK_CRC : stock_payload.image_crc;
+        nrio_region_screen("Final verification");
+        nrio_disk_panel("Final verification", "Checking boot routes and data.\n!Do not interrupt power.", false);
+        if (!same_primary_route(route, info->sectors) ||
+            !disk_route_matches(info, expected) ||
+            !disk_source(info, &check) || check != expected) {
+            nrio_region_screen("Final check failed");
+            const char *failure = "Final verification failed.\nKeep backup. Run Check Cart.";
+            region_report("%s\n", failure);
+            if (log) fprintf(log, "%s\n", failure);
+            goto done;
+        }
+    }
     nrio_region_screen("Write complete");
+    nrio_disk_panel("Write complete", xulu && xulu->disk_route ?
+                    NRIO_XULUDISK_LABEL " verified.\nSafe mode kept.\nKeep your backup." :
+                    "All rewritten blocks verified.\nKeep your backup.", true);
     const char *result = leave_padding_erased
         ? "Other pages verified exactly.\nPage 0xE left erased."
         : "All rewritten blocks verified.";
@@ -833,16 +928,22 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
     success = true;
 done:
     if (!success) {
+        nrio_disk_panel("Operation stopped", write_attempted ?
+                        "!NAND may be partly updated.\nKeep the backup.\nSee the top screen for details." :
+                        "No NAND changes made.\nSee the top screen for details.", true);
         const char *state = write_attempted ? "NAND may be partly updated." : "No NAND changes made.";
         region_report("%s\n", state);
         if (write_attempted) region_report("Blocks verified: %lu/%lu\n",
                                            (unsigned long)verified_blocks, (unsigned long)expected_blocks);
         if (log) region_report("Report: %s/\nSESSION.TXT\n", directory);
         if (log) {
-            fprintf(log, "%s\nBlocks verified: %lu/%lu. Last attempted block: 0x%08lX.\n",
-                    state, (unsigned long)verified_blocks, (unsigned long)expected_blocks,
-                    (unsigned long)active_lba * SECTOR);
-            if (!*temporary) fprintf(log, "Verified backup file: %s\n", path);
+            fprintf(log, "%s\n", state);
+            if (write_attempted)
+                fprintf(log, "Blocks verified: %lu/%lu. Last attempted block: 0x%08lX.\n",
+                        (unsigned long)verified_blocks, (unsigned long)expected_blocks,
+                        (unsigned long)active_lba * SECTOR);
+            if (backup_verified) fprintf(log, "Verified backup file: %s\n", path);
+            else if (!*temporary) fprintf(log, "Backup not verified: %s\n", path);
         }
     }
     if (log) {
@@ -1949,7 +2050,7 @@ bool nrio_convert_direct_boot(const char *root, const struct nrio_raw_info *info
 static void install_custom(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot,
                            bool managed, bool preview)
 {
-    const char *title = managed ? "Install XuluDisk 0.4" : "Install custom uDisk";
+    const char *title = managed ? "Install " NRIO_XULUDISK_LABEL : "Install custom uDisk";
     if (!root) {
         puts("Need independent storage\nfor the ROM and backup.");
         return;
@@ -1999,12 +2100,16 @@ static void install_custom(const char *root, const struct nrio_raw_info *info, u
             return;
         }
         const char *source = live_crc == NRIO_XULUDISK_CRC ? NRIO_XULUDISK_NAME :
+            live_crc == NRIO_XULUDISK_PREVIOUS_CRC ? NRIO_XULUDISK_PREVIOUS_NAME :
+            live_crc == 0x4eb833b7 ? "XuluDisk 0.4 (e935e975)" :
             live_crc == 0x3dbef02e ? "Stock uDisk 1.45" :
             live_crc == 0xb7ccd565 ? "Autoboot Compact" :
+            live_crc == 0xea67783d ? "XuluDisk 0.4 (6a9f7d79)" :
             live_crc == 0x1818c963 || live_crc == 0x437e9ec8 ? "XuluDisk 0.3" : NULL;
         printf("Cart %08lX\n%s\n", (unsigned long)live_crc, source ? source : "Unknown. No changes.");
         if (!source) return;
         if (live_crc == NRIO_XULUDISK_CRC) {
+            nrio_disk_panel("XuluDisk Manager", NRIO_XULUDISK_LABEL "\nAlready installed and verified.\nNo changes made.", true);
             puts("Already installed. Verified.\nNo writes needed.");
             return;
         }
@@ -2124,7 +2229,7 @@ static void install_custom(const char *root, const struct nrio_raw_info *info, u
     }
     if (managed) {
         if ((target_crc ^ UINT32_MAX) != NRIO_XULUDISK_CRC || payload_sectors * SECTOR != UDISK_BYTES) {
-            puts("Wrong XuluDisk build.\nNo changes made.");
+            puts("Wrong XuluDisk build.\nNeed " NRIO_XULUDISK_NAME "\nNo changes made.");
             goto done;
         }
         input.disk_route = &route;
@@ -2191,14 +2296,7 @@ static void install_custom(const char *root, const struct nrio_raw_info *info, u
     if (managed) warning = "Replace hidden uDisk only.\nKeep safe mode and files.\nDo not interrupt power.";
     bool ok = run_plan(root, info, snapshot, patches, payload_sectors + map_sectors, title,
                        false, buffer, NULL, &input, warning, preview ? PLAN_PREVIEW : PLAN_WRITE);
-    if (ok && managed && !preview) {
-        uint32_t check;
-        if (!same_primary_route(&route,info->sectors) || !disk_source(info,&check) ||
-            check != NRIO_XULUDISK_CRC) {
-            nrio_region_screen("Final check failed");
-            puts("Keep the backup and review\nCheck Cart before rebooting.");
-        } else puts("XuluDisk 0.4 verified.");
-    }
+    if (ok && managed && !preview) puts(NRIO_XULUDISK_LABEL " verified.");
 done:
     if (previous.file) fclose(previous.file);
     if (input.file) fclose(input.file);

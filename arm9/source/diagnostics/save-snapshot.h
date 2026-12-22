@@ -17,3 +17,8 @@ struct snapshot_result {
 bool nrio_snapshot(struct snapshot_result *result, const struct bank_device *device,
                    const char *comparison);
 void nrio_snapshot_menu(void);
+
+enum retention_result { RETAIN_ERROR, RETAIN_UNSTABLE, RETAIN_UNIFORM, RETAIN_CAPTURED,
+                        RETAIN_SAME, RETAIN_CHANGED };
+enum retention_result nrio_retention(bool capture, char folder[48]);
+void nrio_retention_menu(void);

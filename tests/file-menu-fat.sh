@@ -53,7 +53,7 @@ for spec in 120:12:64 512:16 1024:16 2032:16:64 2048:32; do
         else
             phases+=(interrupt review-gap resume)
         fi
-        for phase in "${phases[@]}" review-finish finish stock-check reinstall repeat-final; do
+        for phase in "${phases[@]}" review-finish finish stock-check reinstall repeat-final late-sd review-late-sd; do
             opts=loop,nosuid,nodev,noexec
             case "$phase" in repeat*|review-*|stock-check) opts+=,ro ;; esac
             for vol in cart sd; do mount -t vfat -o "$opts" "$vol.img" "$vol:"; done
@@ -63,6 +63,6 @@ for spec in 120:12:64 512:16 1024:16 2032:16:64 2048:32; do
                 fsck.fat -n "$vol.img"
             done
         done
-        echo "PASS ${mib} MiB FAT${fat} $start, upgrade, repeat, restore, remount and reinstall"
+        echo "PASS ${mib} MiB FAT${fat} $start, upgrade, repeat, restore, remount, reinstall and late SD failure"
     done
 done

@@ -18,6 +18,15 @@ static uint8_t nand[SETUP_REGION], starter[BANK_BYTES], original[BANK_BYTES];
 static size_t size;
 static unsigned erases, programs, fail_at, corrupt_at, writes;
 static bool fail_publish;
+static const char *damage_after_move;
+static void flip_first(const char *name)
+{
+    FILE *f = fopen(name, "r+b");
+    assert(f);
+    int byte = fgetc(f);
+    assert(byte != EOF && !fseek(f, 0, SEEK_SET));
+    assert(fputc(byte ^ 1, f) != EOF && !fclose(f));
+}
 static unsigned unstable_page;
 static struct bank_device device;
 static struct bank_job job;
@@ -45,7 +54,15 @@ int __wrap_rename(const char *a, const char *b)
 {
     if (fail_publish && !strcmp(a, NEW))
         return -1;
-    return __real_rename(a, b);
+    int rc = __real_rename(a, b);
+    if (!rc && damage_after_move && !strcmp(b, OLD)) {
+        if (!strcmp(damage_after_move, DB) || !strcmp(damage_after_move, LAST))
+            put(damage_after_move, "arrived", 7);
+        else
+            flip_first(damage_after_move);
+        damage_after_move = NULL;
+    }
+    return rc;
 }
 uint32_t nrio_update_crc32(uint32_t crc, const uint8_t *buf, size_t n)
 {
@@ -149,6 +166,17 @@ static const char *inspect(void)
     assert(msg && prior == writes);
     return msg;
 }
+static const char *damage;
+static bool after_test;
+static void change_during_scan(const char *step, unsigned slot)
+{
+    if (damage && slot == 8 && !access(NEW, F_OK) &&
+        !strcmp(step, after_test ? "Final check" : "Check window")) {
+        put(damage, "bad", 3);
+        damage = NULL;
+    }
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2 || argc == 4 || argc == 6);
@@ -188,6 +216,28 @@ int main(int argc, char **argv)
                 assert(access(OLD, F_OK));
             expect(DB, job.db, size + 16);
             assert(!memcmp(job.db, starter, size));
+            unsigned before_check = writes;
+            struct bank_device reader = device;
+            reader.erase = NULL;
+            reader.program = NULL;
+            assert(bank_verify_install(&reader, &job));
+            flip_first(DB);
+            assert(bank_lookup(&reader, &p)); // Pair still looks valid.
+            assert(!bank_verify_install(&reader, &job));
+            flip_first(DB);
+            if (exists) {
+                flip_first(OLD);
+                assert(!bank_verify_install(&reader, &job));
+                flip_first(OLD);
+            }
+            flip_first("sd:/BANK000/PLAN.BIN");
+            assert(!bank_verify_install(&reader, &job));
+            flip_first("sd:/BANK000/PLAN.BIN");
+            put(LAST,"pending",7);
+            assert(!bank_verify_install(&reader, &job) && !unlink(LAST));
+            put(NEW,"other",5);
+            assert(!bank_verify_install(&reader, &job) && !unlink(NEW));
+            assert(bank_verify_install(&reader, &job) && before_check == writes);
             assert(strstr(inspect(), "ECC verified"));
             assert(!memcmp(job.plan.pair.addr, allowed, sizeof allowed));
             assert(bank_install(&device, &job, NULL) && programs == 768);
@@ -229,6 +279,50 @@ int main(int argc, char **argv)
     plan();
     put("sd:/BANK000/WINDOW.BIN", "bad", 3);
     assert(bank_install(&device, &job, NULL) && !writes);
+    fresh(128, true);
+    plan();
+    const char *targets[] = {NEW, LAST, "sd:/BANK000/WINDOW.BIN", "sd:/BANK000/PLAN.BIN"};
+    for (unsigned i = 0; i < sizeof targets / sizeof *targets; ++i) {
+        damage = targets[i];
+        assert(bank_install(&device, &job, change_during_scan) && !damage && !writes);
+        expect(DB, starter, size);
+        assert(!access(NEW, F_OK));
+        fresh(128, true);
+        plan();
+    }
+    after_test = true;
+    damage = "sd:/BANK000/ORIGINAL.SDB";
+    assert(bank_install(&device, &job, change_during_scan) && !damage && programs == 768);
+    expect(DB, starter, size);
+    assert(!access(NEW, F_OK) && access(OLD, F_OK));
+    puts("PASS late staging, journal and backup changes block erase or publication");
+    fresh(128, true);
+    plan();
+    damage_after_move = NEW;
+    assert(bank_install(&device, &job, NULL) && !damage_after_move);
+    expect(DB, starter, size);
+    assert(!access(NEW, F_OK));
+    fresh(128, true);
+    plan();
+    damage_after_move = OLD;
+    assert(bank_install(&device, &job, NULL) && !damage_after_move);
+    assert(access(DB, F_OK) && !access(OLD, F_OK) && !access(NEW, F_OK));
+    fresh(64, true);
+    plan();
+    damage_after_move = DB;
+    assert(bank_install(&device, &job, NULL) && !damage_after_move);
+    expect(DB, (const uint8_t *)"arrived", 7);
+    expect(OLD, starter, size);
+    expect(NEW, job.db, size + 16);
+    fresh(64, true);
+    plan();
+    damage_after_move = LAST;
+    assert(bank_install(&device, &job, NULL) && !damage_after_move);
+    expect(LAST, (const uint8_t *)"arrived", 7);
+    expect(DB, starter, size);
+    expect(NEW, job.db, size + 16);
+    puts("PASS new database and pending journal preserved in rename gap");
+    puts("PASS database swap rejects damaged staging and never restores damaged original");
     fresh(128, true);
     plan();
     fail_publish = true;

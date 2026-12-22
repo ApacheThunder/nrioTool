@@ -137,11 +137,7 @@ static const char *offer(struct bank_job *j)
     if (!nrio_slot1_allowed() || !nrioTool_mount_report_cart())
         return "Reopen failed. Check banks.";
     struct bank_device d = reader();
-    struct bank_pair registered;
-    bool ok = bank_lookup(&d, &registered) &&
-              !memcmp(&registered, &j->plan.pair, sizeof registered) &&
-              bank_pair_check(&d, &registered, j->states, j->work) && j->states[0] == BANK_DATA &&
-              j->states[1] == BANK_DATA;
+    bool ok = bank_verify_install(&d, j);
     nrioTool_unmount_setup_cart();
     if (ok)
         j->plan.blank = 0;
@@ -194,11 +190,18 @@ void nrio_bank_menu(void)
 }
 
 // Called with the report volume already mounted. Never arm a writer.
-const char *nrio_check_banks(void)
+const char *nrio_check_banks(char *details, size_t capacity)
 {
     struct bank_device d = reader();
     struct bank_job job = {0};
     const char *result = bank_inspect(&d, &job, NULL);
+    if (job.plan.pair.pages && !job.plan.blank) {
+        const char *state[] = {"unchecked", "erased", "data"};
+        snprintf(details,capacity,"Pages per block\t%lu\nLow bank\t%08lX  %s\nHigh bank\t%08lX  %s",
+                 (unsigned long)job.plan.pair.pages,
+                 (unsigned long)job.plan.pair.addr[0],state[job.states[0]],
+                 (unsigned long)job.plan.pair.addr[1],state[job.states[1]]);
+    } else snprintf(details,capacity,"No confirmed bank pair.");
     bank_job_free(&job);
     return result ? result : "Banks unregistered.";
 }

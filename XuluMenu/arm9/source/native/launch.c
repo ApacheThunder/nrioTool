@@ -629,6 +629,60 @@ bool xulu_finish_pending_native_save(void)
     return saved;
 }
 
+#ifndef XULU_BRIDGE
+#include "homebrew-save.h"
+#include "save-record.h"
+
+__attribute__((noinline))
+bool xulu_homebrew_save(const char *path, unsigned long size)
+{
+    const int mode = homebrew_profile(path, size);
+    if (mode == HB_NONE) return true;
+    if (mode == HB_INVALID) {
+        puts("Check homebrew and .savtype.");
+        return false;
+    }
+    if (mode == HB_MANAGED) {
+        char save[XULU_SAVE_PATH_BYTES];
+        struct stat st;
+        if (!xulu_stock_save_path(path, save) ||
+            (stat(save, &st) ? errno != ENOENT :
+             !S_ISREG(st.st_mode) || st.st_size != 262144)) {
+            puts("Need a 256 KiB save or none.");
+            return false;
+        }
+    }
+    XULU_STEP("Homebrew / 2 Mbit Flash");
+    puts(mode == HB_RAW ? "Raw SRAM test. No .SAV load.\nTool can overwrite SRAM." :
+                         "Load and track a 256 KiB .SAV.\nThis replaces SRAM contents.");
+    puts("Back up saves first.\nA Continue   B Cancel");
+    const unsigned buttons = KEY_A | KEY_B;
+    unsigned choice;
+    do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & buttons);
+    do { swiWaitForVBlank(); scanKeys(); choice = keysDown() & buttons; } while (!choice);
+    do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & buttons);
+    if (choice != KEY_A) return false;
+    // Recheck ownership even if an earlier handoff returned to the menu.
+    unsigned overlay = 0;
+    if (mode == HB_RAW) {
+        if (!xulu_finish_pending_native_save()) {
+            puts("Previous save still pending.");
+            return false;
+        }
+    } else if (xulu_prepare_retail_save(path, 3, false, &overlay) != XULU_STAGE_READY)
+        return false;
+    const bool was_arm7 = (REG_EXMEMCNT & ARM7_OWNS_CARD) != 0;
+    sysSetCardOwner(BUS_OWNER_ARM9);
+    u32 pair[2], reply;
+    const bool ok = xulu_native_save_words(3, pair) &&
+        retail_transfer(0xc1, pair[0], 0xaf000000, &reply, 1) &&
+        retail_transfer(0xc1, pair[1], 0xaf000000, &reply, 1);
+    sysSetCardOwner(was_arm7 ? BUS_OWNER_ARM7 : BUS_OWNER_ARM9);
+    if (!ok) puts("Save chip setup failed.");
+    return ok;
+}
+#endif
+
 void xulu_launch_homebrew(const char *path, int argc, const char **argv)
 {
     struct stat st;
@@ -639,7 +693,6 @@ void xulu_launch_homebrew(const char *path, int argc, const char **argv)
     if (!isDSiMode() && (!device || !strncmp(path, "fat:", 4)) &&
         map_file_stat(path, &st) && st.st_size >= 0x8200) {
         // Save the last retail title before switching away from it.
-        // Homebrew never acquires SRAM or creates a save journal.
         if (!xulu_finish_pending_native_save()) {
             puts("Previous save not written back.");
             launch_prompt();
@@ -648,6 +701,12 @@ void xulu_launch_homebrew(const char *path, int argc, const char **argv)
         slot = prepare_b7_map(path, &st, false, false);
         // Don't silently let an updater use a stale mapping.
         if (!slot && !confirm_launch_without_b7()) return;
+#ifndef XULU_BRIDGE
+        if (!xulu_homebrew_save(path, st.st_size)) {
+            launch_prompt();
+            return;
+        }
+#endif
     }
     XULU_STEP("Starting homebrew...");
     const eRunNdsRetCode result = slot ? runNdsFileB7(path, argc, argv, slot)

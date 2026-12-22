@@ -11,6 +11,46 @@
 // We deliberately keep uncertain records. Never infer unused repairs from
 // cache tags: a split can need a repair without creating a cache at all.
 namespace b7review {
+template<class Visitor>
+bool walkFiles(Visitor &visitor, bool sd, unsigned depth=0) {
+    auto &path=visitor.path;
+    auto poll=visitor.poll;
+    if (depth>16) return visitor.stop("Folder depth limit");
+    if (poll && !poll()) return visitor.stop("Scan stopped");
+    const size_t base=strlen(path);
+    DIR *dir=opendir(path);
+    if (!dir) return (sd && errno==ENOENT) || visitor.stop("Open folder",errno);
+    bool ok=true;
+    while (ok) {
+        errno=0;
+        auto item=readdir(dir);
+        if (!item) {
+            if (errno) ok=visitor.stop("Read folder",errno);
+            break;
+        }
+        const char *leaf=item->d_name;
+        if (!strcmp(leaf,".") || !strcmp(leaf,"..")) continue;
+        if (poll && !poll()) { ok=visitor.stop("Scan stopped"); break; }
+#ifdef _DIRENT_HAVE_D_TYPE
+        // Do not resolve unrelated files on the library-only path.
+        // Unknown types still require stat so no subdirectory is missed.
+        if (item->d_type==DT_REG && visitor.ignore(leaf)) continue;
+#endif
+        if (strpbrk(leaf,"/:\\")) { ok=visitor.stop("Invalid name"); break; }
+        if (base+strlen(leaf)+2>sizeof path) { ok=visitor.stop("Path too long"); break; }
+        strcpy(path+base,leaf);
+        struct stat st;
+        if (stat(path,&st)) ok=visitor.stop("Read file info",errno);
+        else if (S_ISDIR(st.st_mode)) {
+            if (!sd) { strcat(path,"/"); ok=walkFiles(visitor,false,depth+1); }
+        } else if (S_ISREG(st.st_mode)) ok=visitor.file(leaf,st,sd);
+        else ok=visitor.stop("Unknown entry type");
+        path[base]=0;
+    }
+    if (closedir(dir) && ok) return visitor.stop("Close folder",errno);
+    return ok;
+}
+
 enum State { Linked, Orphan, Unpaired, Unknown, Current, OtherCart, Stale, Missing };
 struct Entry {
     char *path;
@@ -36,6 +76,8 @@ struct Review {
     Review(const Review&)=delete;
     Review& operator=(const Review&)=delete;
 
+    static bool stop(const char *,int=0) { return false; }
+    static bool ignore(const char *) { return false; }
     static bool game(const char *ext) {
         return !strcasecmp(ext,".nds") || !strcasecmp(ext,".dsi") ||
                !strcasecmp(ext,".srl") || !strcasecmp(ext,".app");
@@ -65,33 +107,6 @@ struct Review {
         if (!name) return false;
         entries[count++]={name,(uint32_t)st.st_size,0,Unknown};
         return true;
-    }
-    bool walk(bool sd, unsigned depth) {
-        if (depth>16 || (poll && !poll())) return false;
-        const size_t base=strlen(path);
-        DIR *dir=opendir(path);
-        if (!dir) return sd && errno==ENOENT;
-        bool ok=true;
-        while (ok) {
-            errno=0;
-            auto item=readdir(dir);
-            if (!item) { ok=!errno; break; }
-            const char *leaf=item->d_name;
-            if (!strcmp(leaf,".") || !strcmp(leaf,"..")) continue;
-            if ((poll && !poll()) || strpbrk(leaf,"/:\\") || base+strlen(leaf)+2>sizeof path) {
-                ok=false;
-                break;
-            }
-            strcpy(path+base,leaf);
-            struct stat st;
-            if (stat(path,&st)) ok=false;
-            else if (S_ISDIR(st.st_mode)) {
-                if (!sd) { strcat(path,"/"); ok=walk(false,depth+1); }
-            } else if (S_ISREG(st.st_mode)) ok=file(leaf,st,sd);
-            else ok=false;
-            path[base]=0;
-        }
-        return !closedir(dir) && ok;
     }
     static bool sameStem(const char *a,const char *b) {
         size_t n=strlen(a);
@@ -131,9 +146,9 @@ struct Review {
         if (complete || count || games) return false;
         poll=progress;
         strcpy(path,"cart:/");
-        if (!walk(false,0)) return false;
+        if (!walkFiles(*this,false)) return false;
         strcpy(path,"sd:/_xulub7/");
-        if (!walk(true,0)) return false;
+        if (!walkFiles(*this,true)) return false;
         for (unsigned i=0;i<count;i++) {
             if (poll && !poll()) return false;
             auto &e=entries[i];

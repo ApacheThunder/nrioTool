@@ -113,6 +113,16 @@ static bool looks_erased_padding(const u8 *record)
     return true;
 }
 
+static u32 first_difference(const u8 *readback, const u8 *expected)
+{
+    for (u32 i = 0; i < PAGE_RECORD_SIZE; ++i) {
+        u32 wanted = expected ? expected[i] : 0xff;
+        if (readback[i] != wanted)
+            return i << 16 | wanted << 8 | readback[i];
+    }
+    return 0;
+}
+
 static bool program_and_verify_block(u32 page, u32 pages, const u8 *records,
                                      bool leave_padding_erased, struct nrio_raw_write_error *error)
 {
@@ -128,12 +138,11 @@ static bool program_and_verify_block(u32 page, u32 pages, const u8 *records,
     for (u32 i = 0; i < pages; ++i) {
         if (!read_page(page + i, verified))
             return fail_write(error, NRIO_RAW_WRITE_VERIFY_READ, page + i, 0);
-        if (leave_padding_erased && i == NRIO_RAW_PADDING_PAGE) {
-            if (!looks_erased_padding(verified))
-                return fail_write(error, NRIO_RAW_WRITE_VERIFY_DATA, page + i, 0);
-        } else if (!equal(verified, records + i * PAGE_RECORD_SIZE, PAGE_RECORD_SIZE)) {
-            return fail_write(error, NRIO_RAW_WRITE_VERIFY_DATA, page + i, 0);
-        }
+        const bool padding = leave_padding_erased && i == NRIO_RAW_PADDING_PAGE;
+        const u8 *expected = records + i * PAGE_RECORD_SIZE;
+        if (padding ? !looks_erased_padding(verified) : !equal(verified, expected, PAGE_RECORD_SIZE))
+            return fail_write(error, NRIO_RAW_WRITE_VERIFY_DATA, page + i,
+                              first_difference(verified, padding ? NULL : expected));
     }
     return true;
 }
@@ -173,12 +182,7 @@ static bool check_snapshot_page(u32 page, u8 *record, const u8 *expected,
     for (unsigned attempt = 0; attempt < 5; ++attempt) {
         if (!equal(record, expected, PAGE_RECORD_SIZE)) {
             consecutive_matches = 0;
-            for (u32 i = 0; i < PAGE_RECORD_SIZE; ++i) {
-                if (record[i] != expected[i]) {
-                    mismatch = i << 16 | (u32)expected[i] << 8 | record[i];
-                    break;
-                }
-            }
+            mismatch = first_difference(record, expected);
         } else if (++consecutive_matches == 2) {
             return true;
         }

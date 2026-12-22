@@ -15,6 +15,7 @@
 
 #include "ui/ui.h"
 #include "ui/picker.h"
+#include "ui/disk-save-view.h"
 #include "ui/menu-sound.h"
 #include "cart/nrio_card.h"
 #include "my_sd.h"
@@ -343,7 +344,7 @@ void DoCartBoot() {
 }
 
 // Match the two-CPU startup sequence before handing off to stock XMenu.
-static const char *InitSlotForXMenuBoot() {
+static __attribute__((noinline)) const char *InitSlotForXMenuBoot() {
     if (!isDSiMode() || !SCFGUnlocked || !nrio_slot1_allowed())
         return "Need DSi SD and a present cart.";
 
@@ -386,42 +387,69 @@ static const char *InitSlotForXMenuBoot() {
     return nullptr;
 }
 
-static void DoBootXMenu() {
-    SelectBotConsole();
-    consoleClear();
-    puts("Boot XMenu\n\n"
-         "Launches the cart's xmenu.dat.\n"
-         "Reuses the cart's ROM map.\n"
-         "Does not install firmware.\n\n"
-         "A Launch   B Back");
+static bool CanBootXMenu() {
+    return wasDSi && SCFGUnlocked && sdMounted && rawNandAvailable &&
+           nrio_slot1_allowed() && !nrio_cart_probe_is_foreign();
+}
+
+// Require a fresh press after the picker closes. Back wins a chord.
+static bool CartMenuAccept() {
+    constexpr unsigned buttons=KEY_A|KEY_B;
+    bool released=false;
     for (;;) {
         swiWaitForVBlank();
-        if (!nrio_slot1_allowed()) return;
+        if (!nrio_slot1_allowed()) return false;
         scanKeys();
-        if (keysDown() & KEY_B) return;
-        if (keysDown() & KEY_A) break;
+        if (!released) {
+            released=!(keysHeld()&buttons);
+            continue;
+        }
+        unsigned choice=keysDown()&buttons;
+        if (choice) return choice==KEY_A;
     }
+}
 
-    consoleClear();
-    puts("Checking cart and XMenu map...");
-    swiWaitForVBlank();
-    uint32_t cluster;
-    const char *error = InitSlotForXMenuBoot();
-    if (!error) error = nrioTool_prepare_xmenu_via_udisk(&cluster);
-    if (error) {
-        consoleClear();
-        puts(error);
-        puts("\nNo NAND changes made.\n\nA or B Back");
-        do { swiWaitForVBlank(); scanKeys(); } while (!(keysDown() & (KEY_A | KEY_B)));
+struct CartMenuScreen {
+    CartMenuScreen() { TopDebugOverlayBegin(); }
+    ~CartMenuScreen() { WorkspaceEnd(); TopDebugOverlayEnd(); }
+};
+
+// This path never calls an installer. The user must reopen nrioTool and
+// select the operation again, including a new save check and confirmation.
+static void DoBootXMenu(bool pending=false, bool stock=false) {
+    uint32_t cluster=0, staged=0;
+    {
+        CartMenuScreen screen;
+        const bool canBoot=CanBootXMenu();
+        if (pending) diskview::pending(canBoot,stock);
+        else diskview::boot();
+        if (!CartMenuAccept() || !canBoot || !CanBootXMenu()) return;
+        OperationPage(false,"Boot XMenu/XuluMenu","Verifying cart menu...","Please wait",nullptr);
+        swiWaitForVBlank();
+        const char *error = InitSlotForXMenuBoot();
+        if (!error) error = nrioTool_prepare_xmenu_via_udisk(&cluster,&staged);
+        if (!nrio_slot1_allowed()) return;
+        if (error) {
+            OperationPage(true,"Cart menu unavailable",error,"No firmware changes",nullptr);
+            OperationPage(false,"Boot the N-Card normally",
+                          pending ? "Wait for the save to finish.\nThen reopen nrioTool and\nreturn to XuluDisk Manager." :
+                                    "Check the cart menu and map.\nFor bundled XuluMenu use\nUtility Menu > XuluMenu >\nOpen file browser.",
+                          "A or B  Back",nullptr);
+            CartMenuAccept();
+            return;
+        }
+        OperationPage(false,"Boot XMenu/XuluMenu","Starting xmenu.dat...","Please wait",nullptr);
+        do {
+            swiWaitForVBlank();
+            if (!nrio_slot1_allowed()) return;
+            scanKeys();
+        } while (keysHeld());
+    }
+    if (!nrio_slot1_allowed()) return;
+    if (staged) {
+        launchCartXuluMenu(staged);
         return;
     }
-    if (!nrio_slot1_allowed()) return;
-    // Do not carry the menu confirmation into the stock runtime.
-    do { swiWaitForVBlank(); scanKeys(); } while (keysHeld());
-    if (!nrio_slot1_allowed()) return;
-    consoleClear();
-    puts("Starting XMenu...");
-    swiWaitForVBlank();
     SetSCFG();
     runLaunchEngine(-1, cluster, false);
     ErrorState = true;
@@ -589,17 +617,15 @@ static void PrintPickerLabel(const char *label, unsigned y, unsigned limit);
 static void DrawNandDumpScreen(const char *title, const char *detail,
                                const char *line2 = nullptr, const char *line3 = nullptr,
                                const char *buttons = nullptr) {
-	MenuCanvasBegin();
-	MenuCanvasShade(8, 12, 240, 18);
+	SelectBotConsole();
+	consoleClear();
 	PrintPickerLabel(title, 16, 28);
 	if (detail || line2 || line3) {
-		MenuCanvasShade(8, 56, 240, 80);
 		const char *lines[] = {detail, line2, line3};
 		for (unsigned i = 0; i < 3; ++i)
 			if (lines[i]) PrintPickerLabel(lines[i], 72 + 16 * i, 30);
 	}
 	if (buttons) {
-		MenuCanvasShade(8, 166, 240, 26);
 		PrintPickerLabel(buttons, 176, 28);
 	}
 }
@@ -635,7 +661,7 @@ static bool NandDumpContinue(u32 done, void *context) {
 
 static void DoTestDump(NandDumpMode mode) {
 	// Restore the art before returning to any menu, including on cancel.
-	struct RestoreCanvas { ~RestoreCanvas() { MenuCanvasEnd(); } } restoreCanvas;
+	struct RestoreCanvas { ~RestoreCanvas() { WorkspaceEnd(); } } restoreCanvas;
 	const bool full = mode == NandDumpMode::Full;
 	const bool map = mode == NandDumpMode::UdiskMap;
 	const bool sdOnly = full || map;
@@ -970,16 +996,9 @@ static void EndColdDiagnostics() {
 }
 
 static void DrawColdStatus(const char *status, const char *note, const char *controls) {
-	WorkspaceBegin();
-	WorkspaceAt(8, 24);
-	fputs("Recover unbootable cart", stdout);
-	WorkspaceRect(8, 48, 240, 76, WORK_PANEL);
-	WorkspaceRect(8, 48, 2, 76, WORK_ACCENT);
-	WorkspaceAt(16, 64);
-	fputs(status, stdout);
-	WorkspaceAt(16, 88);
-	fputs(note, stdout);
-	WorkspaceFooter(controls);
+    char body[192];
+    snprintf(body,sizeof body,"%s\n%s",status,note);
+    OperationPage(false,"Recover unbootable cart",body,controls,nullptr);
 }
 
 static void RunColdRecovery() {
@@ -1004,37 +1023,13 @@ static void RunColdRecovery() {
 			PrintColdDiagnostic("Cold NAND recovery");
 			PrintColdDiagnostic(inserted ? "Slot-1: cart detected" : "Slot-1: empty");
 			PrintColdDiagnostic("NAND probe not started.");
-			WorkspaceBegin();
-			WorkspaceAt(8, 24);
-			fputs("Recover unbootable cart", stdout);
-			WorkspaceRect(8, 48, 240, 76, WORK_PANEL);
-			WorkspaceRect(8, 48, 2, 76, WORK_ACCENT);
-			WorkspaceAt(16, 56);
-			switch (prompt) {
-				case Prompt::Remove:
-					fputs("Remove the cart", stdout);
-					WorkspaceAt(16, 80);
-					fputs("Recovery starts with an", stdout);
-					WorkspaceAt(16, 96);
-					fputs("empty Slot-1.", stdout);
-					break;
-				case Prompt::Insert:
-					fputs("Slot-1 is empty", stdout);
-					WorkspaceAt(16, 80);
-					fputs("Insert the N-Card you", stdout);
-					WorkspaceAt(16, 96);
-					fputs("want to recover.", stdout);
-					break;
-				case Prompt::Ready:
-					fputs("Cart detected", stdout);
-					WorkspaceAt(16, 80);
-					fputs("Press A to check the NAND.", stdout);
-					break;
-				default: break;
-			}
-			WorkspaceAt(8, 136);
-			fputs("This check does not write.", stdout);
-			WorkspaceFooter(prompt == Prompt::Ready ? "A Check NAND   B Back" : "B Back");
+            const char *body=prompt==Prompt::Remove ?
+                "!Remove the cart\nRecovery starts with an\nempty Slot-1." :
+                prompt==Prompt::Insert ?
+                "#Slot-1 is empty\nInsert the N-Card you\nwant to recover." :
+                "#Cart detected\nPress A to check the NAND.";
+            DrawColdStatus(body,"This check does not write.",
+                           prompt==Prompt::Ready?"A Check NAND   B Back":"B Back");
 		}
 		swiWaitForVBlank();
 		scanKeys();
@@ -1090,20 +1085,20 @@ static void RunColdRecovery() {
 }
 
 extern "C" void nrio_snapshot_menu(void);
+extern "C" void nrio_retention_menu(void);
 extern "C" void nrio_bank_menu(void);
 void RunXuluSettings();
 void InstallXuluMenu();
 void RestoreStockMenu();
 void XuluStatus();
 void RunCartChecks();
-bool XuluDiskSaveIdle();
 void ReviewB7();
 
 enum class MenuAction {
 	Back, CartChanged, MenuGroup, SaveGroup, CheckGroup, RecoveryGroup, ToolsGroup,
 	Utility, Dldi, FileBrowser,
 	DumpMain, DumpStage2, DumpUdisk, DumpFireline, DumpBanner, DumpCartRom, Dumps, QuickNandDump, FullNandDump, UdiskMapDump,
-	BootCart, BatchChecks, ReviewB7, XuluStatus, InstallFileMenu, RestoreStockMenu, BankSetup, SaveSnapshot, XuluSettings, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
+	BootCart, BatchChecks, ReviewB7, XuluStatus, InstallFileMenu, RestoreStockMenu, BankSetup, SaveSnapshot, Retention, XuluSettings, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
 	CheckCart, ColdRecovery, ExportRecovery, ExportSupport, CompareC1, SaveBlock0, Advanced, BuildUpdate,
 	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, RepairBootPadding, ReplaceSafeMode, ConvertDirectBoot, PreviewConversion, UndoConversion, RepairUdisk, UdiskSetup, QuickFormat, FullFormat, Format32kTest,
 	DiskManager, DiskReview, DiskInstall, InstallUdisk, InstallCustomUdisk, SetupStockMenu, CopyXMenu, RemoveUpdater,
@@ -1284,13 +1279,21 @@ static void RunDiskManager(const char *root) {
             case MenuAction::DiskReview: nrioTool_sd_recovery(NRIO_DISK_REVIEW,root); break;
             case MenuAction::SaveBlock0: nrioTool_sd_recovery(2,root); break;
             case MenuAction::DiskInstall:
-            case MenuAction::InstallUdisk:
-                if (!XuluDiskSaveIdle()) {
-                    DoError("Pending save or read error.\nCheck XuluMenu first.\nNo firmware changes.",false);
-                    break;
+            case MenuAction::InstallUdisk: {
+                const bool stock=action==MenuAction::InstallUdisk;
+                const DiskSave state=CheckDiskSave();
+                if (!nrio_slot1_allowed()) return;
+                if (state==DiskSave::Idle) {
+                    nrioTool_sd_recovery(stock ? 8 : NRIO_DISK_INSTALL,root);
+                } else if (state==DiskSave::Pending || state==DiskSave::Banked) {
+                    DoBootXMenu(true,stock);
+                } else {
+                    CartMenuScreen screen;
+                    diskview::blocked(state);
+                    CartMenuAccept();
                 }
-                nrioTool_sd_recovery(action==MenuAction::DiskInstall ? NRIO_DISK_INSTALL : 8,root);
                 break;
+            }
             default: return;
         }
         if (nrio_slot1_changed()) return;
@@ -1448,6 +1451,7 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 		const MenuItem saves[] = {
 			{MenuAction::SaveSnapshot, "Save snapshot (read only)", cart && sdMounted},
 			{MenuAction::BankSetup, "4 Mbit save banks", cart && SCFGUnlocked},
+            {MenuAction::Retention, "SRAM battery check", cart && sdMounted},
 		};
 		const MenuItem diagnostics[] = {
 			{MenuAction::BatchChecks, "Run checks (read only)", checks},
@@ -1525,6 +1529,7 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 			case MenuAction::RestoreStockMenu: RestoreStockMenu(); break;
 			case MenuAction::BankSetup: nrio_bank_menu(); break;
 			case MenuAction::SaveSnapshot: nrio_snapshot_menu(); break;
+            case MenuAction::Retention: nrio_retention_menu(); break;
 			case MenuAction::XuluSettings: RunXuluSettings(); break;
 			case MenuAction::Diagnostics: RunDiagnosticsMenu(startupRecoveryRoot); break;
 			case MenuAction::BootGm9: SetSCFG(); DoGM9iBoot(); break;
@@ -1642,9 +1647,7 @@ static MenuAction MainMenu() {
 		{MenuAction::Utility, "Utility Menu"},
 		{MenuAction::Dumps, "Dump Cart Data", !nrio_cart_probe_is_foreign()},
 		{MenuAction::FileBrowser, "File Browser"},
-		{MenuAction::BootXMenu, "Boot XMenu",
-		    wasDSi && SCFGUnlocked && sdMounted && rawNandAvailable &&
-		    nrio_slot1_allowed() && !nrio_cart_probe_is_foreign()},
+		{MenuAction::BootXMenu, "Boot XMenu/XuluMenu", CanBootXMenu()},
 	};
 	return PickAction("Main Menu", items, true);
 }

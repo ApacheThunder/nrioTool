@@ -71,7 +71,9 @@ static bool confirm_sector0(void *unused)
     puts("\nUse a backup from this cart.\n"
          "Writes logical FAT sector 0.\n"
          "L+R+A Restore   B Back");
-    return nrio_udisk_confirm();
+    return nrio_udisk_confirm("Restore FAT sector 0",
+                              "!Replace logical FAT sector 0?\nUse a backup from this cart.\n"
+                              "Keep power connected.", "L + R + A   Restore");
 }
 
 void nrioTool_sector0_action(const char *root, bool restore)

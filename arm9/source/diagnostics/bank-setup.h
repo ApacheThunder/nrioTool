@@ -43,6 +43,7 @@ struct bank_job {
 const char *bank_inspect(const struct bank_device *d, struct bank_job *job,
                          bank_progress_fn progress);
 bool bank_backup(struct bank_job *job);
+bool bank_verify_install(const struct bank_device *d, struct bank_job *job);
 const char *bank_install(const struct bank_device *d, struct bank_job *job,
                          bank_progress_fn progress);
 void bank_job_free(struct bank_job *job);

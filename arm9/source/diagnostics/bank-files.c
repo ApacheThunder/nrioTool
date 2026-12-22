@@ -61,7 +61,7 @@ static bool write_new(const char *path, const void *data, size_t n)
 
 #endif
 
-static bool idle(void)
+static bool save_idle(void)
 {
     static const uint8_t zeros[512];
     const char *side[] = {JOURNAL ".xulu-old",
@@ -70,14 +70,18 @@ static bool idle(void)
                           OVERLAY ".xulu-old",
                           OVERLAY ".xulu-new",
                           DIR_CART "X4NEW20.TMP",
-                          DIR_CART "X4OLD20.BAK",
-                          OLD};
+                          DIR_CART "X4OLD20.BAK"};
     for (unsigned i = 0; i < sizeof side / sizeof *side; i++)
         if (info(side[i], NULL) != 0)
             return false;
     size_t n = 0;
     int have = info(JOURNAL, &n);
     return !have || (have == 1 && (n == 0 || n == 512) && same(JOURNAL, zeros, n));
+}
+
+static bool idle(void)
+{
+    return info(OLD, NULL) == 0 && save_idle();
 }
 
 static bool original(const struct bank_job *j)
@@ -211,6 +215,28 @@ bool bank_backup(struct bank_job *j)
     return false;
 }
 
+// BANKOLD.BAK is expected only after moving an existing database.
+static bool preserved_database(const struct bank_job *j)
+{
+    return j->starter ? info(OLD, NULL) == 0 : same(OLD, j->db, j->bytes);
+}
+
+// Used both at publication and on a fresh read-only mount. Checking just
+// the two registration records misses corruption in unrelated game rows.
+bool bank_verify_install(const struct bank_device *d, struct bank_job *j)
+{
+    struct bank_pair pair;
+    if (!j || !j->db || !j->work || !j->image || !j->bytes || j->bytes > SETUP_DB_MAX ||
+        !bank_geometry_ok(d) || d->data_base != j->plan.data_base || d->table != j->plan.table)
+        return false;
+    return info(NEW, NULL) == 0 && save_idle() &&
+           same(DB, j->db, j->bytes + 16) && preserved_database(j) &&
+           bank_lookup(d, &pair) && !memcmp(&pair, &j->plan.pair, sizeof pair) &&
+           bank_pair_check(d, &pair, j->states, j->work) &&
+           j->states[0] == BANK_DATA && j->states[1] == BANK_DATA &&
+           backup_files(j, false);
+}
+
 const char *bank_install(const struct bank_device *d, struct bank_job *j, bank_progress_fn progress)
 {
     struct bank_plan plan;
@@ -228,27 +254,36 @@ const char *bank_install(const struct bank_device *d, struct bank_job *j, bank_p
     if (!write_new(NEW, j->db, j->bytes + 16) || !original(j) || !idle() ||
         !bank_capture_region(d, j->image, true, progress))
         return "Stage failed. Keep backup.";
+    // The last full-window scan takes time. Recheck the SD evidence and
+    // staged registration after it, before issuing the first raw erase.
+    if (!backup_files(j, false) || !idle() || !original(j) ||
+        !same(NEW, j->db, j->bytes + 16))
+        return "Staging changed. No bank erase.";
     if (!bank_qualify_empty(d, &plan, j->pattern, j->work, progress))
         return "Bank test failed.\nKeep BANKNEW.TMP and SD copy.";
     // Verify the entire reserved window, including the six areas that
     // must have stayed unchanged. Only the new pair may differ.
     if (!bank_verify_region(d, &plan, j->image, progress))
         return "Window verify failed.";
+    if (!backup_files(j, false))
+        return "SD backup changed. Not registered.";
     if (!idle() || !original(j) || !same(NEW, j->db, j->bytes + 16))
         return "Database changed. Stopped.";
     if (progress)
         progress("Registering pair", 2);
     if (!j->starter && rename(DB, OLD))
         return "Cannot preserve database.";
-    if (rename(NEW, DB)) {
-        if (!j->starter && !info(DB, NULL))
-            (void)rename(OLD, DB);
+    // Recheck both sides of the rename gap. Never overwrite a file
+    // that appeared there, or promote an unverified rollback copy.
+    if (info(DB, NULL) != 0 || !preserved_database(j) || !save_idle() ||
+        !same(NEW, j->db, j->bytes + 16) || rename(NEW, DB)) {
+        if (!j->starter && info(DB, NULL) == 0 && preserved_database(j)) {
+            if (rename(OLD, DB) || !original(j))
+                return "Rollback failed. Keep backup.";
+        }
         return "Publish failed. Keep backup.";
     }
-    if (!same(DB, j->db, j->bytes + 16) || (!j->starter && !same(OLD, j->db, j->bytes)) ||
-        !bank_lookup(d, &pair) || memcmp(&pair, &plan.pair, sizeof pair) ||
-        !bank_pair_check(d, &pair, j->states, j->work) || j->states[0] != BANK_DATA ||
-        j->states[1] != BANK_DATA)
+    if (!bank_verify_install(d, j))
         return "Post-check failed. Keep backup.";
     return NULL;
 }

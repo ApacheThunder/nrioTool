@@ -458,7 +458,9 @@ void arm7_main (void) {
 	aFile file;
 
 	if (twlLaunch) {
-        if (!nrio_twl_image_valid((const u32 *)NRIO_TWL_IMAGE, ramImageSize))
+        const u32 *image = (const u32 *)NRIO_TWL_IMAGE;
+        if (storedFileCluster == NRIO_CART_MENU_TAG ? !nrio_cart_menu_valid(image, ramImageSize)
+            : storedFileCluster != 0 || !nrio_twl_image_valid(image, ramImageSize))
             errorOutput(ERR_FILELOAD, true);
     } else if (ramImageSize) {
 		if (!nrio_ram_image_valid((const u32 *)NRIO_RAM_IMAGE, ramImageSize))

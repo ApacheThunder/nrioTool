@@ -49,6 +49,16 @@ show the menu version and CRC32 for recognized builds. For example,
 identifies a development build. The comparison is against the bundled
 file only, with no online lookup.
 
+| Build label | Menu CRC32 | Change |
+| --- | --- | --- |
+| 3d606f6 | C8806839 | Shared SDK5 menu |
+| HB-save | A71B9D02 | 2 Mbit homebrew save support |
+| DB+288 | E1B99490 | Adds 288 fallback save types |
+| Power | 79837DC6 | Charging indicator and power sampling |
+
+The labels identify exact menu images. A rebuild with a different checksum
+may show as unknown even if it includes the same features.
+
 - **Matches bundle** means the file size and checksum match.
 - **Update available** means the bundle is newer than the installed build.
 - **Cart newer than bundle** means installing the bundle would downgrade the menu.
@@ -101,7 +111,7 @@ existing backups.
 * **Utility Menu → Recovery → Recover unbootable cart** runs a raw NAND check and can restore block 0 from DSi SD. [Recovery guide](docs/recover-a-bricked-cart.md#recover-an-unbootable-cart-from-dsi-sd)
 * **Utility Menu** opens **Check Cart** and **XuluDisk Manager** directly. A detected Slot-2 writer adds **Mount USB drive**. The available groups depend on the console, cart and storage.
   * **XuluMenu** contains the bundled browser, settings, version checks and file installation or restoration.
-  * **Saves** contains snapshots and 4 Mbit bank checks.
+  * **Saves** contains snapshots, an SRAM battery check and 4 Mbit bank checks.
   * **Diagnostics** contains combined checks, B7 review, support reports and advanced tests.
   * **Recovery** contains the recovery bundle, unbootable cart support and advanced NAND tools.
   * **More tools** contains GodMode9Nrio, the update file builder and DLDI operations.
@@ -146,10 +156,11 @@ save files and pending save records untouched.
   `nrioFiles/XMENU.BAK` on the SD. If no original exists on the cart, it
   uses the bundled stock resource file. Conflicting backups and unknown
   root menus stop installation.
-- The installer checks the staged file before replacing `xmenu.dat` and
-  reads it back afterward. If the installed size and CRC match the bundle,
-  it reports **XuluMenu already installed** and exits without changing any
-  files, including missing backups, settings and overrides. Updating a
+- The installer rechecks both stock backups before replacing `xmenu.dat`
+  and again before removing `XULU.OLD`. If a backup fails the last check,
+  the installer keeps any previous menu and leaves settings and overrides
+  alone. If the installed size and CRC match the bundle, a repeat install
+  makes no changes and reports any remaining `XULU.OLD`. Updating a
   different XuluMenu build requires a valid stock `DSYSTEM/XMENU.BAK`.
   A successful installation enables Auto XMenu if needed and parks a matching test `boot.nds` as `XULU.BOT` if free.
   Other overrides keep their priority. Check the name shown in the result.
@@ -173,20 +184,44 @@ Choose the theme in XuluMenu. The editor preserves the theme and unknown keys.
 `boot.nds`, `udisk.nds` and numbered autoruns 1 through 3 first. If none
 exists, On tries `xmenu.dat` through stock uDisk and Off opens the browser.
 Holding B at cart boot skips normal autoboot. Editing the setting does
-not install firmware or change nrioTool's separate Boot XMenu action.
+not install firmware or change nrioTool's separate Boot XMenu/XuluMenu action.
 
 XuluMenu installation is file-only. The separate **Install custom uDisk**
 tool still accepts an external firmware image for advanced maintenance.
 
-**Main Menu → Boot XMenu** opens the cart’s `xmenu.dat` from nrioTool in DSi
-mode. Launch nrioTool from DSi SD with the N-Card inserted. The option
-initializes Slot-1 on both CPUs, checks the existing ROM map, and starts
-XMenu without rebuilding that map or installing firmware. The menu file
-does not have to match the bundled XMenu. The map check supports FAT12,
-FAT16, and FAT32 with clusters of at least 16 KiB. If the map check fails, use
-**Utility Menu → Diagnostics → Advanced diagnostics → Compare XMenu map** to see what
-differs. Move any `autorun1.nds`, `autorun2.nds`, or `autorun3.nds` aside
-if it takes priority. Back out if uDisk shows a format prompt.
+**Main Menu → Boot XMenu/XuluMenu** opens the cart’s `xmenu.dat` from nrioTool in DSi
+mode. Launch nrioTool from DSi SD with the N-Card inserted. Both paths
+initialize Slot-1 and stop if a numbered autorun takes priority.
+
+* **XuluMenu** loads the installed file directly from a read-only mount.
+  nrioTool checks the four executable sections, size and CRC32, verifies
+  a second read, then hands the image to ARM7 in DSi RAM. The bundled
+  file-menu build and versions 3d606f6, HB-save, DB+288 and Power are
+  supported. A damaged or unrecognized XUFM image stops the launch.
+  This path does not use or rebuild the stock ROM map.
+* **Stock XMenu** still requires the existing ROM map. The map check
+  supports FAT12, FAT16 and FAT32 with clusters of at least 16 KiB.
+  If it fails, see **Utility Menu → Diagnostics → Advanced diagnostics
+  → Compare XMenu map**. Back out if uDisk shows a format prompt.
+
+The launcher does not install firmware. Once the menu starts, normal
+pending-save writeback can occur. Let it finish before restarting.
+
+For a partly replaced NAND block, the read-only lookup follows the same
+page boundary as normal file reads. Each used sector of a 16 KiB menu
+chunk must be contiguous. A chunk spanning two separate runs or a stale
+on-cart ROM map stops the launch. Keep the reported FAT LBA and entry
+number. No map is rewritten. To use the included launcher independently,
+choose **Utility Menu → XuluMenu → Open file browser**.
+
+After building, run `python3 tests/menu-map-replay.py` with Unicorn and
+`arm-none-eabi-nm` available. The stock test uses a simulated FAT16 volume
+starting the menu at LBA 0x4600. It runs the linked lookup through the
+map comparison and stops before staging the launch. It never accesses
+a physical N-Card. Use `--legacy` in an older build directory to check
+the original entry-zero failure. Both this test and
+`tests/xulu-retail.py` also accept additional archived XuluMenu file
+images as positional arguments to exercise the cart RAM path.
 
 **Advanced diagnostics → Dump uDisk map area** remains available for a
 read-only capture of NAND `0x200000–0x2FFFFF`.
@@ -315,6 +350,86 @@ The reviewer does not install saves or change the N-Card.
 
 ### Combined checks
 
-On a DSi with SD access and an unlocked N-Card, choose **Utility Menu → Diagnostics → Run checks (read only)**. This checks the menu build, boot file priority, Auto XMenu, stock backups, save journal, restore readiness, bank registration and read errors in one session. It uses a read-only cart mount and saves a new verified report on the SD starting at `sd:/QA000.TXT`. Press **A** or **B** to return.
+On a DSi with SD access and an unlocked N-Card, choose **Utility Menu → Diagnostics → Run checks (read only)**. This checks the menu build, boot file priority, Auto XMenu, stock backups, save journal, restore readiness, bank registration and read errors in one session. It uses a read-only cart mount and saves a new verified report on the SD starting at `sd:/QA000.TXT`.
+
+Use **D-pad Left/Right** to switch between the menu and save summary and the bank and read statistics. Switching pages reuses the same scan. Press **A** or **B** to return. A recognized pending journal shows the save filename, with its full path in the SD report. An unfinished swap, an unrecognized record and a read failure are reported separately.
 
 A pending save can block a restore. Leave the journal and backups in place. The review never starts a restore. Read counters cover this session only and do not represent a full surface scan.
+
+
+### Pending save during a firmware update
+
+If XuluDisk Manager shows **Finish the pending save**, choose **A — Boot
+cart menu**. Wait for saving to finish at the game list. Reboot, reopen
+nrioTool and return to **Utility Menu → XuluDisk Manager** to retry.
+See [pending saves and read errors](docs/update-and-format.md#if-the-manager-stops-for-a-save).
+
+### Check SRAM retention
+
+Open **Utility Menu → Saves → SRAM battery check** from the DSi SD.
+Press **A** to read the active 256 KiB window twice and save two verified
+copies to a new `sd:/BATTnnn` folder. These files can contain private save
+data. Uniform data and unstable reads cannot establish a baseline.
+
+Power off and wait for the interval you want to test. Start nrioTool
+directly from SD with the same N-Card. Avoid launching a game or another
+menu that restores SRAM. Press **X** here to compare against the highest
+numbered folder. The tool cannot identify the physical cart or measure
+the time spent powered off. A match covers only this interval. A change
+can also mean another program wrote SRAM. Neither action writes the cart.
+
+### Review a region install offline
+
+Run `python3 tools/region_report.py /path/to/region-004` with the original
+`SESSION.TXT` and `blocks.bin` together. It checks the record sizes, NAND
+ID, addresses and checksums against the session. Keep the original folder
+intact. A valid pre-write backup tells you nothing about bytes read back
+after programming.
+
+For a managed six-allocation uDisk session, add
+`--previous-udisk /path/to/previous/XuluDisk.nds` to compare with a
+trusted copy of the firmware that was on the cart **before** the update.
+For an upgrade from v0.4.1 to v0.5, supply v0.4.1. The tool checks the
+secondary map, reconstructs the payload in memory by physical address,
+and compares all 768 KiB including the erased tail. It reports the first
+mismatch without extracting or writing an image. Use the basic check
+alone for custom layouts or when the previous file is unavailable.
+
+The report counts completed block checks in backup order. For uDisk
+updates, even 4/4 or 7/7 can be followed by an interruption before the
+final boot-route and payload checks. Look for the separate final result.
+A missing result leaves the outcome uncertain. Keep the entire session
+directory and avoid retrying a write based on this report alone.
+
+The local XuluDisk recovery suite runs the writer against simulated NAND.
+It exits a child process immediately after erase, partway through programming
+a page, or just before final verification. The parent checks the original
+backup including spare bytes and runs the offline report. This tests
+process interruption with host filesystems. Real power loss can also
+affect the SD controller, pending writes and physical NAND.
+
+### Export a library report
+
+In **Utility Menu → Diagnostics → Run checks (read only)**, press **X**
+on page 1. The scan checks retail DS and DS-enhanced .nds headers in
+the N-Card filesystem. A fresh **B** press cancels without exporting.
+If a scan stops on an error, note the reason and error code on the upper
+screen. When the SD is writable, a separate `LIBnnn.ERR` records the
+incomplete rows, failed step and read counters. An error code of zero
+means no filesystem error number was available. Use only the new
+`sd:/LIBnnn.CSV` identified by **Report verified**. An interrupted SD
+write may leave a partial file. Older reports are kept.
+
+Each row lists the game code, revision, unit code, header CRC16, first
+valid cart database selector (or a dash) and presence of an empty .4MB
+override. The report omits filenames, bank addresses and save contents.
+Game codes can still identify games. Each header read requests at most one
+512-byte sector. If the read is short or returns EIO, the scanner reopens
+the file once while the cart is still responsive. A second failure marks
+the report incomplete and scanning continues with other files. The lower
+screen shows the first unreadable filename. The ERR report includes its
+cluster number and the counts of recovered and unreadable files.
+
+A bus fault, uncorrectable sector, unsafe directory traversal, more than
+512 matching files or more than 16 nested directories stops the scan.
+Invalid headers and homebrew are skipped. Nothing is launched or installed.

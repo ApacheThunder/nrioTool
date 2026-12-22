@@ -1,4 +1,5 @@
-/* Game code to save selector compatibility data, from XMenu 2.56. */
+/* XMenu 2.56 defaults plus annotated cross-checked fallbacks.
+ * Sorted by big-endian game code for binary search. */
     {0x4132414au, 2},
     {0x4132424au, 1},
     {0x41324445u, 2},
@@ -10,8 +11,12 @@
     {0x4132474au, 2},
     {0x41324750u, 2},
     {0x41324758u, 2},
+    {0x41324845u, 1}, /* A2HE cross-check */
     {0x4132484au, 3},
+    {0x41324850u, 3}, /* A2HP cross-check */
+    {0x41324945u, 1}, /* A2IE cross-check */
     {0x4132494au, 3},
+    {0x41324950u, 3}, /* A2IP cross-check */
     {0x41324d45u, 1},
     {0x41324d50u, 1},
     {0x41325345u, 2},
@@ -27,13 +32,20 @@
     {0x41325a4au, 1},
     {0x4133444au, 2},
     {0x41334550u, 2},
+    {0x4133464au, 3}, /* A3FJ cross-check */
     {0x4133474au, 3},
+    {0x4133474bu, 3}, /* A3GK cross-check */
+    {0x41334845u, 1}, /* A3HE cross-check */
     {0x41334b4au, 2},
     {0x41334c4au, 2},
     {0x41334d4au, 2},
     {0x41334f45u, 1},
     {0x41334f4au, 1},
     {0x41335345u, 1},
+    {0x41335348u, 1}, /* A3SH cross-check */
+    {0x41335349u, 1}, /* A3SI cross-check */
+    {0x41335350u, 1}, /* A3SP cross-check */
+    {0x41335353u, 1}, /* A3SS cross-check */
     {0x41335445u, 2},
     {0x41335458u, 2},
     {0x4133564au, 2},
@@ -53,29 +65,47 @@
     {0x41344f50u, 3},
     {0x41345045u, 2},
     {0x41345050u, 2},
+    {0x4134514au, 1}, /* A4QJ cross-check */
     {0x4134524au, 2},
     {0x4134554au, 2},
     {0x4134564au, 3},
     {0x4134594au, 2},
+    {0x41354145u, 1}, /* A5AE cross-check */
+    {0x41354150u, 1}, /* A5AP cross-check */
+    {0x41354158u, 1}, /* A5AX cross-check */
     {0x4135434au, 1},
     {0x4135444au, 2},
     {0x4135454au, 1},
     {0x4135464au, 2},
+    {0x41354745u, 1}, /* A5GE cross-check */
+    {0x41354845u, 1}, /* A5HE cross-check */
+    {0x41354945u, 1}, /* A5IE cross-check */
     {0x41354b4au, 2},
+    {0x41354f45u, 1}, /* A5OE cross-check */
+    {0x41354f50u, 1}, /* A5OP cross-check */
     {0x4135514au, 1},
     {0x4135524au, 2},
     {0x41355445u, 3},
     {0x4135544au, 3},
     {0x41355450u, 3},
+    {0x41355545u, 3}, /* A5UE cross-check */
+    {0x41355550u, 3}, /* A5UP cross-check */
     {0x4136414au, 3},
+    {0x41364150u, 3}, /* A6AP cross-check */
+    {0x41364245u, 3}, /* A6BE cross-check */
     {0x4136424au, 3},
+    {0x41364250u, 3}, /* A6BP cross-check */
+    {0x41364345u, 3}, /* A6CE cross-check */
     {0x4136434au, 3},
+    {0x41364350u, 3}, /* A6CP cross-check */
     {0x4136444au, 2},
     {0x4136504au, 2},
     {0x4136514au, 1},
     {0x4136524au, 2},
     {0x41365345u, 1},
     {0x41365350u, 1},
+    {0x41365445u, 1}, /* A6TE cross-check */
+    {0x41365450u, 1}, /* A6TP cross-check */
     {0x41365745u, 2},
     {0x41365750u, 2},
     {0x4138434au, 2},
@@ -101,6 +131,8 @@
     {0x41423645u, 1},
     {0x4142364au, 1},
     {0x41423650u, 1},
+    {0x41423745u, 1}, /* AB7E cross-check */
+    {0x41423750u, 1}, /* AB7P cross-check */
     {0x41423845u, 1},
     {0x41423945u, 1},
     {0x4142394au, 1},
@@ -119,7 +151,9 @@
     {0x41424850u, 2},
     {0x4142494au, 3},
     {0x41424a4au, 3},
+    {0x41424b45u, 1}, /* ABKE cross-check */
     {0x41424b4au, 1},
+    {0x41424b50u, 1}, /* ABKP cross-check */
     {0x41424c4au, 2},
     {0x41424d45u, 1},
     {0x41424d4au, 1},
@@ -132,6 +166,9 @@
     {0x4142534au, 3},
     {0x41425445u, 1},
     {0x41425450u, 1},
+    {0x41425545u, 3}, /* ABUE cross-check */
+    {0x4142554au, 3}, /* ABUJ cross-check */
+    {0x41425550u, 3}, /* ABUP cross-check */
     {0x4142564au, 2},
     {0x41425845u, 2},
     {0x4142584au, 2},
@@ -142,6 +179,7 @@
     {0x4143324au, 1},
     {0x41433250u, 1},
     {0x4143334au, 3},
+    {0x4143334bu, 3}, /* AC3K cross-check */
     {0x41433445u, 1},
     {0x4143344au, 1},
     {0x41433450u, 1},
@@ -164,12 +202,14 @@
     {0x41434250u, 2},
     {0x41434345u, 1},
     {0x4143434au, 1},
+    {0x4143434bu, 1}, /* ACCK cross-check */
     {0x41434350u, 1},
     {0x4143454au, 2},
     {0x41434645u, 2},
     {0x4143464au, 2},
     {0x41434650u, 2},
     {0x4143484au, 3},
+    {0x41434850u, 3}, /* ACHP cross-check */
     {0x4143494au, 2},
     {0x41434a45u, 1},
     {0x41434a50u, 1},
@@ -187,6 +227,7 @@
     {0x4143514au, 1},
     {0x41435245u, 1},
     {0x41435250u, 1},
+    {0x41435445u, 1}, /* ACTE cross-check */
     {0x4143544au, 1},
     {0x41435450u, 1},
     {0x41435545u, 3},
@@ -205,6 +246,7 @@
     {0x41435a50u, 1},
     {0x41435a58u, 1},
     {0x41435a59u, 1},
+    {0x41435a5au, 1}, /* ACZZ cross-check */
     {0x41443245u, 3},
     {0x4144324au, 3},
     {0x4144324bu, 3},
@@ -224,6 +266,7 @@
     {0x41444250u, 2},
     {0x41444345u, 1},
     {0x4144434au, 1},
+    {0x41444350u, 1}, /* ADCP cross-check */
     {0x41444445u, 1},
     {0x4144444au, 1},
     {0x41444450u, 1},
@@ -243,6 +286,7 @@
     {0x41444c50u, 2},
     {0x41444d45u, 3},
     {0x41444d4au, 3},
+    {0x41444d4bu, 3}, /* ADMK cross-check */
     {0x41444d50u, 3},
     {0x41444e45u, 2},
     {0x41444e4au, 2},
@@ -260,6 +304,7 @@
     {0x4144584au, 2},
     {0x41445a45u, 2},
     {0x41445a4au, 2},
+    {0x4145324au, 1}, /* AE2J cross-check */
     {0x4145344au, 2},
     {0x4145354au, 2},
     {0x4145364au, 2},
@@ -267,7 +312,10 @@
     {0x4145394au, 2},
     {0x41454145u, 1},
     {0x41454245u, 0},
+    {0x41454345u, 1}, /* AECE cross-check */
     {0x4145434au, 1},
+    {0x41454450u, 1}, /* AEDP cross-check */
+    {0x41454645u, 1}, /* AEFE cross-check */
     {0x41454658u, 1},
     {0x41454745u, 1},
     {0x41454750u, 1},
@@ -289,6 +337,8 @@
     {0x41463750u, 2},
     {0x4146384au, 2},
     {0x41463945u, 1},
+    {0x41464245u, 1}, /* AFBE cross-check */
+    {0x41464250u, 1}, /* AFBP cross-check */
     {0x41464350u, 1},
     {0x41464645u, 2},
     {0x4146464au, 2},
@@ -310,9 +360,21 @@
     {0x41465250u, 1},
     {0x41465345u, 2},
     {0x41465350u, 2},
+    {0x41465445u, 1}, /* AFTE cross-check */
+    {0x41465450u, 1}, /* AFTP cross-check */
     {0x4146554au, 2},
+    {0x41465745u, 1}, /* AFWE cross-check */
     {0x41465750u, 1},
+    {0x41465944u, 1}, /* AFYD cross-check */
+    {0x41465949u, 1}, /* AFYI cross-check */
+    {0x41465953u, 1}, /* AFYS cross-check */
+    {0x41465a44u, 1}, /* AFZD cross-check */
+    {0x41465a49u, 1}, /* AFZI cross-check */
+    {0x41465a53u, 1}, /* AFZS cross-check */
     {0x41473245u, 1},
+    {0x41473345u, 3}, /* AG3E cross-check */
+    {0x41473350u, 3}, /* AG3P cross-check */
+    {0x41473545u, 1}, /* AG5E cross-check */
     {0x41473550u, 1},
     {0x4147364au, 2},
     {0x41473745u, 2},
@@ -336,6 +398,7 @@
     {0x41474c50u, 1},
     {0x41474e45u, 1},
     {0x41474e50u, 1},
+    {0x41474f4au, 3}, /* AGOJ cross-check */
     {0x41475045u, 2},
     {0x4147504au, 2},
     {0x41475050u, 2},
@@ -363,6 +426,7 @@
     {0x41483553u, 1},
     {0x41483645u, 1},
     {0x4148364au, 1},
+    {0x41483650u, 1}, /* AH6P cross-check */
     {0x4148374au, 2},
     {0x41483845u, 1},
     {0x4148384au, 1},
@@ -372,7 +436,9 @@
     {0x41484245u, 2},
     {0x41484250u, 2},
     {0x4148444au, 2},
+    {0x41484545u, 3}, /* AHEE cross-check */
     {0x4148454au, 3},
+    {0x41484550u, 3}, /* AHEP cross-check */
     {0x41484645u, 1},
     {0x41484650u, 1},
     {0x4148474au, 2},
@@ -383,6 +449,7 @@
     {0x41484c4au, 2},
     {0x41484d4au, 2},
     {0x41484e45u, 1},
+    {0x41484e50u, 1}, /* AHNP cross-check */
     {0x41484f4au, 2},
     {0x41485045u, 1},
     {0x4148504au, 1},
@@ -418,6 +485,7 @@
     {0x41494c4au, 2},
     {0x41494d4au, 3},
     {0x41494e4au, 2},
+    {0x41494f4au, 3}, /* AIOJ cross-check */
     {0x41495045u, 0},
     {0x41495050u, 0},
     {0x4149514au, 2},
@@ -428,6 +496,7 @@
     {0x41495945u, 1},
     {0x41495a4au, 2},
     {0x414a414au, 2},
+    {0x414a4245u, 3}, /* AJBE cross-check */
     {0x414a434au, 2},
     {0x414a444au, 2},
     {0x414a474au, 3},
@@ -437,8 +506,10 @@
     {0x414a4d4au, 2},
     {0x414a4e4au, 2},
     {0x414a4e50u, 2},
+    {0x414a5045u, 1}, /* AJPE cross-check */
     {0x414a5050u, 1},
     {0x414a514au, 2},
+    {0x414a5245u, 3}, /* AJRE cross-check */
     {0x414a524au, 3},
     {0x414a534au, 2},
     {0x414a5445u, 1},
@@ -449,6 +520,7 @@
     {0x414a584au, 1},
     {0x414a594au, 3},
     {0x414a5a4au, 2},
+    {0x414b3245u, 1}, /* AK2E cross-check */
     {0x414b324au, 1},
     {0x414b354au, 1},
     {0x414b3645u, 1},
@@ -495,7 +567,10 @@
     {0x414c3245u, 2},
     {0x414c324au, 2},
     {0x414c3250u, 2},
+    {0x414c3445u, 1}, /* AL4E cross-check */
+    {0x414c3450u, 1}, /* AL4P cross-check */
     {0x414c3545u, 1},
+    {0x414c3550u, 1}, /* AL5P cross-check */
     {0x414c3645u, 1},
     {0x414c3745u, 1},
     {0x414c374au, 1},
@@ -512,7 +587,9 @@
     {0x414c474au, 1},
     {0x414c4845u, 1},
     {0x414c4850u, 1},
+    {0x414c4858u, 1}, /* ALHX cross-check */
     {0x414c4859u, 1},
+    {0x414c4a45u, 1}, /* ALJE cross-check */
     {0x414c4b45u, 2},
     {0x414c4b4au, 2},
     {0x414c4b50u, 2},
@@ -527,9 +604,19 @@
     {0x414c5645u, 2},
     {0x414c564au, 2},
     {0x414c5650u, 2},
+    {0x414c5744u, 1}, /* ALWD cross-check */
+    {0x414c574au, 1}, /* ALWJ cross-check */
+    {0x414c5758u, 1}, /* ALWX cross-check */
+    {0x414c5759u, 1}, /* ALWY cross-check */
+    {0x414c575au, 1}, /* ALWZ cross-check */
     {0x414c5845u, 1},
     {0x414c5850u, 1},
     {0x414c5858u, 1},
+    {0x414c5944u, 1}, /* ALYD cross-check */
+    {0x414c5945u, 1}, /* ALYE cross-check */
+    {0x414c5946u, 1}, /* ALYF cross-check */
+    {0x414c5949u, 1}, /* ALYI cross-check */
+    {0x414c5950u, 1}, /* ALYP cross-check */
     {0x414d324au, 3},
     {0x414d354au, 3},
     {0x414d3645u, 3},
@@ -555,12 +642,14 @@
     {0x414d4744u, 1},
     {0x414d4745u, 1},
     {0x414d4746u, 1},
+    {0x414d4748u, 1}, /* AMGH cross-check */
     {0x414d4749u, 1},
     {0x414d474au, 1},
     {0x414d4750u, 1},
     {0x414d4753u, 1},
     {0x414d4845u, 3},
     {0x414d484au, 3},
+    {0x414d484bu, 3}, /* AMHK cross-check */
     {0x414d4850u, 3},
     {0x414d494au, 2},
     {0x414d4a4au, 3},
@@ -590,6 +679,7 @@
     {0x414d5a4au, 2},
     {0x414e324au, 3},
     {0x414e344au, 1},
+    {0x414e3450u, 1}, /* AN4P cross-check */
     {0x414e354au, 2},
     {0x414e3645u, 1},
     {0x414e3650u, 1},
@@ -614,9 +704,12 @@
     {0x414e474bu, 3},
     {0x414e4750u, 3},
     {0x414e484au, 3},
+    {0x414e4945u, 3}, /* ANIE cross-check */
     {0x414e494au, 3},
+    {0x414e4950u, 3}, /* ANIP cross-check */
     {0x414e4a45u, 1},
     {0x414e4a50u, 1},
+    {0x414e4b45u, 1}, /* ANKE cross-check */
     {0x414e4b4au, 1},
     {0x414e4c45u, 1},
     {0x414e4d45u, 3}, /* ANME: Brain Age 2 (USA), 256 KiB flash */
@@ -629,6 +722,7 @@
     {0x414e4f4au, 2},
     {0x414e4f50u, 2},
     {0x414e5045u, 1},
+    {0x414e5050u, 1}, /* ANPP cross-check */
     {0x414e514au, 2},
     {0x414e524au, 1},
     {0x414e5345u, 1},
@@ -639,16 +733,20 @@
     {0x414e5550u, 1},
     {0x414e5745u, 2},
     {0x414e5750u, 2},
+    {0x414e5a4au, 1}, /* ANZJ cross-check */
     {0x414e5a50u, 1},
     {0x414f324au, 3},
     {0x414f3345u, 1},
     {0x414f3350u, 1},
     {0x414f344au, 2},
     {0x414f354au, 3},
+    {0x414f3645u, 1}, /* AO6E cross-check */
     {0x414f374au, 2},
     {0x414f434au, 2},
     {0x414f444au, 2},
     {0x414f464au, 2},
+    {0x414f4650u, 1}, /* AOFP cross-check */
+    {0x414f4750u, 1}, /* AOGP cross-check */
     {0x414f484au, 2},
     {0x414f494au, 3},
     {0x414f4c50u, 1},
@@ -656,8 +754,12 @@
     {0x414f4e4au, 3},
     {0x414f4f4au, 2},
     {0x414f5045u, 1},
+    {0x414f514au, 1}, /* AOQJ cross-check */
+    {0x414f5150u, 1}, /* AOQP cross-check */
+    {0x414f5344u, 3}, /* AOSD cross-check */
     {0x414f5345u, 3},
     {0x414f534au, 2},
+    {0x414f534bu, 3}, /* AOSK cross-check */
     {0x414f544au, 2},
     {0x414f554au, 2},
     {0x414f564au, 2},
@@ -676,6 +778,7 @@
     {0x4150424au, 1},
     {0x41504345u, 1},
     {0x4150434au, 1},
+    {0x4150434bu, 1}, /* APCK cross-check */
     {0x41504350u, 1},
     {0x41504445u, 2},
     {0x4150444au, 2},
@@ -687,6 +790,7 @@
     {0x41504750u, 1},
     {0x41504845u, 3},
     {0x4150484au, 3},
+    {0x4150484bu, 3}, /* APHK cross-check */
     {0x41504850u, 3},
     {0x4150494au, 3},
     {0x4150494bu, 2},
@@ -726,16 +830,25 @@
     {0x41513350u, 1},
     {0x41513445u, 1},
     {0x41513450u, 1},
+    {0x41513545u, 1}, /* AQ5E cross-check */
     {0x4151364au, 2},
     {0x4151374au, 2},
     {0x4151384au, 2},
     {0x41513945u, 1},
+    {0x41513950u, 1}, /* AQ9P cross-check */
+    {0x41513958u, 1}, /* AQ9X cross-check */
     {0x41514145u, 1},
     {0x41514150u, 1},
     {0x41514158u, 1},
+    {0x41514245u, 1}, /* AQBE cross-check */
     {0x4151424au, 1},
     {0x4151434au, 2},
     {0x4151464au, 2},
+    {0x41514945u, 3}, /* AQIE cross-check */
+    {0x4151494bu, 3}, /* AQIK cross-check */
+    {0x41514950u, 3}, /* AQIP cross-check */
+    {0x41514a45u, 1}, /* AQJE cross-check */
+    {0x41514a50u, 1}, /* AQJP cross-check */
     {0x41514b4au, 2},
     {0x41514c45u, 1},
     {0x41514c50u, 1},
@@ -930,12 +1043,15 @@
     {0x41555450u, 1},
     {0x4155554au, 2},
     {0x4155584au, 1},
+    {0x4155584bu, 1}, /* AUXK cross-check */
+    {0x41555a45u, 3}, /* AUZE cross-check */
     {0x4156324au, 1},
     {0x4156334au, 1},
     {0x4156344au, 1},
     {0x4156354au, 1},
     {0x4156364au, 1},
     {0x4156374au, 2},
+    {0x41563845u, 1}, /* AV8E cross-check */
     {0x4156384au, 1},
     {0x41564145u, 2},
     {0x41564150u, 2},
@@ -970,7 +1086,12 @@
     {0x4156564au, 2},
     {0x4156594au, 2},
     {0x41573345u, 1},
+    {0x41573352u, 1}, /* AW3R cross-check */
+    {0x41573650u, 1}, /* AW6P cross-check */
     {0x4157374au, 2},
+    {0x41573845u, 1}, /* AW8E cross-check */
+    {0x41573850u, 1}, /* AW8P cross-check */
+    {0x41573858u, 1}, /* AW8X cross-check */
     {0x41574145u, 2},
     {0x4157414au, 2},
     {0x41574245u, 1},
@@ -1000,15 +1121,19 @@
     {0x4157544au, 1},
     {0x41575545u, 1},
     {0x41575550u, 1},
+    {0x41575650u, 1}, /* AWVP cross-check */
+    {0x41575745u, 1}, /* AWWE cross-check */
     {0x41575845u, 2},
     {0x41575850u, 2},
     {0x41575a4au, 2},
     {0x41583245u, 1},
+    {0x41583250u, 1}, /* AX2P cross-check */
     {0x4158334au, 1},
     {0x4158344au, 1},
     {0x4158354au, 1},
     {0x4158364au, 1},
     {0x4158374au, 2},
+    {0x41583845u, 1}, /* AX8E cross-check */
     {0x4158394au, 2},
     {0x4158414au, 2},
     {0x4158434au, 2},
@@ -1017,16 +1142,21 @@
     {0x41584b4au, 2},
     {0x41584c45u, 1},
     {0x41584e4au, 2},
+    {0x41585045u, 3}, /* AXPE cross-check */
     {0x4158504au, 3},
+    {0x4158504bu, 3}, /* AXPK cross-check */
     {0x41585050u, 3},
     {0x4158524au, 2},
     {0x4158534au, 2},
     {0x41585450u, 2},
+    {0x41585558u, 1}, /* AXUX cross-check */
     {0x4158574au, 2},
     {0x4158584au, 2},
+    {0x4159344au, 1}, /* AY4J cross-check */
     {0x41593745u, 3},
     {0x4159374au, 3},
     {0x41593750u, 3},
+    {0x41593845u, 1}, /* AY8E cross-check */
     {0x41594145u, 2},
     {0x4159414au, 2},
     {0x41594150u, 2},
@@ -1052,6 +1182,7 @@
     {0x415a334au, 2},
     {0x415a344au, 2},
     {0x415a364au, 3},
+    {0x415a3650u, 3}, /* AZ6P cross-check */
     {0x415a374au, 2},
     {0x415a384au, 2},
     {0x415a3941u, 2},
@@ -1089,5 +1220,163 @@
     {0x415a5a4au, 3},
     {0x5542524au, 3},
     {0x55425250u, 3},
+    {0x59375745u, 1}, /* Y7WE cross-check */
+    {0x5941324au, 1}, /* YA2J cross-check */
+    {0x59413345u, 1}, /* YA3E cross-check */
+    {0x59414450u, 1}, /* YADP cross-check */
+    {0x59414745u, 1}, /* YAGE cross-check */
+    {0x59414950u, 1}, /* YAIP cross-check */
     {0x59414c4au, 2},
+    {0x59414d45u, 1}, /* YAME cross-check */
+    {0x59414d50u, 1}, /* YAMP cross-check */
+    {0x59415245u, 1}, /* YARE cross-check */
+    {0x5941534au, 3}, /* YASJ cross-check */
+    {0x59415944u, 1}, /* YAYD cross-check */
+    {0x5941594au, 1}, /* YAYJ cross-check */
+    {0x59415958u, 1}, /* YAYX cross-check */
+    {0x59415959u, 1}, /* YAYY cross-check */
+    {0x59415a45u, 1}, /* YAZE cross-check */
+    {0x59415a50u, 1}, /* YAZP cross-check */
+    {0x59423444u, 1}, /* YB4D cross-check */
+    {0x59423445u, 1}, /* YB4E cross-check */
+    {0x59423446u, 1}, /* YB4F cross-check */
+    {0x59423448u, 1}, /* YB4H cross-check */
+    {0x59423449u, 1}, /* YB4I cross-check */
+    {0x59423450u, 1}, /* YB4P cross-check */
+    {0x59424750u, 1}, /* YBGP cross-check */
+    {0x59424c45u, 1}, /* YBLE cross-check */
+    {0x59424c50u, 1}, /* YBLP cross-check */
+    {0x59425045u, 1}, /* YBPE cross-check */
+    {0x59425245u, 1}, /* YBRE cross-check */
+    {0x59425845u, 1}, /* YBXE cross-check */
+    {0x5943484au, 3}, /* YCHJ cross-check */
+    {0x59434d44u, 1}, /* YCMD cross-check */
+    {0x59434d45u, 1}, /* YCME cross-check */
+    {0x59434d49u, 1}, /* YCMI cross-check */
+    {0x59434d53u, 1}, /* YCMS cross-check */
+    {0x59434d58u, 1}, /* YCMX cross-check */
+    {0x59434e4au, 1}, /* YCNJ cross-check */
+    {0x59434f44u, 1}, /* YCOD cross-check */
+    {0x59434f45u, 1}, /* YCOE cross-check */
+    {0x59434f46u, 1}, /* YCOF cross-check */
+    {0x59434f49u, 1}, /* YCOI cross-check */
+    {0x59434f50u, 1}, /* YCOP cross-check */
+    {0x59434f53u, 1}, /* YCOS cross-check */
+    {0x59435246u, 1}, /* YCRF cross-check */
+    {0x59435350u, 1}, /* YCSP cross-check */
+    {0x59435445u, 1}, /* YCTE cross-check */
+    {0x59435945u, 1}, /* YCYE cross-check */
+    {0x5944444au, 1}, /* YDDJ cross-check */
+    {0x59444646u, 1}, /* YDFF cross-check */
+    {0x5944504au, 1}, /* YDPJ cross-check */
+    {0x59445050u, 1}, /* YDPP cross-check */
+    {0x59445245u, 1}, /* YDRE cross-check */
+    {0x59445745u, 3}, /* YDWE cross-check */
+    {0x5944574bu, 3}, /* YDWK cross-check */
+    {0x59445750u, 3}, /* YDWP cross-check */
+    {0x59454345u, 1}, /* YECE cross-check */
+    {0x59454445u, 1}, /* YEDE cross-check */
+    {0x59455145u, 1}, /* YEQE cross-check */
+    {0x59455445u, 1}, /* YETE cross-check */
+    {0x59463544u, 1}, /* YF5D cross-check */
+    {0x59463950u, 1}, /* YF9P cross-check */
+    {0x59464750u, 1}, /* YFGP cross-check */
+    {0x59464945u, 1}, /* YFIE cross-check */
+    {0x59465250u, 1}, /* YFRP cross-check */
+    {0x59473245u, 1}, /* YG2E cross-check */
+    {0x59473250u, 1}, /* YG2P cross-check */
+    {0x59473845u, 3}, /* YG8E cross-check */
+    {0x59474146u, 1}, /* YGAF cross-check */
+    {0x59475450u, 1}, /* YGTP cross-check */
+    {0x59475745u, 1}, /* YGWE cross-check */
+    {0x59475750u, 1}, /* YGWP cross-check */
+    {0x59484350u, 1}, /* YHCP cross-check */
+    {0x59485745u, 1}, /* YHWE cross-check */
+    {0x59485758u, 1}, /* YHWX cross-check */
+    {0x59485845u, 1}, /* YHXE cross-check */
+    {0x59485850u, 1}, /* YHXP cross-check */
+    {0x59485950u, 1}, /* YHYP cross-check */
+    {0x59494245u, 1}, /* YIBE cross-check */
+    {0x59494250u, 1}, /* YIBP cross-check */
+    {0x59494f50u, 1}, /* YIOP cross-check */
+    {0x5949504au, 1}, /* YIPJ cross-check */
+    {0x594a4545u, 1}, /* YJEE cross-check */
+    {0x594a4550u, 1}, /* YJEP cross-check */
+    {0x594a5145u, 1}, /* YJQE cross-check */
+    {0x594b5058u, 1}, /* YKPX cross-check */
+    {0x594c4650u, 1}, /* YLFP cross-check */
+    {0x594c4745u, 1}, /* YLGE cross-check */
+    {0x594c4750u, 1}, /* YLGP cross-check */
+    {0x594c5146u, 1}, /* YLQF cross-check */
+    {0x594c5750u, 1}, /* YLWP cross-check */
+    {0x594d4a45u, 1}, /* YMJE cross-check */
+    {0x594d4a50u, 1}, /* YMJP cross-check */
+    {0x594d4d50u, 1}, /* YMMP cross-check */
+    {0x594d4f45u, 1}, /* YMOE cross-check */
+    {0x594d5158u, 1}, /* YMQX cross-check */
+    {0x594d5845u, 1}, /* YMXE cross-check */
+    {0x594d5950u, 3}, /* YMYP cross-check */
+    {0x594e4445u, 1}, /* YNDE cross-check */
+    {0x594e5745u, 1}, /* YNWE cross-check */
+    {0x594e5945u, 1}, /* YNYE cross-check */
+    {0x594f334au, 1}, /* YO3J cross-check */
+    {0x594f4545u, 3}, /* YOEE cross-check */
+    {0x594f4550u, 3}, /* YOEP cross-check */
+    {0x594f5645u, 1}, /* YOVE cross-check */
+    {0x59503545u, 1}, /* YP5E cross-check */
+    {0x59503550u, 1}, /* YP5P cross-check */
+    {0x59504646u, 1}, /* YPFF cross-check */
+    {0x59504a4au, 3}, /* YPJJ cross-check */
+    {0x59504c45u, 1}, /* YPLE cross-check */
+    {0x59504c50u, 1}, /* YPLP cross-check */
+    {0x5950504au, 1}, /* YPPJ cross-check */
+    {0x5950514au, 1}, /* YPQJ cross-check */
+    {0x5950544au, 3}, /* YPTJ cross-check */
+    {0x59505645u, 1}, /* YPVE cross-check */
+    {0x59505650u, 1}, /* YPVP cross-check */
+    {0x59505a50u, 1}, /* YPZP cross-check */
+    {0x59505a59u, 1}, /* YPZY cross-check */
+    {0x59514344u, 1}, /* YQCD cross-check */
+    {0x59515250u, 1}, /* YQRP cross-check */
+    {0x59515a4au, 1}, /* YQZJ cross-check */
+    {0x59524450u, 1}, /* YRDP cross-check */
+    {0x59524c45u, 1}, /* YRLE cross-check */
+    {0x5952564au, 3}, /* YRVJ cross-check */
+    {0x5952574au, 3}, /* YRWJ cross-check */
+    {0x59533245u, 3}, /* YS2E cross-check */
+    {0x5953324bu, 3}, /* YS2K cross-check */
+    {0x59533250u, 3}, /* YS2P cross-check */
+    {0x59533345u, 1}, /* YS3E cross-check */
+    {0x59533545u, 1}, /* YS5E cross-check */
+    {0x59533744u, 1}, /* YS7D cross-check */
+    {0x59534344u, 1}, /* YSCD cross-check */
+    {0x59534645u, 1}, /* YSFE cross-check */
+    {0x59534646u, 1}, /* YSFF cross-check */
+    {0x59534649u, 1}, /* YSFI cross-check */
+    {0x59534650u, 1}, /* YSFP cross-check */
+    {0x59534653u, 1}, /* YSFS cross-check */
+    {0x59534845u, 1}, /* YSHE cross-check */
+    {0x59535845u, 1}, /* YSXE cross-check */
+    {0x59535850u, 1}, /* YSXP cross-check */
+    {0x59535945u, 1}, /* YSYE cross-check */
+    {0x59535a44u, 1}, /* YSZD cross-check */
+    {0x59535a45u, 1}, /* YSZE cross-check */
+    {0x59535a46u, 1}, /* YSZF cross-check */
+    {0x59535a49u, 1}, /* YSZI cross-check */
+    {0x59535a50u, 1}, /* YSZP cross-check */
+    {0x59543250u, 1}, /* YT2P cross-check */
+    {0x59544158u, 1}, /* YTAX cross-check */
+    {0x59544159u, 1}, /* YTAY cross-check */
+    {0x59545350u, 1}, /* YTSP cross-check */
     {0x59555345u, 1}, /* YUSE: Ultimate Puzzle Games - Sudoku Edition (USA) */
+    {0x5956384au, 1}, /* YV8J cross-check */
+    {0x59565444u, 1}, /* YVTD cross-check */
+    {0x59565445u, 1}, /* YVTE cross-check */
+    {0x59565450u, 1}, /* YVTP cross-check */
+    {0x5956594au, 1}, /* YVYJ cross-check */
+    {0x59573245u, 3}, /* YW2E cross-check */
+    {0x59573550u, 1}, /* YW5P cross-check */
+    {0x5957384au, 3}, /* YW8J cross-check */
+    {0x5957554au, 1}, /* YWUJ cross-check */
+    {0x595a344au, 1}, /* YZ4J cross-check */
+    {0x595a4845u, 1}, /* YZHE cross-check */

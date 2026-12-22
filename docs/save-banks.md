@@ -44,13 +44,30 @@ The feature has been simulated. Do not use a working cart for provisioning tests
    contents again, then stages the registration as DSYSTEM/BANKNEW.TMP.
 5. The selected banks undergo erase, pattern, inverse and blank ECC tests.
    The full window is compared again before publication. The original database
-   is retained as BANKOLD.BAK if it existed. The installer remounts read-only
-   to recheck the registration and banks.
+   is retained as BANKOLD.BAK if it existed. Before publishing the new
+   database, setup checks that the live path is still empty, the original
+   and staged bytes are intact, and no save operation has started.
+6. Setup checks the full database, including ordinary game entries, and
+   the preserved original. It verifies both bank addresses, reads each
+   bank twice, checks ECC and compares the SD backup with the original
+   capture. It repeats those checks after a fresh read-only cart mount.
 
 An error after confirmation can leave partially programmed candidates or
 a staged database. Preserve the entire BANKnnn folder, BANKNEW.TMP,
 BANKOLD.BAK and SAVETYPE.SDB. Do not format, clear files or attempt a
-second allocation. A failed publication attempts to reinstate the original
-database. The tool does not automatically restore raw NAND after an error.
+second allocation. If publication fails, setup attempts to reinstate the
+original only when its bytes still match and the live path remains empty.
+A damaged original or a file that appeared at the live path is left for
+manual recovery. The tool does not automatically restore raw NAND after
+an error.
 
 Run `sh tests/bank-setup.sh` for the disposable simulated cart tests.
+Set `BANK_ALL_FAULTS=1` to inject a failure at each individual erase and
+program operation on both simulated layouts.
+
+For the ARM9 control replay, build with `BANK_WRITE=1` in a disposable
+build directory and run `python3 tests/bank-setup-controls.py` there.
+It mocks all storage access and checks the confirmation, backup, writer
+scope and read-only remount. The normal `tests/xulu-settings-entry.py`
+replay checks that the standard build omits the writer and stays
+read-only even if an unregistered cart would qualify.

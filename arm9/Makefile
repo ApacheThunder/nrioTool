@@ -127,6 +127,14 @@ $(ARM9ELF) : $(OFILES) ../nrio-driver/tcm-check.ld
 	@$(LD)  $(LDFLAGS) -Wl,-T,../nrio-driver/tcm-check.ld $(OFILES) $(LIBPATHS) $(LIBS) -o $@
 
 #---------------------------------------------------------------------------------
+# Present reports at input/frame boundaries in front-end code only. Keep
+# libnds, ITCM card operations, the NAND driver and loaders independent.
+UI_FRAME_FLAGS := -DswiWaitForVBlank=nrioUiWait -DscanKeys=nrioUiScan
+main.o xulu-settings.o: CXXFLAGS += $(UI_FRAME_FLAGS)
+bank-menu.o boot-report.o c1-diagnostics.o nand-capacity-ui.o nand-health-ui.o \
+snapshot-menu.o rom-dump-ui.o file-browser.o name-editor.o sd-recovery.o \
+udisk-setup.o: CFLAGS += $(UI_FRAME_FLAGS)
+
 # Always rebuild the three setup objects across inspection / writer switches.
 # Qualification programs raw NAND and is opt-in during hardware validation.
 .PHONY: bank-mode

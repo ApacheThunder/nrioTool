@@ -33,6 +33,32 @@ bool nrio_read_save_window(uint8_t *data)
 int main(int argc, char **argv)
 {
     assert(argc == 2);
+    if (!strcmp(argv[1], "retention")) {
+        char folder[48];
+        assert(nrio_retention(true, folder) == RETAIN_UNIFORM);
+        memory[2][0][BANK_BYTES-1] = 1;
+        reads[2] = 0;
+        assert(nrio_retention(true, folder) == RETAIN_UNSTABLE);
+        memory[2][1][BANK_BYTES-1] = 1;
+        reads[2] = 0;
+        assert(nrio_retention(false, folder) == RETAIN_ERROR);
+        reads[2] = 0;
+        assert(nrio_retention(true, folder) == RETAIN_CAPTURED);
+        assert(!strcmp(folder, "sd:/BATT000"));
+        reads[2] = 0;
+        assert(nrio_retention(false, folder) == RETAIN_SAME);
+        memory[2][1][0] = memory[2][0][0] = 42;
+        reads[2] = 0;
+        assert(nrio_retention(false, folder) == RETAIN_CHANGED);
+        reads[2] = 0;
+        assert(nrio_retention(true, folder) == RETAIN_CAPTURED);
+        assert(!strcmp(folder, "sd:/BATT001"));
+        assert(!truncate("sd:/BATT001/RAM1.BIN", BANK_BYTES - 1));
+        reads[2] = 0;
+        assert(nrio_retention(false, folder) == RETAIN_ERROR);
+        puts("PASS SRAM retention");
+        return 0;
+    }
     erased_mask = atoi(argv[1]);
     for (unsigned i = 0; i < 3; i++)
         for (unsigned j = 0; j < 2; j++) {

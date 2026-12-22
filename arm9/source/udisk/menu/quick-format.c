@@ -165,7 +165,10 @@ static bool run_format(const char *root, bool full, bool aligned32)
     if (full) puts("\nTests every usable block.\nThis can take a long time.\nKeep the console powered.");
     if (aligned32) puts("\nFAT12/16 picked by capacity.\nStock uDisk boot untested.");
     puts("\nL+R+A Format   B Back");
-    if (!nrio_udisk_confirm()) {
+    if (!nrio_udisk_confirm(aligned32 ? "Experimental format" : full ? "Full format" : "Quick format",
+                            "!Erase all N-Card files?\nBack up important files first.\n"
+                            "Boot firmware is kept.\nKeep power connected.\nHold L and R, then press A.",
+                            "L + R + A   Format")) {
         nrio_recovery_shutdown();
         return false;
     }

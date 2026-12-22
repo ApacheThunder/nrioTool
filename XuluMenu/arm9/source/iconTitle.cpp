@@ -78,7 +78,21 @@ struct CachedBanner {
 static CachedBanner *cache;
 static unsigned nextSlot;
 static unsigned idle;
-static int batteryFrames;
+static unsigned batteryFrames, noChargeSamples, invalidSamples;
+
+// The ARM7 reports level and charging independently. A single 0x0f
+// sample between charging samples must not flash the unplugged icon.
+static unsigned batteryReading(unsigned previous) {
+    const unsigned sample=getBatteryLevel()&0xff;
+    if (!sample || sample==0xff) {
+        if (invalidSamples<3) ++invalidSamples;
+        return invalidSamples<3 ? previous : 0;
+    }
+    invalidSamples=0;
+    if (sample&0x80) noChargeSamples=0;
+    else if (noChargeSamples<3) ++noChargeSamples;
+    return (sample&15) | ((sample&0x80) || ((previous&0x80) && noChargeSamples<3) ? 0x80 : 0);
+}
 static bool missingTheme;
 static char themes[32][96];
 static int themeCount;
@@ -115,8 +129,8 @@ bool browserInit() {
     if (cache) for (int i=0;i<12;++i) cache[i].path[0]=0;
     applySettings();
     fifoSendValue32(FIFO_USER_02,1);
-    view->battery=getBatteryLevel()&0xff;
-    batteryFrames=0;
+    batteryFrames=noChargeSamples=invalidSamples=0;
+    view->battery=batteryReading(0);
     struct statvfs fs={};
     if (statvfs("fat:/",&fs)==0)
         view->freeBytes=availableBytes(fs.f_blocks,fs.f_bavail,fs.f_frsize?fs.f_frsize:fs.f_bsize);
@@ -224,9 +238,9 @@ static unsigned refreshHeader() {
         stamp=time(nullptr);
     }
     unsigned power=view->battery;
-    if (++batteryFrames>=30) {
+    if (++batteryFrames>=10) {
         batteryFrames=0;
-        power=getBatteryLevel()&0xff;
+        power=batteryReading(power);
     }
     if (power==view->battery && stamp==view->now) return 0;
     view->battery=power;

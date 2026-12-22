@@ -23,24 +23,42 @@ stubs = dict(SelectBotConsole=0, consoleClear=0, puts=0, printf=0,
              nrioTool_unmount_setup_cart=0, nrio_slot1_allowed=1,
              swiWaitForVBlank=0, keysDown=2, scanKeys=0, fopen=0, __errno=STOP+4)
 events = []
+pages = []
 rows = []
 keys = []
 
 def string(ptr):
-    return bytes(cpu.mem_read(ptr, 64)).split(b"\0", 1)[0]
+    return bytes(cpu.mem_read(ptr, 256)).split(b"\0", 1)[0]
 
 def hook(u, pc, size, data):
+    global library_data
     name = names.get(pc)
     assert name not in ("abort", "_exit", "__cxa_throw"), (name, events)
     if name not in stubs:
         return
     events.append(name)
     result = stubs[name]
-    if name == "_ZN8filemenu13reviewRestoreERNS_11RestorePlanE":
+    if name=="nrio_asset_expand" and "status_bundle" in globals():
+        u.mem_write(u.reg_read(UC_ARM_REG_R1), struct.pack("<4I",0,0,*status_bundle))
+    elif name=="nrio_file_identify" and "status_cart" in globals():
+        assert string(u.reg_read(UC_ARM_REG_R0)) == b"cart:/xmenu.dat"
+        u.mem_write(u.reg_read(UC_ARM_REG_R2), struct.pack("<2I",*status_cart))
+    elif name=="_ZN8filemenu7presentEPKc" and "status_cart" in globals():
+        result = int(string(u.reg_read(UC_ARM_REG_R0)) == b"cart:/xmenu.dat")
+    elif name=="nrio_asset_expand" and "installer_case" in globals():
+        u.mem_write(u.reg_read(UC_ARM_REG_R1),struct.pack("<4I",0,0,967680,0xc8806839))
+    elif name == "OperationPage":
+        title,body,prompt=(string(u.reg_read(reg)) for reg in (UC_ARM_REG_R1,UC_ARM_REG_R2,UC_ARM_REG_R3))
+        pages.append((title,body,prompt))
+        if title==b"XuluMenu settings" and b"!Auto XMenu" in body:
+            rows.append(body.split(b"!Auto XMenu    ")[1].split(b"\n")[0])
+    elif name == "_ZN8filemenu13reviewRestoreERNS_11RestorePlanE":
         # ARM9 RestorePlan ends with two flags after IDs, pointer and path.
         p = u.reg_read(UC_ARM_REG_R0)
         state = "finish" if events.count(name)>1 else review_mode
-        u.mem_write(p,bytes(68)+bytes([state=="resume",state=="finish"]))
+        u.mem_write(STOP+512,b"cart:/DSYSTEM/XMENU.BAK\0")
+        u.mem_write(p,struct.pack("<5I48sBB",1310720,0xd766d235,967680,0xc8806839,STOP+512,
+                                 b"sd:/nrioFiles/C8806839.XUL",state=="resume",state=="finish"))
     elif name == "_ZnwjRKSt9nothrow_t":
         result=0x02a00000+events.count(name)*0x10000
     elif name == "_ZN8b7review6Review4scanEPFbvE":
@@ -48,9 +66,19 @@ def hook(u, pc, size, data):
         u.mem_write(STOP+256,review_path+b"\0")
         u.mem_write(start,struct.pack("<4I",STOP+256,64,0,review_state))
         u.mem_write(start+512*32,struct.pack("<II",1,2))
+    elif name == "_ZN8b7review9walkFilesIN7library6ReportEEEbRT_bj" and mode=="library-ecc":
+        u.mem_write(sym["nrio_reads"]+16,struct.pack("<I",1))
     elif name == "open":
         assert "nrioTool_unmount_setup_cart" in events
-        assert string(u.reg_read(UC_ARM_REG_R0)) == b"sd:/QA%03d.TXT" % (events.count("open")-1)
+        if mode.startswith("library") and events.count("open")>1:
+            ext = b"ERR" if mode in ("library-error","library-ecc") else b"CSV"
+            assert string(u.reg_read(UC_ARM_REG_R0)) == b"sd:/LIB%03d.%s" % (events.count("open")-2,ext)
+            assert events.count("nrioTool_unmount_setup_cart")==2
+            if mode=="library-existing" and events.count("open")==2:
+                u.mem_write(STOP+4,struct.pack("<I",17))
+                result=0xffffffff
+        else:
+            assert string(u.reg_read(UC_ARM_REG_R0)) == b"sd:/QA%03d.TXT" % (events.count("open")-1)
         assert u.reg_read(UC_ARM_REG_R1) == 0xa01  # newlib WRONLY | CREAT | EXCL
         if mode=="exists" and events.count("open")==1:
             u.mem_write(STOP+4,struct.pack("<I",17))
@@ -58,13 +86,23 @@ def hook(u, pc, size, data):
     elif name == "write":
         result=u.reg_read(UC_ARM_REG_R2)
         data=bytes(u.mem_read(u.reg_read(UC_ARM_REG_R1), result))
-        assert data.startswith(b"N-Card checks") and b"Stock restore review" in data
+        if mode.startswith("library") and events.count("write")==2:
+            library_data=data
+            assert data.startswith(b"code,revision,unit,header_crc,cart_first,marker_4mb\n"),data
+            assert (b"# Incomplete" in data)==(mode in ("library-error","library-ecc")),data
+            if mode=="library-short": result-=1
+        else:
+            assert data.startswith(b"N-Card checks") and b"Stock restore review" in data
         if mode=="short":
             result-=1
     elif name == "nrio_file_matches" and "write" in events:
         assert mode!="short"
         size=u.reg_read(UC_ARM_REG_R1)
-        report=bytes(u.mem_read(sym["_ZZ13RunCartChecksvE6report"], size))
+        if mode.startswith("library") and events.count("write")==2:
+            assert mode!="library-short"
+            report=library_data
+        else:
+            report=bytes(u.mem_read(sym["_ZZ13RunCartChecksvE6report"], size))
         assert zlib.crc32(report)==u.reg_read(UC_ARM_REG_R2)
     elif name == "fopen":
         assert string(u.reg_read(UC_ARM_REG_R1)) == b"rb"
@@ -79,6 +117,7 @@ def hook(u, pc, size, data):
     u.reg_write(UC_ARM_REG_PC, u.reg_read(UC_ARM_REG_LR))
 
 cpu.hook_add(UC_HOOK_CODE, hook)
+stubs.update(OperationPage=0,WorkspaceEnd=0,TopDebugOverlayBegin=0,TopDebugOverlayEnd=0)
 for presses, expected in [([1, 2], [b"On", b"Off"]), ([2], [b"On"])]:
     events.clear()
     rows.clear()
@@ -87,7 +126,7 @@ for presses, expected in [([1, 2], [b"On", b"Off"]), ([2], [b"On"])]:
     cpu.reg_write(UC_ARM_REG_LR, STOP | 1)
     cpu.emu_start(sym["_Z15RunXuluSettingsv"] | 1, STOP, count=50000)
     assert cpu.reg_read(UC_ARM_REG_PC) == STOP and not keys
-    assert events.count("fopen") == 2 and events[-1] == "nrioTool_unmount_setup_cart"
+    assert events.count("fopen") == 2 and events.count("nrioTool_unmount_setup_cart")==1 and events[-1]=="TopDebugOverlayEnd"
     assert rows == expected, rows
 print("PASS linked ARM9 settings entry, toggle, cancel, unmount and reopen")
 
@@ -116,6 +155,7 @@ for obj in ("save-snapshot", "snapshot-bank-patch", "snapshot-banked"):
     assert b"fat:/dsystem/" + suffix not in data, obj
 print("PASS snapshot ARM9 mount paths")
 
+stubs.update(OperationPage=0,WorkspaceEnd=0,TopDebugOverlayBegin=0,TopDebugOverlayEnd=0)
 # Replay both successful and failed status checks. No settings or installation calls.
 stubs.update(nrio_asset_expand=1, nrio_file_matches=1, _ZN8filemenu4xuluEPKcj=1,
              _ZN8filemenu7presentEPKc=0, _ZN10XuluConfig4loadEv=1)
@@ -133,12 +173,37 @@ for bundle, mounted in ((0,1),(1,0),(1,1)):
     assert events.count("nrioTool_unmount_setup_cart") == bundle*mounted
 print("PASS linked status menu, bundle failure, mount failure and read-only close")
 
-# The registered/blocked path must never ask for a writable mount.
+# Use the linked ARM9 comparison and page formatting, with only file IDs mocked.
+stubs["nrio_file_identify"] = 1
+recent = [(967680,0xc8806839), (968704,0xa71b9d02), (970240,0xe1b99490)]
+labels = [b"3d606f6", b"HB-save", b"DB+288"]
+for i,status_bundle in enumerate(recent):
+    for j,status_cart in enumerate(recent + [(970240,0xe1b99491)]):
+        pages.clear()
+        events.clear()
+        keys[:] = [2]
+        cpu.reg_write(UC_ARM_REG_SP, STOP-512)
+        cpu.reg_write(UC_ARM_REG_LR, STOP | 1)
+        cpu.emu_start(sym["_Z10XuluStatusv"] | 1, STOP, count=50000)
+        assert cpu.reg_read(UC_ARM_REG_PC) == STOP and not keys
+        assert "nrioTool_mount_setup_cart" not in events
+        top = next(body for title,body,_ in pages if title == b"Menu versions and CRC32")
+        assert b"Bundle\t%s  %08X" % (labels[i],status_bundle[1]) in top, top
+        assert b"Cart\t%s  %08X" % ((labels+[b"unknown"])[j],status_cart[1]) in top, top
+        expected = (b"Different build, order unknown" if j==3 else b"Matches bundle" if i==j
+                    else b"Update available" if i>j else b"Cart newer than bundle")
+        assert pages[-1][1].startswith(expected), pages[-1]
+del status_cart, status_bundle, stubs["nrio_file_identify"]
+print("PASS linked status labels, checksums, upgrade direction and unknown CRC")
+
+# A regular build must remain read-only even on an eligible blank cart.
+assert not {"bank_install", "bank_backup", "bank_qualify_empty", "bank_verify_install"} & sym.keys()
 stubs.update(bank_inspect=STOP+4, bank_job_free=0)
-for mounted in (0, 1):
+for mounted,eligible in ((0,False),(1,True),(1,False)):
     stubs["nrioTool_mount_report_cart"] = mounted
+    stubs["bank_inspect"] = 0 if eligible else STOP+4
     events.clear()
-    keys[:] = [2]
+    keys[:] = [1024, 1] if eligible else [2]
     cpu.reg_write(UC_ARM_REG_SP, STOP-512)
     cpu.reg_write(UC_ARM_REG_LR, STOP | 1)
     cpu.emu_start(sym["nrio_bank_menu"] | 1, STOP, count=50000)
@@ -147,7 +212,7 @@ for mounted in (0, 1):
     assert events.count("bank_inspect") == events.count("nrioTool_unmount_setup_cart") == mounted
     assert "nrioTool_mount_setup_cart" not in events
     assert events.count("bank_job_free")==1
-print("PASS linked 4 Mbit bank check, read-only mount, failure and close")
+print("PASS linked 4 Mbit bank check, writer excluded, eligible and registered read-only, failure and close")
 
 # Run the linked stock restore controls. The filesystem swap is separately
 # fault-tested with real files in file-menu.cpp.
@@ -156,6 +221,7 @@ restore = "_ZN8filemenu12restoreStockERKNS_11RestorePlanE"
 stubs.update({review:0, restore:0, "keysHeld":0, "unlink":0})
 for review_mode,button in [(m,b) for m in ("replace","resume","finish") for b in (2,3,1)]:
     events.clear()
+    pages.clear()
     held = [1, 1, 0]
     keys[:] = [button, 2] if button == 1 else [button]
     cpu.reg_write(UC_ARM_REG_SP, STOP-512)
@@ -164,6 +230,11 @@ for review_mode,button in [(m,b) for m in ("replace","resume","finish") for b in
     assert cpu.reg_read(UC_ARM_REG_PC) == STOP and not keys and not held
     assert events.count("nrioTool_mount_report_cart")==1
     assert events.count(review)==1+int(button==1)
+    assert any(b"cart:/DSYSTEM/XMENU.BAK" in body for _,body,_ in pages),pages
+    expected={"finish":b"A   Finish","resume":b"A   Resume","replace":b"A   Restore"}
+    assert any(prompt==expected[review_mode] for _,_,prompt in pages),pages
+    assert events.count("TopDebugOverlayBegin")==events.count("TopDebugOverlayEnd")==1
+    assert events.count("WorkspaceEnd")==1
     assert events.count("nrioTool_mount_setup_cart")== (2 if button==1 else 0)
     assert events.count(restore)==events.count("unlink")==int(button==1)
     assert events.count("nrioTool_unmount_setup_cart")== (3 if button==1 else 1)
@@ -175,7 +246,8 @@ import zlib
 stubs.update(open=3, write=0, close=0, nrio_asset_info=0)
 for mounted, mode in [(0,"none"), (1,"ok"), (1,"short"), (1,"exists")]:
     events.clear()
-    keys[:] = [2]
+    pages.clear()
+    keys[:] = [16,32,2] if mounted else [2]
     stubs["nrioTool_mount_report_cart"] = mounted
     cpu.mem_write(sym["nrio_reads"], bytes(range(20)))
     cpu.mem_write(sym["nrio_browser_ecc"], b"\0")
@@ -188,6 +260,11 @@ for mounted, mode in [(0,"none"), (1,"ok"), (1,"short"), (1,"exists")]:
     assert events.count("nrioTool_mount_report_cart")==1
     assert events.count("nrioTool_unmount_setup_cart")==events.count("bank_inspect")==mounted
     assert events.count(review)==events.count("bank_job_free")==mounted
+    if mounted:
+        assert [title for title,_,_ in pages[-6:]]==[b"Menu and startup    1 / 2",b"Saves and backups",
+            b"4 Mbit banks    2 / 2",b"Read statistics",b"Menu and startup    1 / 2",b"Saves and backups"]
+        assert pages[-2][2] == (b"SD report not verified" if mode=="short" else
+                                b"sd:/QA001.TXT" if mode=="exists" else b"sd:/QA000.TXT")
     assert events.count("open")==mounted+int(mode=="exists")
     assert events.count("write")==events.count("close")==mounted
     assert all(x not in events for x in ("nrioTool_mount_setup_cart",restore,"unlink"))
@@ -199,6 +276,28 @@ park="_ZN8b7review6Review4parkERKNS_5EntryE"
 idle="_ZN8filemenu8saveIdleEv"
 stubs.update({scan:1,park:1,"_ZnwjRKSt9nothrow_t":0,"_ZdlPvj":0,"free":0,
               "_ZL6b7Pollv":1,"nrioTool_mount_report_cart":1,"nrioTool_mount_setup_cart":1})
+walk="_ZN8b7review9walkFilesIN7library6ReportEEEbRT_bj"
+load_db="_ZN7library6Report12loadDatabaseEv"
+stubs[load_db]=1
+for mode in ("library", "library-short", "library-existing", "library-cancel","library-error","library-ecc"):
+    events.clear()
+    pages.clear()
+    stubs[walk]=int(mode!="library-error")
+    keys[:]=[1024]+([] if mode in ("library-error","library-ecc") else [2 if mode=="library-cancel" else 0])+[2,2]
+    cpu.reg_write(UC_ARM_REG_SP,STOP-512)
+    cpu.reg_write(UC_ARM_REG_LR,STOP|1)
+    cpu.emu_start(sym["_Z13RunCartChecksv"]|1,STOP,count=500000)
+    assert cpu.reg_read(UC_ARM_REG_PC)==STOP and not keys
+    assert events.count("nrioTool_mount_report_cart")==events.count("nrioTool_unmount_setup_cart")==2
+    assert not events.count("nrioTool_mount_setup_cart") and "unlink" not in events
+    assert events.count("write")==events.count("close")==1+(mode!="library-cancel")
+    expected={"library":b"LIB000.CSV", "library-existing":b"LIB001.CSV",
+              "library-short":b"not verified", "library-cancel":b"Cancelled with B",
+              "library-error":b"LIB000.ERR","library-ecc":b"N-Card read failed"}
+    assert any(expected[mode] in body for _,body,_ in pages),pages
+del stubs[walk],stubs[load_db]
+print("PASS linked X library export, cancel, SD collision and short write")
+
 for review_path in (b"cart:/DSYSTEM/12345678.B74",b"sd:/_xulub7/12345678.B74"):
     card=review_path.startswith(b"cart:")
     for review_state,presses,allow in [(0,[1024,2],1),(4,[1024,2],1),(6,[2],1),
@@ -217,3 +316,26 @@ for review_path in (b"cart:/DSYSTEM/12345678.B74",b"sd:/_xulub7/12345678.B74"):
         assert events.count(park)==int(confirmed and (allow or not card))
         assert "unlink" not in events
 print("PASS B7 preview, held buttons, cancellation, cart save guard and SD-only rename routing")
+
+# Keep real rendering calls at the UI boundary. Never reach a live filesystem.
+install="_ZN8filemenu7installE12nrio_file_id"
+stubs[install]=STOP+1024
+cpu.mem_write(STOP+1024,b"XuluMenu already installed.\0")
+for installer_case,asset,mount,message in [
+    ("bad bundle",0,1,b"Cannot read bundled menu."),
+    ("no cart",1,0,b"Cannot mount N-Card."),
+    ("repeat",1,1,b"XuluMenu already installed.")]:
+    stubs.update(nrio_asset_expand=asset,nrioTool_mount_setup_cart=mount)
+    events.clear()
+    pages.clear()
+    keys[:]=[2]
+    cpu.reg_write(UC_ARM_REG_SP,STOP-512)
+    cpu.reg_write(UC_ARM_REG_LR,STOP|1)
+    cpu.emu_start(sym["_Z15InstallXuluMenuv"]|1,STOP,count=50000)
+    assert cpu.reg_read(UC_ARM_REG_PC)==STOP and not keys
+    assert events.count(install)==events.count("nrioTool_unmount_setup_cart")==asset*mount
+    assert events.count("TopDebugOverlayBegin")==events.count("TopDebugOverlayEnd")==1
+    assert events.count("WorkspaceEnd")==1
+    assert pages[-1][1]==message and pages[-1][2]==b"A / B   Back",pages
+    assert b"cart:/xmenu.dat" in pages[0][1]
+print("PASS installer progress, repeat and failure screens and cleanup")

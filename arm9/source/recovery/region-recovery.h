@@ -48,6 +48,18 @@ typedef bool (*nrio_block0_saver)(const char *root, const struct nrio_raw_info *
 void nrio_bypass_safe_mode(const char *root, const struct nrio_raw_info *info,
                            uint8_t *snapshot, nrio_block0_saver save);
 void nrio_region_screen(const char *heading);
+// Keep the console diagnostics visible while the lower screen shows the
+// action, backup path and controls. Host replays have no graphics hardware.
+#ifdef ARM9
+void nrio_disk_panel(const char *title, const char *text, bool final);
+#else
+static inline void nrio_disk_panel(const char *title, const char *text, bool final)
+{
+    (void)title;
+    (void)text;
+    (void)final;
+}
+#endif
 bool nrio_confirm_write(void);
 bool nrio_confirm_padding_erase(void);
 void nrio_show_write_error(void);

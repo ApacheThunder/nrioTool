@@ -11,11 +11,14 @@
 #include "cart/slot1-watch.h"
 #include "cart/cart-dldi.h"
 #include "cart/launch-check.h"
+#include "cart/menu-chunk.h"
+#include "cart/launch_engine.h"
 #include "recovery/region-recovery.h"
 #include "common/assets/bundle-assets.h"
 #include "recovery_nand/raw_nand.h"
 #include "dump-cart/srl-dump.h"
 #include "udisk-setup.h"
+#include "ui/ui.h"
 #include "xulu-install.h"
 #include "udisk-setup-io.h"
 
@@ -145,7 +148,9 @@ static void remove_updater(void)
         report("\nDelete the old uDisk installer?\nFile: cart:/autorun1.nds\n\n"
                "Stops the installer from\nstarting on cart boot.\n"
                "Keeps installed firmware.\n\nL+R+A Delete   B Back\n");
-        if (nrio_udisk_confirm()) {
+        if (nrio_udisk_confirm("Remove old installer",
+                               "!Delete cart:/autorun1.nds?\nStops the updater at boot.\n"
+                               "Installed firmware is kept.", "L + R + A   Delete")) {
             if (!nrio_file_matches(CART_AUTORUN, stock_updater))
                 report("File changed. Nothing removed.\n");
             else if (remove(CART_AUTORUN)) report("Could not remove updater.\n");
@@ -241,6 +246,7 @@ struct xmenu_fat_map {
     const DISC_INTERFACE *io;
     uint8_t *page;
     unsigned entries;
+    uint32_t remaining;
     uint32_t failed_lba;
     const char *failure;
 };
@@ -260,16 +266,17 @@ static bool xmenu_visit_cluster(void *ctx, uint32_t sector, uint32_t sectors)
     // uDisk includes the entire last cluster, then zero-pads its NAND page.
     for (uint32_t i = 0; i < sectors; i += NRIO_LAUNCH_CHUNK / SECTOR_SIZE) {
         uint32_t address;
-        if (map->entries >= XMENU_MAP_PAGE / 4)
+        map->failed_lba = sector + i;
+        if (map->entries >= XMENU_MAP_PAGE / 4) {
             map->failure = "XMenu map page is full.";
-        else if (!nrioTool_lookup_cart_sector(sector + i, &address))
-            map->failure = "No stable NAND address.";
-        else if (address % NRIO_LAUNCH_CHUNK)
-            map->failure = "NAND address not 16 KiB aligned.";
-        if (map->failure) {
-            map->failed_lba = sector + i;
             return false;
         }
+        uint32_t used = map->remaining < NRIO_LAUNCH_CHUNK / SECTOR_SIZE
+                      ? map->remaining : NRIO_LAUNCH_CHUNK / SECTOR_SIZE;
+        map->failure = nrio_menu_chunk(sector + i, used, &address,
+                                       nrioTool_lookup_cart_sector, &map->failed_lba);
+        if (map->failure) return false;
+        map->remaining -= used;
         for (unsigned j = 0; j < 4; ++j)
             map->page[map->entries * 4 + j] = address >> (8 * j);
         ++map->entries;
@@ -287,7 +294,8 @@ static const char *xmenu_build_fat_map(size_t size, uint8_t page[XMENU_MAP_PAGE]
     if (stat("cart:/xmenu.dat", &st) || !S_ISREG(st.st_mode) ||
         !st.st_ino || (uintmax_t)st.st_size != size)
         return "Cannot locate XMenu FAT cluster.";
-    struct xmenu_fat_map map = {.io = io, .page = page};
+    struct xmenu_fat_map map = {.io = io, .page = page,
+                                .remaining = (size + SECTOR_SIZE - 1) / SECTOR_SIZE};
     const enum nrio_launch_chain_result result = nrio_walk_launch_chain(
         xmenu_read_fat, NULL, xmenu_visit_cluster, &map, st.st_ino, size, &chain);
     if (map.failure) {
@@ -296,7 +304,7 @@ static const char *xmenu_build_fat_map(size_t size, uint8_t page[XMENU_MAP_PAGE]
                  map.failure, (unsigned long)map.failed_lba, map.entries);
         return message;
     }
-    if (result == NRIO_LAUNCH_CHAIN_OK) return NULL;
+    if (result == NRIO_LAUNCH_CHAIN_OK && !map.remaining) return NULL;
     if (result == NRIO_LAUNCH_CHAIN_LAYOUT) return "FAT layout is unsupported.";
     return "Invalid XMenu FAT cluster chain.";
 }
@@ -408,7 +416,7 @@ done:
     free(work);
 }
 
-const char *nrioTool_prepare_xmenu_via_udisk(uint32_t *cluster)
+const char *nrioTool_prepare_xmenu_via_udisk(uint32_t *cluster, uint32_t *staged)
 {
     struct nrio_raw_info info;
     if (!nrio_srl_open(&info)) return "Could not probe Slot-1 NAND.";
@@ -421,7 +429,7 @@ const char *nrioTool_prepare_xmenu_via_udisk(uint32_t *cluster)
     const char *const autoruns[] = {"cart:/autorun1.nds", "cart:/autorun2.nds", "cart:/autorun3.nds"};
     for (unsigned i = 0; i < sizeof(autoruns) / sizeof(autoruns[0]); ++i) {
         if (!stat(autoruns[i], &st)) {
-            error = "An autorun file takes priority.\nMove it aside to boot XMenu.";
+            error = "An autorun file takes priority.\nMove it to boot xmenu.dat.";
             break;
         }
         if (errno != ENOENT) {
@@ -430,9 +438,14 @@ const char *nrioTool_prepare_xmenu_via_udisk(uint32_t *cluster)
         }
     }
     if (!error && (stat("cart:/xmenu.dat", &st) || !S_ISREG(st.st_mode)))
-        error = "Need XMenu as cart:/xmenu.dat.";
+        error = "Need cart:/xmenu.dat.";
     if (!error && (st.st_size < SECTOR_SIZE || st.st_size > 0x200000))
-        error = "XMenu file size is out of range.";
+        error = "Menu file size is out of range.";
+    if (!error) error = stageCartXuluMenu((uint32_t)st.st_size, staged);
+    if (!error && *staged) {
+        nrioTool_unmount_setup_cart();
+        return NULL;
+    }
     struct xmenu_compare_workspace *work = NULL;
     if (!error) {
         // Menu variants can differ from our bundled copy. Validate the live
@@ -533,7 +546,10 @@ static void copy_menu(const char *root, bool force_stock)
     report(custom ? "\nCopy complete custom XMenu set?\n" : "\nCopy built-in XMenu starter?\n");
     if (force_stock) report("Known Xulu wrapper is backed up.\n");
     report("Other files are kept.\nL+R+A Copy   B Back\n");
-    if (!nrio_udisk_confirm()) goto unmount;
+    if (!nrio_udisk_confirm("Set up XMenu", custom ?
+                             "!Copy the custom XMenu set?\nOther files are kept." :
+                             "!Copy the stock XMenu set?\nOther files are kept.",
+                             "L + R + A   Copy")) goto unmount;
 
     consoleClear();
     if (mkdir("cart:/DSYSTEM", 0777) && errno != EEXIST) {
@@ -580,7 +596,16 @@ unmount:
     nrioTool_unmount_setup_cart();
 }
 
-bool nrio_udisk_confirm(void)
+bool nrio_udisk_confirm(const char *title, const char *warning, const char *action)
+{
+    TopDebugOverlayBegin();
+    OperationPage(true, title, warning, action, "B   Cancel");
+    bool approved = nrio_wait_write_keys();
+    TopDebugOverlayEnd();
+    return approved;
+}
+
+bool nrio_wait_write_keys(void)
 {
     for (;;) {
         swiWaitForVBlank();

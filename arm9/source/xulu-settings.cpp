@@ -2,10 +2,15 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include "../nrio-driver/ftl/read-stats.h"
+#include "../nrio-driver/ftl/state.h"
 #include "cart/slot1-watch.h"
 #include "udisk/menu/udisk-setup.h"
 #include "ui/ui.h"
+#include "ui/picker.h"
 #include "xulu-file-restore.h"
+#include "diagnostics/journal-status.h"
+#include "diagnostics/library-report.h"
+#include <new>
 
 static const char *editSettings() {
     using namespace browser;
@@ -18,19 +23,23 @@ static const char *editSettings() {
     const char *levels[]={"Muted","25%","50%","75%","100%"};
     int row=AutoXMenu;
     for (;;) {
-        consoleClear();
-        puts("XuluMenu   /   N-Card settings\n");
-        for (int i=0;i<Options;++i) {
+        char body[256];
+        unsigned first=row>6?row-6:0;
+        size_t used=0;
+        for (int i=first;i<int(first)+7 && i<Options;++i) {
             int v=config.prefs.value[i];
             const char *value=v?"On":"Off";
             if (i==Volume) value=levels[v];
             if (i==Twelve) value=v?"12 hour":"24 hour";
             if (i==Resume) value=v?"Last title":"Root";
-            printf("%c %-16s %s\n",i==row?'>':' ',labels[i],value);
+            used+=snprintf(body+used,sizeof body-used,i==row?"!%s    %s\n":"%s\t%s\n",labels[i],value);
         }
-        puts("\nDS uDisk replacement only\nboot.nds > udisk.nds >\nautorun1, 2, 3 >");
-        puts(config.prefs.value[AutoXMenu]?"xmenu.dat if present":"XuluMenu browser");
-        puts("Hold B at boot for browser.\n\nD-pad Left/Right  Change\nSTART Save   B Cancel");
+        OperationPage(true,"N-Card startup",
+            config.prefs.value[AutoXMenu] ?
+            "#Boot order\nboot.nds > udisk.nds\nautorun1, 2, 3 > xmenu.dat\nHold B for the browser." :
+            "#Boot order\nboot.nds > udisk.nds\nautorun1, 2, 3 > browser\nHold B for the browser.",
+            "D-pad Up/Down    Select",nullptr);
+        OperationPage(false,"XuluMenu settings",body,"Left/Right Edit   START Save   B Back",nullptr);
         int k;
         do {
             swiWaitForVBlank();
@@ -40,8 +49,7 @@ static const char *editSettings() {
         } while (!k);
         if (k&KEY_B) return nullptr;
         if (k&KEY_START) {
-            consoleClear();
-            puts("Saving XULU.INI...");
+            OperationPage(false,"XuluMenu settings","Saving XULU.INI...","Please wait",nullptr);
             const char *error=config.save();
             return error?error:"N-Card settings verified.";
         }
@@ -56,28 +64,63 @@ static const char *editSettings() {
 }
 
 void RunXuluSettings() {
-    SelectBotConsole();
-    consoleClear();
-    puts("Checking N-Card...");
+    TopDebugOverlayBegin();
+    OperationPage(false,"XuluMenu settings","Checking N-Card...","Please wait",nullptr);
     const char *message="Cannot mount N-Card.";
     if (nrioTool_check_cart_filesystem()==NRIO_CART_FS_READY && nrioTool_mount_setup_cart()) {
         message=editSettings();
         nrioTool_unmount_setup_cart();
     }
     if (message && nrio_slot1_allowed()) {
-        consoleClear();
-        puts(message);
-        puts("\nA or B Back");
+        OperationPage(false,"XuluMenu settings",message,"A or B Back",nullptr);
         do { swiWaitForVBlank(); scanKeys(); }
         while (nrio_slot1_allowed() && !(keysDown()&(KEY_A|KEY_B)));
     }
+    WorkspaceEnd();
+    TopDebugOverlayEnd();
 }
 
 
+namespace {
+// File operations are synchronous. Keep text buffers off the ARM9 stack.
+static char stepText[384], pageText[384];
+static const char *operationTitle;
+struct FileScreen {
+    explicit FileScreen(const char *title) {
+        operationTitle=title;
+        stepText[0]=0;
+        TopDebugOverlayBegin();
+    }
+    ~FileScreen() { WorkspaceEnd(); TopDebugOverlayEnd(); }
+};
+
+static void fileResult(const char *message) {
+    if (!message || !nrio_slot1_allowed()) return;
+    OperationPage(false,operationTitle,message,"A / B   Back",nullptr);
+    do { swiWaitForVBlank(); scanKeys(); }
+    while (nrio_slot1_allowed() && !(keysDown()&(KEY_A|KEY_B)));
+}
+}
+
+void filemenu::showStep(const char *message) {
+    // Retain the last five steps, including any higher-priority override.
+    unsigned lines=0;
+    for (const char *p=stepText;*p;++p) if (*p=='\n') ++lines;
+    if (lines>=5) {
+        const char *next=strchr(stepText,'\n')+1;
+        memmove(stepText,next,strlen(next)+1);
+    }
+    size_t used=strlen(stepText);
+    snprintf(stepText+used,sizeof stepText-used,"%s\n",message);
+    OperationPage(false,operationTitle,stepText,"Keep power connected",nullptr);
+}
+
 void InstallXuluMenu() {
-    SelectBotConsole();
-    consoleClear();
-    puts("Install XuluMenu (file)\nKeep power connected.\nChecking N-Card...");
+    FileScreen screen("Install XuluMenu");
+    OperationPage(true,"File installation","#Target\ncart:/xmenu.dat\n#Stock backup\n"
+                  "cart:/DSYSTEM/XMENU.BAK\n#SD backup\nsd:/nrioFiles/XMENU.BAK",
+                  "uDisk and game saves stay in place",nullptr);
+    filemenu::showStep("Checking N-Card...");
     nrio_xulu_manifest manifest;
     const char *message="Cannot read bundled menu.";
     if (nrio_asset_expand(NRIO_ASSET_XULU_MANIFEST,&manifest,sizeof(manifest)) &&
@@ -88,74 +131,70 @@ void InstallXuluMenu() {
             nrioTool_unmount_setup_cart();
         }
     }
-    if (!nrio_slot1_allowed()) return;
-    puts(message);
-    puts("uDisk unchanged.\n\nA or B Back");
-    do { swiWaitForVBlank(); scanKeys(); }
-    while (nrio_slot1_allowed() && !(keysDown()&(KEY_A|KEY_B)));
+    OperationPage(true,"Installation steps",stepText,"uDisk and saves unchanged",nullptr);
+    fileResult(message);
 }
 
-
-// Separate report action. The installer's early return for identical files
-// must remain free of backup, setting and override changes.
+// The status action never changes the mounted files or boot priority.
 void XuluStatus() {
-    SelectBotConsole();
-    consoleClear();
-    puts("Reading menu files...");
+    FileScreen screen("XuluMenu status");
+    filemenu::showStep("Reading menu files...");
     nrio_xulu_manifest manifest{};
     if (!nrio_asset_expand(NRIO_ASSET_XULU_MANIFEST,&manifest,sizeof(manifest)) ||
         !filemenu::xulu(filemenu::source,manifest.menu_bytes) ||
         !nrio_file_matches(filemenu::source,{manifest.menu_bytes,manifest.menu_crc})) {
-        puts("Cannot verify bundled menu.");
-    } else if (nrioTool_check_cart_filesystem()!=NRIO_CART_FS_READY || !nrioTool_mount_report_cart()) {
-        puts("Cannot mount N-Card.");
-    } else {
-        static XuluConfig config{};
-        nrio_file_id installed{};
-        const char *status=filemenu::menuStatus({manifest.menu_bytes,manifest.menu_crc},installed);
-        const char *automatic=!config.load() ? "unknown" :
-            config.prefs.value[browser::AutoXMenu] ? "on" : "off";
-        consoleClear();
-        puts("XuluMenu status / read only");
-        printf("\nVersion and CRC32\nBundle  %-7s %08lX\n",
-               filemenu::versionLabel({manifest.menu_bytes,manifest.menu_crc}),(unsigned long)manifest.menu_crc);
-        if (installed.bytes) printf("Cart    %-7s %08lX\n",filemenu::versionLabel(installed),(unsigned long)installed.crc);
-        puts(status);
-        int backup=filemenu::present(filemenu::backup);
-        printf("Stock backup  %s\n",!backup ? "absent" :
-               backup>0 && filemenu::stock(filemenu::backup) ? "resources OK" : "check failed");
-        printf("\nFirst file by boot route\nStock     %s\nXulu      %s\nAuto XMenu    %s\n",
-               filemenu::firstBootFile(true),filemenu::firstBootFile(false),automatic);
-        puts("\nLast File Browser session");
-        if (!nrio_reads.checked) puts("No checked NRIO reads yet.");
-        else printf("Checked    %lu sectors\nCorrected  %lu data\nECC bits   %lu\nRereads    %lu\nFailed     %lu checks\n",
-                    (unsigned long)nrio_reads.checked,(unsigned long)nrio_reads.corrected,
-                    (unsigned long)nrio_reads.code_bits,(unsigned long)nrio_reads.retries,
-                    (unsigned long)nrio_reads.failed);
-        nrioTool_unmount_setup_cart();
+        fileResult("Cannot verify bundled menu.");
+        return;
     }
+    if (nrioTool_check_cart_filesystem()!=NRIO_CART_FS_READY || !nrioTool_mount_report_cart()) {
+        fileResult("Cannot mount N-Card.");
+        return;
+    }
+    static XuluConfig config{};
+    nrio_file_id installed{};
+    const char *status=filemenu::menuStatus({manifest.menu_bytes,manifest.menu_crc},installed);
+    const char *automatic=!config.load() ? "Unknown" :
+        config.prefs.value[browser::AutoXMenu] ? "On" : "Off";
+    int backup=filemenu::present(filemenu::backup);
+    const char *backupState=!backup?"Absent":
+        backup>0 && filemenu::stock(filemenu::backup)?"Resources OK":"Check failed";
+    char cart[32]="Unavailable";
+    if (installed.bytes) snprintf(cart,sizeof cart,"%s  %08lX",filemenu::versionLabel(installed),
+                                  (unsigned long)installed.crc);
+    snprintf(pageText,sizeof pageText,
+             "Bundle\t%s  %08lX\nCart\t%s\nStock backup\t%s\n"
+             "Stock boot\t%s\nXulu boot\t%s\nAuto XMenu\t%s",
+             filemenu::versionLabel({manifest.menu_bytes,manifest.menu_crc}),(unsigned long)manifest.menu_crc,
+             cart,backupState,filemenu::firstBootFile(true),filemenu::firstBootFile(false),automatic);
+    nrioTool_unmount_setup_cart();
     if (!nrio_slot1_allowed()) return;
-    puts("\nA or B Back");
-    do { swiWaitForVBlank(); scanKeys(); }
-    while (nrio_slot1_allowed() && !(keysDown()&(KEY_A|KEY_B)));
+    OperationPage(true,"Menu versions and CRC32",pageText,"Read only",nullptr);
+    if (!nrio_reads.checked)
+        snprintf(pageText,sizeof pageText,"%s\n#File browser\nNo checked reads yet.",status);
+    else snprintf(pageText,sizeof pageText,
+                  "%s\n#Last file browser session\nSectors\t%lu\nCorrected\t%lu\n"
+                  "ECC bits\t%lu\nRereads\t%lu\nFailed checks\t%lu",status,
+                  (unsigned long)nrio_reads.checked,(unsigned long)nrio_reads.corrected,
+                  (unsigned long)nrio_reads.code_bits,(unsigned long)nrio_reads.retries,
+                  (unsigned long)nrio_reads.failed);
+    fileResult(pageText);
 }
 
 static bool approveStockRestore(const filemenu::RestorePlan &plan) {
-    consoleClear();
-    puts("Restore stock XMenu (file)\n");
-    printf("Source   %s\n",plan.from);
-    printf("Stock    %08lX\n",(unsigned long)plan.stockId.crc);
-    printf("XuluMenu %08lX\n",(unsigned long)plan.menuId.crc);
-    printf("Rollback on SD\n%s\n",plan.rollback);
-    printf("\nFirst file by boot route\nStock   %s\nXulu    %s\n",
-           filemenu::firstBootFile(true),filemenu::firstBootFile(false));
-    if (plan.finishOnly) {
-        puts("\nStock XMenu is installed.\nVerify both rollback copies\nand remove cart:/XULU.RBK?");
-        puts("SD copy stays.\n\nA Finish    B Cancel");
-    } else {
-        puts(plan.resume ? "\nResume interrupted restore?" : "\nReplace cart:/xmenu.dat?");
-        puts("uDisk and saves unchanged.\nKeep power connected.\n\nA Restore    B Cancel");
-    }
+    snprintf(pageText,sizeof pageText,
+             "#Stock source\n%s\nStock CRC32\t%08lX\nXuluMenu CRC32\t%08lX\n"
+             "#SD rollback file\n%s",plan.from,(unsigned long)plan.stockId.crc,
+             (unsigned long)plan.menuId.crc,plan.rollback);
+    OperationPage(true,"Restore stock XMenu",pageText,"Read-only review",nullptr);
+    const char *question=plan.finishOnly?
+        "!Remove cart:/XULU.RBK?\nStock is installed. Keep SD copy.":
+        plan.resume?"!Resume interrupted restore?\nPublish stock cart:/xmenu.dat.":
+                    "!Replace cart:/xmenu.dat?\nRestore the verified stock menu.";
+    snprintf(pageText,sizeof pageText,"%s\nStock boot\t%s\nXulu boot\t%s\n"
+             "uDisk and saves unchanged.\nKeep power connected.",question,
+             filemenu::firstBootFile(true),filemenu::firstBootFile(false));
+    OperationPage(false,plan.finishOnly?"Finish restore":"Confirm restore",pageText,
+                  plan.finishOnly?"A   Finish":plan.resume?"A   Resume":"A   Restore","B   Cancel");
     // Consume the picker key. A held during entry must not confirm.
     do { swiWaitForVBlank(); scanKeys(); }
     while (nrio_slot1_allowed() && (keysHeld() & (KEY_A|KEY_B)));
@@ -178,38 +217,36 @@ static const char *restoreWithReview() {
     bool confirmed=!message && nrio_slot1_allowed() && approveStockRestore(plan);
     nrioTool_unmount_setup_cart();
     if (!confirmed) return message;
-    consoleClear();
-    puts("Rechecking files...");
+    snprintf(pageText,sizeof pageText,"#Target\ncart:/xmenu.dat\n#SD rollback file\n%s",plan.rollback);
+    OperationPage(true,"Stock XMenu",pageText,"uDisk and saves unchanged",nullptr);
+    filemenu::showStep("Rechecking files...");
     if (!nrio_slot1_allowed() || !nrioTool_mount_setup_cart()) return "Cannot reopen N-Card.";
     message=restoreStock(plan);
     nrioTool_unmount_setup_cart();
     if (message) return message;
-    puts("Checking installed menu...");
+    filemenu::showStep("Checking installed menu...");
     if (!nrio_slot1_allowed() || !nrioTool_mount_setup_cart()) return "Reopen failed. Keep XULU.RBK.";
     message=finishRestore(plan);
     nrioTool_unmount_setup_cart();
-    printf("Rollback copy on SD\n%s\n",plan.rollback);
+
     return message;
 }
 
 void RestoreStockMenu() {
-    SelectBotConsole();
-    consoleClear();
-    puts("Stock XMenu / read only\nVerifying menu and backups...");
+    FileScreen screen("Restore stock XMenu");
+    OperationPage(true,"File restore","#Target\ncart:/xmenu.dat\n#Scope\nMenu file only",
+                  "uDisk and saves unchanged",nullptr);
+    filemenu::showStep("Checking menu and backups...");
     const struct nrio_read_stats stats=nrio_reads;
     bool old=nrio_browser_ecc;
     nrio_browser_ecc=true;
     const char *message=restoreWithReview();
     nrio_browser_ecc=old;
     nrio_reads=stats;
-    if (!nrio_slot1_allowed() || !message) return;
-    puts(message);
-    puts("\nA or B Back");
-    do { swiWaitForVBlank(); scanKeys(); }
-    while (nrio_slot1_allowed() && !(keysDown() & (KEY_A|KEY_B)));
+    fileResult(message);
 }
 
-extern "C" const char *nrio_check_banks(void);
+extern "C" const char *nrio_check_banks(char *details, size_t capacity);
 
 static const char *backupState(const char *path, nrio_file_id stock) {
     int found = filemenu::present(path);
@@ -218,9 +255,13 @@ static const char *backupState(const char *path, nrio_file_id stock) {
     return nrio_file_matches(path, stock) ? "verified" : "mismatch";
 }
 
-static bool saveChecks(char *path, size_t capacity, const char *report, size_t bytes) {
+enum class Receipt { Checks, Library, Incomplete };
+static bool saveChecks(char *path, size_t capacity, const char *report, size_t bytes,
+                       Receipt kind=Receipt::Checks) {
+    const char *format=kind==Receipt::Checks ? "sd:/QA%03u.TXT" :
+                       kind==Receipt::Library ? "sd:/LIB%03u.CSV" : "sd:/LIB%03u.ERR";
     for (unsigned i = 0; i < 1000; ++i) {
-        snprintf(path, capacity, "sd:/QA%03u.TXT", i);
+        snprintf(path, capacity, format, i);
         int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0666);
         if (fd < 0) {
             if (errno == EEXIST) continue;
@@ -233,19 +274,89 @@ static bool saveChecks(char *path, size_t capacity, const char *report, size_t b
     return false;
 }
 
-bool XuluDiskSaveIdle() {
+DiskSave CheckDiskSave() {
     if (nrioTool_check_cart_filesystem()!=NRIO_CART_FS_READY || !nrioTool_mount_report_cart())
-        return false;
-    bool idle=filemenu::saveIdle();
+        return DiskSave::MountError;
+    char owner[XULU_SAVE_PATH_BYTES];
+    DiskSave state=filemenu::journalState(owner);
+    // Keep the independent idle guard. A second successful read must never
+    // turn an inconclusive first read into permission to write firmware.
+    if (state==DiskSave::Idle && !filemenu::saveIdle()) state=DiskSave::ReadError;
+    if (nrio_bus_fault) state=DiskSave::ReadError;
     nrioTool_unmount_setup_cart();
-    return idle && nrio_slot1_allowed();
+    return nrio_slot1_allowed() ? state : DiskSave::ReadError;
+}
+
+static bool libraryCancelled;
+static bool libraryPoll() {
+    if (!nrio_slot1_allowed() || nrio_reads.failed || nrio_bus_fault) return false;
+    scanKeys();
+    libraryCancelled=(keysDown()&KEY_B)!=0;
+    return !libraryCancelled;
+}
+
+static void libraryReport() {
+    OperationPage(true,"Library report","Reading .nds headers...\nChecking save settings...\nNo file names or save data.","B Cancel",nullptr);
+    OperationPage(false,"Library report","Saving game IDs and revisions\nto a new SD report.\nNo changes to the N-Card.","B Cancel",nullptr);
+    auto *report=new(std::nothrow) library::Report;
+    if (!report) { fileResult("Not enough memory."); return; }
+    const auto previous=nrio_reads;
+    const bool oldECC=nrio_browser_ecc;
+    nrio_browser_ecc=true;
+    nrio_reads={};
+    libraryCancelled=false;
+    bool ok=false;
+    if (!nrio_slot1_allowed()) report->stop("Cart unavailable");
+    else if (nrioTool_check_cart_filesystem()!=NRIO_CART_FS_READY) report->stop("Check cart filesystem");
+    else if (!nrioTool_mount_report_cart()) report->stop("Mount read-only cart");
+    else {
+        ok=report->scan(libraryPoll);
+        if (nrio_bus_fault && !nrio_reads.failed) ok=report->stop("Cart bus fault");
+        nrioTool_unmount_setup_cart();
+    }
+    const auto stats=nrio_reads;
+    nrio_reads=previous;
+    nrio_browser_ecc=oldECC;
+    char path[24];
+    if (!nrio_slot1_allowed()) {
+        delete report;
+        return;
+    }
+    if (libraryCancelled) strcpy(pageText,"Cancelled with B.\nNo report saved.");
+    else if (!ok || stats.failed) {
+        const char *why=report->problem ? report->problem : "Scan stopped";
+        if (stats.failed && !strcmp(why,"Scan stopped")) why="N-Card read failed";
+        // The ERR file is deliberately not accepted as a complete CSV.
+        int n=snprintf(report->text+report->used,sizeof report->text-report->used,
+                       "# Incomplete: %s, errno=%d, games=%u, skipped=%u, sectors=%lu, retries=%lu, failed=%lu, unreadable=%u, recovered=%u, first_cluster=%lu\n",
+                       why,report->error,report->games,report->skipped,(unsigned long)stats.checked,
+                       (unsigned long)stats.retries,(unsigned long)stats.failed,
+                       report->unreadable,report->recovered,(unsigned long)report->firstCluster);
+        bool saved=n>0 && (size_t)n<sizeof report->text-report->used &&
+                   saveChecks(path,sizeof path,report->text,report->used+n,Receipt::Incomplete);
+        snprintf(pageText,sizeof pageText,"!Library scan incomplete\n%s\nError code\t%d\nRetail headers\t%u\nUnreadable files\t%u\n%s",
+                 why,report->error,report->games,report->unreadable,
+                 saved?path:"SD log not verified");
+    }
+    else if (!saveChecks(path,sizeof path,report->text,report->used,Receipt::Library))
+        strcpy(pageText,"!SD report not verified.");
+    else snprintf(pageText,sizeof pageText,"Report verified\n%s\nRetail headers\t%u\nOther .nds files\t%u\nRecovered reads\t%u",
+                  path,report->games,report->skipped,report->recovered);
+    OperationPage(true,"Library report",pageText,"No N-Card changes",nullptr);
+    char detail[144]="Return to check results.";
+    if (!libraryCancelled && !ok && report->firstLeaf[0])
+        snprintf(detail,sizeof detail,"#First read error\n%s\nCluster\t%lu\nNo N-Card changes.",
+                 report->firstLeaf,(unsigned long)report->firstCluster);
+    delete report;
+    fileResult(detail);
 }
 
 void RunCartChecks() {
-    SelectBotConsole();
-    consoleClear();
-    puts("Checking bundle...");
-    static char report[1024];
+    FileScreen screen("N-Card checks");
+    OperationPage(true,"Read-only diagnostics","Checking menu, saves and banks.\n"
+                  "The report is saved to the SD.","No changes to the N-Card",nullptr);
+    filemenu::showStep("Checking bundle...");
+    static char report[1536], owner[XULU_SAVE_PATH_BYTES], bankDetails[160];
     static XuluConfig config{};
     nrio_xulu_manifest m{};
     nrio_file_id installed{}, stock{};
@@ -257,7 +368,7 @@ void RunCartChecks() {
     nrio_browser_ecc = true;
     nrio_reads = {};
     if (nrioTool_check_cart_filesystem() == NRIO_CART_FS_READY && nrioTool_mount_report_cart()) {
-        puts("Checking menu and backups...");
+        filemenu::showStep("Checking menu and backups...");
         const char *menu = filemenu::menuStatus({m.menu_bytes, m.menu_crc}, installed);
         const char *automatic = !config.load() ? "unknown" :
             config.prefs.value[browser::AutoXMenu] ? "on" : "off";
@@ -266,42 +377,77 @@ void RunCartChecks() {
         if (!nrio_asset_info(NRIO_ASSET_XMENU, &stock.bytes, &stock.crc)) stock = {};
         const char *cartBak = backupState(filemenu::backup, stock);
         const char *sdBak = backupState(filemenu::sdBackup, stock);
-        const char *journal = filemenu::saveIdle() ? "idle" : "pending or unreadable";
+        const char *journal = filemenu::journalStatus(owner);
         filemenu::RestorePlan plan{};
         const char *reason = filemenu::reviewRestore(plan);
-        puts("Checking banks and ECC...");
-        const char *banks = nrio_slot1_allowed() ? nrio_check_banks() : "Cart removed.";
+        filemenu::showStep("Checking banks and ECC...");
+        bankDetails[0]=0;
+        const char *banks = nrio_slot1_allowed() ? nrio_check_banks(bankDetails,sizeof bankDetails) : "Cart removed.";
         nrioTool_unmount_setup_cart();
-        consoleClear();
-        int len = snprintf(report, sizeof report,
+        auto reads=nrio_reads;
+        nrio_reads=previous;
+        nrio_browser_ecc=oldECC;
+        if (!nrio_slot1_allowed()) return;
+        const char *restore=reason ? reason : plan.finishOnly ? "Ready to finish" :
+                            plan.resume ? "Ready to resume" : "Ready";
+        const char *version=bundle?filemenu::versionLabel({m.menu_bytes,m.menu_crc}):"-";
+        const char *installedVersion=filemenu::versionLabel(installed);
+        const char *comparison=bundle?menu:"Comparison unavailable";
+        int len = snprintf(report,sizeof report,
             "N-Card checks / read only\nBundle %s %08lX %s\nCart   %s %08lX\n%s\n"
             "Stock boot %s\nXulu boot  %s\nAuto XMenu %s\n"
-            "Cart backup %s\nSD backup   %s\nSave %s\nStock restore review\n%s\n%s\n"
+            "Cart backup %s\nSD backup   %s\nSave %s\n%s%s%sStock restore review\n%s\n%s\n%s\n"
             "Sectors %lu  corrected %lu\nECC bits %lu  retries %lu\nFailed reads %lu\n",
-            bundle ? filemenu::versionLabel({m.menu_bytes,m.menu_crc}) : "-",
-            (unsigned long)m.menu_crc, bundle ? "OK" : "FAILED", filemenu::versionLabel(installed),
-            (unsigned long)installed.crc, bundle ? menu : "Comparison unavailable",
-            stockBoot, xuluBoot, automatic, cartBak, sdBak, journal,
-            reason ? reason : plan.finishOnly ? "Ready to finish" : plan.resume ? "Ready to resume" : "Ready", banks,
-            (unsigned long)nrio_reads.checked, (unsigned long)nrio_reads.corrected,
-            (unsigned long)nrio_reads.code_bits, (unsigned long)nrio_reads.retries,
-            (unsigned long)nrio_reads.failed);
+            version,(unsigned long)m.menu_crc,bundle?"OK":"FAILED",installedVersion,
+            (unsigned long)installed.crc,comparison,stockBoot,xuluBoot,automatic,cartBak,sdBak,journal,
+            *owner?"Save file ":"",owner,*owner?"\n":"",restore,banks,bankDetails,
+            (unsigned long)reads.checked,(unsigned long)reads.corrected,(unsigned long)reads.code_bits,
+            (unsigned long)reads.retries,(unsigned long)reads.failed);
         char path[24];
-        puts(report);
-        puts(len > 0 && (size_t)len < sizeof report && saveChecks(path, sizeof path, report, len)
-             ? path : "SD report not verified.");
+        bool saved=len>0 && (size_t)len<sizeof report && saveChecks(path,sizeof path,report,len);
+        const char *receipt=saved?path:"SD report not verified";
+        const char *leaf=strrchr(owner,'/');
+        unsigned page=0;
+        while (nrio_slot1_allowed()) {
+            if (!page) {
+                snprintf(pageText,sizeof pageText,
+                         "%s\nBundle\t%s  %08lX\nCart\t%s  %08lX\nStock boot\t%s\n"
+                         "Xulu boot\t%s\nAuto XMenu\t%s",
+                         comparison,version,(unsigned long)m.menu_crc,installedVersion,
+                         (unsigned long)installed.crc,stockBoot,xuluBoot,automatic);
+                OperationPage(true,"Menu and startup    1 / 2",pageText,receipt,nullptr);
+                snprintf(pageText,sizeof pageText,
+                         "Cart backup\t%s\nSD backup\t%s\nSave journal\t%s\n%s%s%s#Stock restore\n%s",
+                         cartBak,sdBak,journal,*owner?"File\t":"",leaf?leaf+1:owner,*owner?"\n":"",restore);
+                OperationPage(false,"Saves and backups",pageText,"X Library    Left/Right    B Back",nullptr);
+            } else {
+                snprintf(pageText,sizeof pageText,"%s\n%s",banks,bankDetails);
+                OperationPage(true,"4 Mbit banks    2 / 2",pageText,receipt,nullptr);
+                snprintf(pageText,sizeof pageText,
+                         "Sectors checked\t%lu\nCorrected data\t%lu\nECC bits\t%lu\n"
+                         "Retries\t%lu\nFailed reads\t%lu\n%s",
+                         (unsigned long)reads.checked,(unsigned long)reads.corrected,
+                         (unsigned long)reads.code_bits,(unsigned long)reads.retries,
+                         (unsigned long)reads.failed,reads.failed?"!Read errors detected":"");
+                OperationPage(false,"Read statistics",pageText,"D-pad Left/Right    A/B Back",nullptr);
+            }
+            unsigned key;
+            do {
+                swiWaitForVBlank();
+                if (!nrio_slot1_allowed()) return;
+                scanKeys();
+                key=keysDown()&(KEY_A|KEY_B|KEY_LEFT|KEY_RIGHT|(page ? 0 : KEY_X));
+            } while (!key);
+            if (key&(KEY_A|KEY_B)) return;
+            if (key==KEY_X) libraryReport();
+            else page^=1;
+        }
     } else {
-        puts("Cannot mount N-Card.");
+        nrio_reads=previous;
+        nrio_browser_ecc=oldECC;
+        fileResult("Cannot mount N-Card.");
     }
-    nrio_reads = previous;
-    nrio_browser_ecc = oldECC;
-    puts("A or B Back");
-    do { swiWaitForVBlank(); scanKeys(); }
-    while (nrio_slot1_allowed() && !(keysDown() & (KEY_A | KEY_B)));
 }
-
-#include "file-browser/b7-review.h"
-#include <new>
 
 static bool b7Poll() {
     scanKeys();
@@ -321,9 +467,7 @@ static int b7Input() {
 }
 
 static bool inspectB7(b7review::Review &list,const b7review::Entry *selected) {
-    consoleClear();
-    puts(selected ? "Rechecking library..." : "Scanning B7 files (read only)");
-    puts("B  Stop");
+    OperationPage(false,"B7 review",selected?"Rechecking library...":"Scanning B7 files (read only)","B  Stop",nullptr);
     if (!nrio_slot1_allowed() || nrioTool_check_cart_filesystem()!=NRIO_CART_FS_READY)
         return false;
     bool writeCart=selected && selected->card();
@@ -339,7 +483,7 @@ static void reviewB7List() {
     auto *list=new(std::nothrow) Review;
     if (!list || !inspectB7(*list,nullptr)) {
         delete list;
-        puts("Scan stopped or incomplete.\nNo files changed.\nA/B Back");
+        OperationPage(false,"B7 review","Scan stopped or incomplete.\nNo files changed.","A or B Back",nullptr);
         b7Input();
         return;
     }
@@ -350,9 +494,14 @@ static void reviewB7List() {
     }
     unsigned index=0, offset=0;
     while (nrio_slot1_allowed()) {
-        consoleClear();
-        printf("B7 review   %u games\n%u stale  %u orphan repairs\n\n",list->games,candidates,orphans);
-        if (!list->count) { puts("No B7 files found.\nA/B Back"); b7Input(); break; }
+        snprintf(pageText,sizeof pageText,"Games\t%u\nStale caches\t%u\nOrphan repairs\t%u\n"
+                 "#Controls\nD-pad Up/Down   File\nD-pad Left/Right   Path",list->games,candidates,orphans);
+        OperationPage(true,"B7 library",pageText,"Review before renaming",nullptr);
+        if (!list->count) {
+            OperationPage(false,"B7 review","No B7 files found.","A or B Back",nullptr);
+            b7Input();
+            break;
+        }
         const Entry &e=list->entries[index];
         static const char *labels[]={
             "Repair beside game. Keep.",
@@ -364,31 +513,50 @@ static void reviewB7List() {
             "ROM size or cluster changed.",
             "Game missing from cart."
         };
-        printf("File %u/%u   %lu bytes\n",index+1,list->count,(unsigned long)e.bytes);
-        printf("%.120s\n",e.path+offset);
-        puts(labels[e.state]);
-        puts("\nD-pad Up/Down  File");
-        if (strlen(e.path)>120) puts("D-pad Left/Right  Path");
-        if (e.eligible()) puts("X  Review cache rename");
-        puts("B  Back");
+        // Wrap by whole UTF-8 glyphs and use pixel widths for paging.
+        unsigned pages=0, length=strlen(e.path);
+        const char *next=e.path;
+        char body[330]={};
+        do {
+            size_t used=0;
+            for (int line=0;line<4 && *next;++line) {
+                const char *begin=next;
+                int width=0;
+                while (*next) {
+                    const char *probe=next;
+                    int advance=ui::glyph(ui::next(probe))[0];
+                    if (width+advance>224 || probe-begin>80) break;
+                    next=probe;
+                    width+=advance;
+                }
+                if (pages==offset && used+size_t(next-begin)+2<=sizeof body) {
+                    memcpy(body+used,begin,next-begin);
+                    used+=next-begin;
+                    body[used++]='\n';
+                }
+            }
+            if (pages==offset) body[used]=0;
+            ++pages;
+        } while (unsigned(next-e.path)<length && pages<512);
+        snprintf(pageText,sizeof pageText,"File %u / %u\t%lu bytes\n#Path %u / %u\n%s%s",
+                 index+1,list->count,(unsigned long)e.bytes,offset+1,pages,body,labels[e.state]);
+        OperationPage(false,"B7 review",pageText,e.eligible()?"X Review rename    B Back":"B Back",nullptr);
         int key=b7Input();
         if (key&KEY_B) break;
         if (key&(KEY_UP|KEY_DOWN)) {
             index=(index+((key&KEY_UP)?list->count-1:1))%list->count;
             offset=0;
-        } else if ((key&KEY_RIGHT) && offset+120<strlen(e.path)) offset+=120;
-        else if ((key&KEY_LEFT) && offset) offset-=120;
+        } else if ((key&KEY_RIGHT) && offset+1<pages) ++offset;
+        else if ((key&KEY_LEFT) && offset) --offset;
         else if (key==KEY_X && e.eligible()) {
-            consoleClear();
-            puts("Park one stale cache?");
-            printf("%s  %s\n",e.card()?"Cart":"SD",strrchr(e.path,'/')+1);
-            puts("Rename .B74 to .B7K.\nNo space reclaimed.\nNext check may take longer.\n\nA  Confirm    B  Cancel");
+            snprintf(pageText,sizeof pageText,"!Park one stale cache?\n%s\t%s\nRename .B74 to .B7K.\n"
+                     "No space reclaimed.\nNext check may take longer.",e.card()?"Cart":"SD",strrchr(e.path,'/')+1);
+            OperationPage(false,"Cache rename",pageText,"A  Confirm","B  Cancel");
             if (b7Input()!=KEY_A) continue;
             auto *again=new(std::nothrow) Review;
             bool ok=again && inspectB7(*again,&e);
             delete again;
-            puts(ok?"Cache parked and verified.":"Stopped. Check .B74 and .B7K.");
-            puts("A/B Back");
+            OperationPage(false,"Cache rename",ok?"Cache parked and verified.":"Stopped. Check .B74 and .B7K.","A or B Back",nullptr);
             b7Input();
             break;
         }
@@ -397,7 +565,7 @@ static void reviewB7List() {
 }
 
 void ReviewB7() {
-    SelectBotConsole();
+    FileScreen screen("B7 review");
     auto previous=nrio_reads;
     bool old=nrio_browser_ecc;
     nrio_browser_ecc=true;

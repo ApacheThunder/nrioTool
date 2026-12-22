@@ -17,14 +17,54 @@ six padded allocations. On matching installations it stops after checking
 the live image. Otherwise it checks the candidate and simulates the block plan.
 A review creates no backup and makes no changes to NAND.
 
-The manager accepts the pinned v0.4 release, SHA-256 prefix `6a9f7d797d57`.
+The manager targets XuluDisk v0.5, SHA-256 prefix `702f59554020`.
+Use the matching nrioTool build and `nrioFiles/XuluDisk.nds` together.
+The previous v0.4.1 build `5b38b2cee6d2` and v0.4 build `e935e9752c88` are supported upgrade sources.
+An older manager can still report that v0.4 is already installed because
+it compares against its own target before reading the SD candidate.
 It requires a recognized safe-mode route, the supported six-allocation
 map and a known complete image of Autoboot Compact, stock 1.45 or a
 supported XuluDisk build. Other builds stop. A self-built file may differ.
 
 The separate **Install / update XuluDisk** action checks the save journal,
 backs up affected erase blocks under a new `region-NNN` directory and
-requests confirmation. Keep the main and spare block backups, block 0
+requests confirmation. After confirmation it reopens the SD candidate,
+checks its length and verifies all six allocations before the first erase.
+Each block is checked again as it is written. Leave the storage inserted
+and power connected until verification finishes. A failure after the
+first erase can still leave a partially written image.
+
+### If the manager stops for a save
+
+**Finish the pending save** means the cart has a recognized save record.
+
+1. Press **A — Boot cart menu** to open the N-Card's XMenu or XuluMenu.
+   **B** returns without launching. If the shortcut is unavailable or
+   the ROM map check fails, back out and start the N-Card normally.
+2. Wait for the save to finish and the game list to appear. Do not start
+   another game. If the menu reports a save error, stop and keep your
+   backups.
+3. After a successful save, reboot and reopen nrioTool from SD. Return to
+   **Utility Menu → XuluDisk Manager** and select **Install / update
+   XuluDisk** or the stock return action you originally chose. The
+   manager checks the save again. Booting the cart never schedules an
+   automatic installation.
+
+**Save check stopped** means the cart could not be mounted or the record
+was unreadable, incomplete or unrecognized. Run **Utility Menu → Check
+Cart** and inspect the save status under **Diagnostics → Run checks
+(read only)**. Keep the journal intact and avoid formatting. Retry the
+firmware operation only after the journal shows **Idle**.
+
+### Final verification
+
+A managed install or return from XuluDisk to stock checks the boot routes
+and rereads the full firmware before reporting success. If the final check
+fails, keep the entire session directory, including `blocks.bin` and
+`SESSION.TXT`. Use **Check Cart** before considering further writes.
+A complete count of individual blocks alone does not verify the boot route.
+
+Keep the main and spare block backups, block 0
 and a separate copy of cart files. A failed write can prevent booting.
 **Return to stock uDisk 1.45** installs stock firmware. It does not restore
 a previous custom build. Both operations still need physical validation.
@@ -57,6 +97,18 @@ booting the cart again.
    opens, compare the first file for your firmware with `xmenu.dat` and
    check Auto XMenu on replacement firmware. Leave working uDisk in place.
 
+### If a backup check fails during a menu update
+
+- **Stock backup changed** means the installer stopped before replacing
+  the root file. Keep the current menu and the staged `XULU.NEW`.
+- **Cart XMENU.BAK recheck failed** or **SD XMENU.BAK recheck failed**
+  means the new menu passed its own readback but a backup failed its
+  final check. Keep the other backup and `cart:/XULU.OLD`. The old menu
+  can be another XuluMenu release, so do not substitute it for a stock backup.
+- Use **Diagnostics → Run checks (read only)** to compare the installed
+  menu and inspect both backups. Repeating an installation with the same
+  menu leaves the rollback file in place. It cannot repair missing backups.
+
 ## Restore stock XMenu
 
 Use **Utility Menu → XuluMenu → Restore stock XMenu** to return the N-Card's
@@ -85,6 +137,10 @@ If interrupted, keep the SD rollback and the cart's `STOCK.NEW`,
 `STOCK.TMP`, `XULU.RBK` and `xmenu.dat` if present. Reopen the restore
 action from SD. It can resume a missing root menu when both staged files
 and the SD rollback verify.
+
+While `XULU.RBK` is present the file installer blocks a new installation.
+Use the restore review to inspect the unfinished operation. Keep both
+backup copies and avoid manually deleting the rollback file.
 
 If stock XMenu already replaced the root menu but the last check was
 interrupted, the review offers **A Finish**. This checks the installed
@@ -138,7 +194,7 @@ a first step if only menu files are missing. It restores the bundled
 still needs physical-cart verification.
 
 **Experimental rollback.** The nrioTool stock installer can recognize
-XuluDisk v0.4 (`6a9f7d797d57` and `1fbff4c00e8f`) and two v0.3 builds (`755b432b2978` and
+XuluDisk v0.5 (`702f59554020`), v0.4.1 (`5b38b2cee6d2`), v0.4 (`e935e9752c88`, `6a9f7d797d57` and `1fbff4c00e8f`) and two v0.3 builds (`755b432b2978` and
 `8d9c0fa251fc`) by their fingerprints on a standard secondary map. The
 identifiers shown here are SHA-256 prefixes. **Install stock uDisk 1.45** requires separate
 backup storage, a recognized safe-mode route and a match for all six

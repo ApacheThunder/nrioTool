@@ -2,13 +2,14 @@
 # Local files only. Supply nrioTool.nds for the full restore and fault matrix.
 # Set NRIO_TEST_DSI=1 to exercise the DSi safe-mode requirement.
 set -eu
-if [ "$#" != 2 ] && [ "$#" != 3 ]; then
-    echo "Usage: $0 safe-replacement.nds XuluDisk.nds [nrioTool.nds]" >&2
+if [ "$#" -lt 2 ] || [ "$#" -gt 4 ]; then
+    echo "Usage: $0 safe-replacement.nds XuluDisk.nds [nrioTool.nds [previous-XuluDisk.nds]]" >&2
     exit 2
 fi
 safe=$(realpath "$1")
 disk=$(realpath "$2")
-if [ "$#" = 3 ]; then bundle=$(realpath "$3"); fi
+if [ "$#" -ge 3 ]; then bundle=$(realpath "$3"); fi
+if [ "$#" = 4 ]; then prior=$(realpath "$4"); fi
 mode=
 case "${NRIO_TEST_DSI:-0}" in
     0) ;;
@@ -25,9 +26,11 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
     arm9/source/diagnostics/fireline-layout.c arm9/source/udisk/updater.c \
     arm9/source/udisk/menu/udisk-upgrade-check.c arm9/source/dump-cart/srl-dump.c \
     arm9/source/recovery_nand/restore.c -Wl,--gc-sections -o "$tmp/check"
+report_tests="$PWD/tests/region-report.py"
+report_tool="$PWD/tools/region_report.py"
 cd "$tmp"
 
-if [ "$#" = 3 ]; then
+if [ "$#" -ge 3 ]; then
     python3 - "$bundle" <<'PYTHON'
 from pathlib import Path
 import struct, sys, zlib
@@ -46,6 +49,24 @@ PYTHON
     test "$(grep -cF 'Cannot read uDisk layout.' replay/ADVANCED.TXT)" -eq 2
     test "$(grep -cF 'Source firmware changed.' replay/ADVANCED.TXT)" -eq 8
     if [ "${NRIO_TEST_MANAGER:-0}" = 1 ]; then
+        if [ "$#" = 4 ]; then
+            mkdir upgrade
+            (cd upgrade && ../check --disk-manager "$safe" "$disk" ../stock.bin "$prior" >upgrade.log)
+            test "$(grep -Ec 'Wrong XuluDisk build[.]|Need a compact ROM whose file' upgrade/upgrade.log)" -eq 2
+            test "$(grep -cF 'Review passed.' upgrade/upgrade.log)" -eq 2
+            test "$(grep -cF 'Already installed. Verified.' upgrade/upgrade.log)" -eq 2
+            grep '^PASS' upgrade/upgrade.log
+            for session in upgrade/manager/region-000 upgrade/manager/region-001; do
+                python3 -B "$report_tool" "$session" --previous-udisk "$prior" >"$session/review.txt"
+                grep -qF 'Session reports final verification passed.' "$session/review.txt"
+                grep -qF 'Previous firmware matched' "$session/review.txt"
+                if python3 -B "$report_tool" "$session" --previous-udisk "$disk" > /dev/null 2>&1; then
+                    echo "Accepted target as previous firmware" >&2
+                    exit 1
+                fi
+            done
+            echo 'PASS previous release and map verified on both geometries, wrong image rejected'
+        fi
         ./check --disk-manager "$safe" "$disk" stock.bin >manager.log
         test "$(grep -cF 'Safe mode kept. No writes.' manager.log)" -eq 2
         test "$(grep -cF 'Already installed. Verified.' manager.log)" -eq 2
@@ -54,7 +75,9 @@ PYTHON
             if ($1 == "4/4" && $2 == "Boot") four++
             if ($1 == "7/7" && $2 == "Boot") seven++
         } END { if (!four || !seven) exit 1 }' manager.log
-        tail -1 manager.log
+        test "$(grep -cF 'XuluDisk file changed or' manager.log)" -eq 22
+        python3 -B "$report_tests" manager.log
+        grep '^PASS' manager.log
     fi
     ./check --stock-repair "$safe" stock.bin
     test "$(grep -cF 'Block backup did not verify.' stock/ADVANCED.TXT)" -eq 2

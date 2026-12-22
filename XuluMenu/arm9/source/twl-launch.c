@@ -286,7 +286,7 @@ static bool read_twl_stage(const char *path, struct xulu_twl_staging *stage,
 }
 
 // Stage the DS pair while the menu owns the filesystem. Never load the
-// optional DSi segments or set up retail saves on this path.
+// optional DSi segments on this path.
 void xulu_launch_twl_homebrew(const char *path)
 {
     XULU_STEP("Loading homebrew...");
@@ -333,6 +333,12 @@ void xulu_launch_twl_homebrew(const char *path)
     }
     for (unsigned i = 0; i < 2; ++i)
         stage->hashes[i] = xulu_twl_checksum((const u8 *)images[i].staging, images[i].length);
+#ifndef XULU_BRIDGE
+    save_writes_enabled = true;
+    const bool ready = xulu_homebrew_save((const char *)stage->raw_sample, stage->size);
+    save_writes_enabled = false;
+    if (!ready) return;
+#endif
     stage->magic = XULU_DS_HOMEBREW_MAGIC;
     // runNativeTwlRetail flushes the entire cache before releasing ARM7.
     XULU_STEP("Starting homebrew...");

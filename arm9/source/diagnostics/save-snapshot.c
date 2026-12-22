@@ -1,3 +1,5 @@
+#include <dirent.h>
+#include <strings.h>
 #include "save-snapshot.h"
 #include "file-browser/save-export.h"
 #include <errno.h>
@@ -289,4 +291,57 @@ bool nrio_save_candidate(const struct save_review *r, const uint8_t *data, char 
         return true;
     }
     return false;
+}
+
+// The reference is never uploaded to the cart. Keep two verified copies so
+// damage to the SD baseline is not reported as a change in battery-backed RAM.
+static enum retention_result retention(bool capture, char folder[48], uint8_t *window)
+{
+    uint8_t *second = window + BANK_BYTES;
+    if (!nrio_read_save_window(window) || !nrio_read_save_window(second))
+        return RETAIN_ERROR;
+    if (memcmp(window, second, BANK_BYTES)) return RETAIN_UNSTABLE;
+    if (capture && uniform(window, BANK_BYTES, *window)) return RETAIN_UNIFORM;
+
+    DIR *dir = opendir("sd:/");
+    if (!dir) return RETAIN_ERROR;
+    int last = -1;
+    errno = 0;
+    struct dirent *entry;
+    while ((entry = readdir(dir))) {
+        const char *s = entry->d_name;
+        if (strlen(s) == 7 && !strncasecmp(s, "BATT", 4) && strspn(s + 4, "0123456789") == 3) {
+            int id = atoi(s + 4);
+            if (id > last) last = id;
+        }
+    }
+    int failed = errno;
+    if (closedir(dir) || failed) return RETAIN_ERROR;
+    if (capture) ++last;
+    if (last < 0 || last > 999) return RETAIN_ERROR;
+    snprintf(folder, 48, "sd:/BATT%03d", last);
+    if (capture) {
+        if (mkdir(folder, 0777) || !save_sd(folder, "RAM0.BIN", window, BANK_BYTES) ||
+            !save_sd(folder, "RAM1.BIN", second, BANK_BYTES)) return RETAIN_ERROR;
+        return RETAIN_CAPTURED;
+    }
+    char path[64];
+    snprintf(path, sizeof path, "%s/RAM0.BIN", folder);
+    FILE *f = fopen(path, "rb");
+    if (!f) return RETAIN_ERROR;
+    bool ok = fread(second, 1, BANK_BYTES, f) == BANK_BYTES && fgetc(f) == EOF && !ferror(f);
+    if (fclose(f) || !ok || uniform(second, BANK_BYTES, *second)) return RETAIN_ERROR;
+    snprintf(path, sizeof path, "%s/RAM1.BIN", folder);
+    if (!verify_sd(path, second, BANK_BYTES)) return RETAIN_ERROR;
+    return memcmp(window, second, BANK_BYTES) ? RETAIN_CHANGED : RETAIN_SAME;
+}
+
+enum retention_result nrio_retention(bool capture, char folder[48])
+{
+    folder[0] = 0;
+    uint8_t *window = malloc(2 * BANK_BYTES);
+    if (!window) return RETAIN_ERROR;
+    enum retention_result result = retention(capture, folder, window);
+    free(window);
+    return result;
 }

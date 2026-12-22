@@ -8,6 +8,8 @@ using std::string;
 static string original,menu;
 static nrio_file_id id;
 static int fault;
+static const char *damageAfterSwap;
+static bool published;
 static bool readOnly, denyBackupRead;
 extern "C" FILE *__real_fopen(const char *,const char *);
 extern "C" FILE *__wrap_fopen(const char *path,const char *mode) {
@@ -28,12 +30,28 @@ extern "C" int __wrap_unlink(const char *path) {
 extern "C" int __real_rename(const char *,const char *);
 extern "C" int __wrap_rename(const char *from,const char *to) {
     assert(!readOnly);
+    if (fault==7 && !strcmp(to,staged)) {
+        // SD interrupted while the replacement file was being staged.
+        int rc=__real_rename(from,to);
+        assert(!rc && !truncate(sdBackup,1024));
+        return rc;
+    }
     if (!strcmp(from,staged) && !strcmp(to,live)) {
+        if (fault==8) assert(!truncate(sdBackup,1024));
+        if (fault==9) assert(!__real_unlink(sdBackup));
+        if (fault==10) assert(!truncate(backup,1024));
         if (fault==1) {errno=EIO;return -1;}
         if (fault==3) denyBackupRead=true;
         if (fault==2) assert(!truncate(staged,1024));
     }
+    if (damageAfterSwap && !strcmp(from,live) && !strcmp(to,restoreOld)) {
+        int rc=__real_rename(from,to);
+        assert(!rc && !truncate(damageAfterSwap,1024));
+        damageAfterSwap=nullptr;
+        return rc;
+    }
     if (!strcmp(from,restoreNew) && !strcmp(to,live)) {
+        published=true;
         if (fault==4 || fault==6) { errno=EIO; return -1; }
         if (fault==5) assert(!truncate(restoreNew,1024));
     }
@@ -88,21 +106,56 @@ int main(int argc,char **argv) {
             id={menu.size(),uint32_t(crc32(0,(const Bytef*)menu.data(),menu.size()))};
         }
         const char *session="cart:/DSYSTEM/LASTSAVE.SDB";
+        const char *database="cart:/DSYSTEM/SAVETYPE.SDB";
+        // Preserve a fallback override, duplicate entries and both bank addresses.
+        const uint32_t records[] = {0x45483241,2,0x50334f41,1,0x50334f41,2,
+                                    0xfeefab01,0x400000,0xfeefab02,0x440000};
+        const string selectors(reinterpret_cast<const char *>(records),sizeof records);
         const char *ds="cart:/White.SAV", *dsi="cart:/White.dsi.SAV";
         RestorePlan plan{};
         plan.menuId=id;
         plan.from=backup;
         assert(nrio_asset_info(NRIO_ASSET_XMENU,&plan.stockId.bytes,&plan.stockId.crc));
         snprintf(plan.rollback,sizeof(plan.rollback),"sd:/nrioFiles/%08lX.XUL",(unsigned long)id.crc);
+        if (phase=="late-sd" || phase=="review-late-sd") {
+            if (phase=="late-sd") {
+                // Only in the disposable image, seed a real earlier build.
+                put(live,earlier);
+                put(source,menu);
+                fault=8;
+                run("SD XMENU.BAK recheck failed.\nKeep cart backup and XULU.OLD.");
+            } else {
+                readOnly=true;
+                run("Menu installed. XULU.OLD kept.\nCheck both stock backups.");
+            }
+            assert(readFile(live)==menu && readFile(previous)==earlier);
+            assert(readFile(backup)==original && readFile(sdBackup)==original.substr(0,1024));
+            assert(readFile(ds)==string(524288,'D') && readFile(dsi)==string(524288,'I'));
+            assert(readFile(database)==selectors && readFile(session)==string(512,0));
+            return 0;
+        }
         if (first) {
-            if (phase=="stock") put(live,original);
+            if (phase=="stock") {
+                assert(!mkdir("cart:/DSYSTEM",0777));
+                put(database,selectors);
+                put(live,original);
+            }
             put(source,menu);
             run("XuluMenu installed and verified.");
+            if (phase=="first") put(database,selectors);
             put(ds,string(524288,'D'));
             put(dsi,string(524288,'I'));
             put(session,string(512,0));
         } else if (phase=="upgrade") {
             assert(readFile(live)==earlier);
+            nrio_file_id current{};
+            readOnly=true;
+            const char *status=menuStatus(id,current);
+            if (lookupBuild(id) && lookupBuild(current)) {
+                assert(!strcmp(status,"Update available"));
+                assert(!strcmp(updateStatus(current,id),"Cart newer than bundle"));
+            } else assert(!strcmp(status,"Different build, order unknown"));
+            readOnly=false;
             put(source,menu);
             run("XuluMenu updated and verified.");
         } else if (phase=="repeat" || phase=="repeat-old" || phase=="repeat-final") {
@@ -123,6 +176,7 @@ int main(int argc,char **argv) {
             assert(!restoreStock(plan));
         } else if (phase=="review-finish") {
             readOnly=true;
+            run("Check interrupted stock restore.");
             assert(!reviewRestore(plan) && plan.finishOnly && !plan.resume);
             assert(!restoreStock(plan));
         } else if (phase=="finish") {
@@ -151,6 +205,7 @@ int main(int argc,char **argv) {
         assert(readFile(backup)==original && readFile(sdBackup)==original);
         assert(readFile(ds)==string(524288,'D') && readFile(dsi)==string(524288,'I'));
         assert(readFile(session)==string(512,0));
+        assert(readFile(database)==selectors);
         assert(!present(previous) && !present(staged));
         return 0;
     }
@@ -239,6 +294,29 @@ int main(int argc,char **argv) {
     run("XuluMenu updated and verified.");
     assert(readFile(backup)==original && readFile(sdBackup)==original);
     repeat();
+    fresh("late-first");fault=9;
+    run("SD backup check failed.\nKeep the cart backup.");
+    assert(!present(previous) && readFile(backup)==original && readFile(live)==menu);
+    fresh("late-sd-stage");put(live,prior);put(backup,original);fault=7;
+    run("Stock backup changed.\nMenu not replaced.");
+    assert(readFile(live)==prior && readFile(staged)==menu && !present(previous));
+    for (int failure:{8,9,10}) {
+        fresh(("late-backup-"+std::to_string(failure)).c_str());
+        put(live,prior);put(backup,original);
+        put(testBoot,menu);put(XuluConfig::live,"AutoXMenu=0\n");
+        fault=failure;
+        run(failure==10 ? "Cart XMENU.BAK recheck failed.\nKeep SD backup and XULU.OLD." :
+                          "SD XMENU.BAK recheck failed.\nKeep cart backup and XULU.OLD.");
+        assert(readFile(previous)==prior && readFile(live)==menu);
+        assert(readFile(failure==10?sdBackup:backup)==original);
+        assert(readFile(testBoot)==menu && !present(parked));
+        assert(readFile(XuluConfig::live)=="AutoXMenu=0\n");
+        readOnly=true;
+        run("Menu installed. XULU.OLD kept.\nCheck both stock backups.");
+        readOnly=false;
+        assert(readFile(previous)==prior);
+    }
+    puts("PASS late cart/SD backup faults preserve previous menu, overrides and settings");
     fresh("postcheck");put(live,prior);put(backup,original);fault=3;
     run("Cart XMENU.BAK recheck failed.\nKeep SD backup and XULU.OLD.");
     denyBackupRead=false;
@@ -305,6 +383,18 @@ int main(int argc,char **argv) {
     assert(restoreStock(plan) && readFile(live)==prior && !present(plan.rollback));
     puts("PASS absent, conflicting or corrupt backups, pending owner, collision and changed menu");
 
+    for (bool rollback:{false,true}) {
+        seed(rollback?"restore-late-rollback":"restore-late-stage");
+        review();
+        damageAfterSwap=rollback?plan.rollback:restoreNew;
+        published=false;
+        assert(!strcmp(restoreStock(plan),"Restore failed.\nXuluMenu reinstated."));
+        assert(!damageAfterSwap && !published);
+        assert(readFile(live)==menu && !present(restoreOld));
+        assert(readFile(backup)==original && readFile(sdBackup)==original);
+        assert(readFile(rollback?plan.rollback:restoreNew).size()==1024);
+    }
+    puts("PASS late rollback and staged-file damage block publication");
     seed("restore-rename");review();fault=4;
     assert(!strcmp(restoreStock(plan),"Restore failed.\nXuluMenu reinstated."));
     assert(readFile(live)==menu && readFile(restoreNew)==original);
@@ -323,6 +413,11 @@ int main(int argc,char **argv) {
     denyBackupRead=false;
     review();
     assert(plan.finishOnly && !plan.resume);
+    // A second install must not strand the cart rollback while the
+    // published stock file still needs its post-remount check.
+    run("Check interrupted stock restore.");
+    assert(readFile(live)==original && readFile(restoreOld)==menu);
+    assert(readFile(plan.rollback)==menu && !present(staged) && !present(previous));
     put(plan.rollback,"changed");
     assert(restoreStock(plan) && readFile(restoreOld)==menu);
     put(plan.rollback,menu);

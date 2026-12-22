@@ -19,7 +19,7 @@ bool nrioTool_full_format(const char *backup_root);
 bool nrioTool_test_32k_format(const char *backup_root);
 enum { NRIO_UDISK_MAP_START = 0x200000, NRIO_UDISK_MAP_SIZE = 0x100000 };
 
-const char *nrioTool_prepare_xmenu_via_udisk(uint32_t *cluster);
+const char *nrioTool_prepare_xmenu_via_udisk(uint32_t *cluster, uint32_t *staged);
 void nrioTool_compare_xmenu_map(void);
 void nrioTool_udisk_setup(enum nrio_udisk_setup_action action, const char *backup_root);
 enum nrio_cart_filesystem {
@@ -39,7 +39,8 @@ void nrioTool_unmount_setup_cart(void);
 }
 #endif
 
-bool nrio_udisk_confirm(void);
+bool nrio_wait_write_keys(void);
+bool nrio_udisk_confirm(const char *title, const char *warning, const char *action);
 void nrio_udisk_wait_back(void);
 
 #endif

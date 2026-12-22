@@ -51,14 +51,14 @@ symbols = {fields[2]: int(fields[0], 16)
            if len(fields := row.split()) == 3}
 
 
-def replay(image, valid):
+def replay(image, valid, tag=0):
     cpu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     for base, size in [(0x02000000, 0x1000000), (0x037f8000, 0x18000),
                        (0x03fff000, 0x1000), (0x04000000, 0x10000), (0x06020000, 0x20000)]:
         cpu.mem_map(base, size)
     cpu.mem_write(0x06020000, loader)
     cpu.mem_write(symbols["tmpData"], pack("<I", 0x02ffc000))
-    cpu.mem_write(0x02ffc000, pack("<IHHII", 0, 255, 1, 0, len(image)))
+    cpu.mem_write(0x02ffc000, pack("<IHHII", 0, 255, 1, tag, len(image)))
     cpu.mem_write(0x02600000, image)
     config = pack("<I", 0x93fffb00)
     cpu.mem_write(0x04004008, config)
@@ -92,7 +92,15 @@ def replay(image, valid):
 replay(files["xulumenu.dsi"], True)
 replay(files["xmenu.dat"], False)
 replay(files["xulumenu.dsi"][:-512], False)
-print("DSi handoff copied all four sections and rejected file-menu and truncated images.")
+cart_tag = int.from_bytes(b'XUFM', 'little')
+replay(files['xmenu.dat'], True, cart_tag)
+replay(files['xulumenu.dsi'], False, cart_tag)
+replay(files['xmenu.dat'][:-512], False, cart_tag)
+replay(files['xmenu.dat'], False, 1)
+import sys
+for fixture in sys.argv[1:]:
+    replay(Path(fixture).read_bytes(), True, cart_tag)
+print("PASS separate ARM7 RAM handoffs for bundled and cart menus, bad tags and truncation")
 
 # Retired action numbers must return without reaching any hardware,
 # including the dispatcher's default safe-mode installation path.

@@ -78,16 +78,18 @@ static void draw_editor(const char *title, const char *name, unsigned len, unsig
     WorkspaceButton(202, 18, 46, 18, "Save", true);
     WorkspaceRect(8, 37, 240, 19, WORK_INPUT);
     WorkspaceRect(8, 55, 240, 1, WORK_EDGE);
-    WorkspaceAt(8, 40);
-    putchar(offset ? '<' : ' ');
+    char cells[31];
+    memset(cells,' ',30);
+    cells[30]=0;
+    if (offset) cells[0]='<';
     unsigned i = offset, cell = 0;
-    while (i < len && cell++ < VIEW) {
+    while (i < len && cell < VIEW) {
         unsigned char c = name[i];
-        putchar(c >= 32 && c < 127 ? c : '?');
+        cells[++cell]=c >= 32 && c < 127 ? c : '?';
         i = next_char(name, i, len);
     }
-    if (i < len) { WorkspaceAt(240, 40); putchar('>'); }
-    WorkspaceRect(16 + 8 * columns_between(name, offset, cursor), 50, 6, 2, WORK_ACCENT);
+    if (i < len) cells[29]='>';
+    WorkspaceInput(cells,1+columns_between(name, offset, cursor));
     for (unsigned r = 0; r < KEY_ROWS; ++r) {
         for (unsigned c = 0; c < key_count(r, symbol); ++c) {
             struct key key = key_at(r, c, symbol, upper);

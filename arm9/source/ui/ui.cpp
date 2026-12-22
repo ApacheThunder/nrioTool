@@ -4,7 +4,8 @@
 #include <string.h>
 
 #include "ui.h"
-#include "browser-art.h"
+#include "operation-view.h"
+#include "report-view.h"
 #include "font.h"
 
 #include "topScreen.h"
@@ -18,13 +19,76 @@ static unsigned queuedPalette = 15;
 static int bg;
 static int bgSub;
 static bool workspaceActive, pickerPalette;
-static u8 menuShadow[256];
-static bool menuShadowReady;
 static bool topDebug;
 static volatile bool topOverlayActive;
 static bool topOverlayPreviousDebug;
 static u16 topOverlayMap[32 * 32];
 static int topOverlayX, topOverlayY;
+
+// libnds still handles escapes, cursor positions and scrolling. Its tile
+// maps are backed by RAM so raw text never appears over a themed panel.
+// Present only changed pages on the main thread, never in the VBlank IRQ.
+struct TextSurface {
+    u16 map[32*32], shown[32*32];
+    bool visible;
+    void reset() {
+        visible=false;
+        memcpy(shown,map,sizeof map);
+    }
+};
+static TextSurface upperText,lowerText;
+static bool textReady;
+static volatile unsigned menuFrames;
+static void RestoreBottomArt();
+
+static void PresentText(TextSurface &surface, PrintConsole &console, bool top) {
+    if (!memcmp(surface.shown,surface.map,sizeof surface.map)) return;
+    // The progress interrupt can update the RAM map during a transfer.
+    int irq=enterCriticalSection();
+    memcpy(surface.shown,surface.map,sizeof surface.map);
+    leaveCriticalSection(irq);
+    static reportView::Line lines[24];
+    unsigned count=reportView::collect(surface.shown+console.windowY*32+console.windowX,
+        console.windowWidth,console.windowHeight,console.fontCharOffset,top?15:queuedPalette,lines);
+    if (!count) {
+        if (surface.visible) {
+            if (top) LoadTopScreen(topDebug);
+            else RestoreBottomArt();
+        }
+        surface.visible=false;
+        return;
+    }
+    static u8 frame[256*192] __attribute__((aligned(32)));
+    browserArt::Canvas canvas{frame,reinterpret_cast<const u8 *>(botConsoleBitmap)};
+    reportView::render(canvas,lines,count);
+    DC_FlushRange(frame,sizeof frame);
+    browserArt::colors(top?BG_PALETTE:BG_PALETTE_SUB,botConsolePal);
+    dmaCopy(frame,bgGetGfxPtr(top?bg:bgSub),sizeof frame);
+    surface.visible=true;
+    if (!top) {
+        workspaceActive=true;
+        pickerPalette=true;
+    }
+}
+
+static void PresentReports() {
+    if (!textReady) return;
+    PresentText(upperText,tpConsole,true);
+    PresentText(lowerText,btConsole,false);
+}
+
+extern "C" void nrioUiWait(void) {
+    PresentReports();
+    swiWaitForVBlank();
+}
+extern "C" void nrioUiScan(void) {
+    static unsigned last;
+    if (last!=menuFrames) {
+        last=menuFrames;
+        PresentReports();
+    }
+    scanKeys();
+}
 
 bool TopSelected = false;
 
@@ -36,6 +100,7 @@ void BottomConsoleQueuedColor(bool enabled) {
 }
 
 static void RestoreBottomArt() {
+    lowerText.reset();
 	dmaCopy(botConsoleBitmap, bgGetGfxPtr(bgSub), botConsoleBitmapLen);
 	dmaCopy(botConsolePal, BG_PALETTE_SUB, botConsolePalLen);
 	BG_PALETTE_SUB[255] = RGB15(31,31,31);
@@ -56,6 +121,7 @@ static void BeginPanel(bool menu) {
 	SelectBotConsole();
 	consoleClear();
 	BottomConsoleQueuedColor(false);
+	lowerText.reset();
 	if (!workspaceActive || menu!=pickerPalette) {
 		workspaceActive=true;
 		pickerPalette=menu;
@@ -84,10 +150,11 @@ void DrawPicker(const char *title, const char *const *names, unsigned count,
 
 static void PublishBrowser(bool top, bool wait) {
 	DC_FlushRange(pixels,sizeof pixels);
-	if (wait) swiWaitForVBlank();
+	if (wait) nrioUiWait();
 	if (top) {
 		SelectTopConsole();
 		consoleClear();
+		upperText.reset();
 		browserArt::colors(BG_PALETTE,botConsolePal);
 		dmaCopy(pixels,bgGetGfxPtr(bg),sizeof pixels);
 		SelectBotConsole();
@@ -96,6 +163,13 @@ static void PublishBrowser(bool top, bool wait) {
 		browserArt::colors(BG_PALETTE_SUB,botConsolePal);
 		dmaCopy(pixels,bgGetGfxPtr(bgSub),sizeof pixels);
 	}
+}
+
+void OperationPage(bool upper, const char *title, const char *body,
+                   const char *prompt, const char *cancel) {
+	browserArt::Canvas canvas{pixels,reinterpret_cast<const u8 *>(botConsoleBitmap)};
+	operation::render(canvas,title,body,prompt,cancel);
+	PublishBrowser(upper,true);
 }
 
 void DrawBrowser(const BrowserView *view, const BrowserActions *actions) {
@@ -168,53 +242,18 @@ void WorkspaceButton(unsigned x, unsigned y, unsigned w, unsigned h, const char 
 	DrawLabel(x+2,y+(h-ui::lineHeight)/2,w-4,label,focused?WORK_FOCUS:WORK_KEY,false,-1,ui::Center);
 }
 
-void MenuCanvasBegin() {
-	if (workspaceActive) WorkspaceEnd();
-	SelectBotConsole();
-	consoleClear();
-	BottomConsoleQueuedColor(false);
-	dmaCopy(botConsoleBitmap, bgGetGfxPtr(bgSub), botConsoleBitmapLen);
-
-	if (menuShadowReady) return;
-	menuShadowReady = true;
-	// Reuse the backdrop's existing colors so pixels outside menu panels
-	// stay untouched. Ignore unused entries and preserve the art's blue tint.
-	const u16 *palette = botConsolePal;
-	const u8 *art = reinterpret_cast<const u8 *>(botConsoleBitmap);
-	bool used[256] = {};
-	for (unsigned i = 0; i < botConsoleBitmapLen; ++i) used[art[i]] = true;
-	for (unsigned src = 0; src < 256; ++src) {
-		const u16 color = palette[src];
-		const int r = (color & 31) * 2 / 3;
-		const int g = ((color >> 5) & 31) * 2 / 3;
-		const int b = ((color >> 10) & 31) * 3 / 4;
-		int best = 3 * 32 * 32;
-		menuShadow[src] = src;
-		for (unsigned dst = 1; dst < botConsolePalLen / 2 && dst < 255; ++dst) {
-			if (!used[dst] || !(palette[dst] & 0x7fff)) continue;
-			if (queuedPalette != 15 && dst == queuedPalette * 16 + 15) continue;
-			const int dr = (palette[dst] & 31) - r;
-			const int dg = ((palette[dst] >> 5) & 31) - g;
-			const int db = ((palette[dst] >> 10) & 31) - b;
-			const int distance = dr * dr + dg * dg + db * db;
-			if (distance < best) { best = distance; menuShadow[src] = dst; }
-		}
-	}
-}
-
-void MenuCanvasEnd() {
-	consoleClear();
-	dmaCopy(botConsoleBitmap, bgGetGfxPtr(bgSub), botConsoleBitmapLen);
-}
-
-void MenuCanvasShade(unsigned x, unsigned y, unsigned w, unsigned h) {
-	volatile u16 *pixels = bgGetGfxPtr(bgSub);
-	const u8 *art = reinterpret_cast<const u8 *>(botConsoleBitmap);
-	for (unsigned row = y; row < y + h; ++row) {
-		const unsigned start = row * 256 + x;
-		for (unsigned i = start; i < start + w; i += 2)
-			pixels[i / 2] = menuShadow[art[i]] | (menuShadow[art[i + 1]] << 8);
-	}
+void WorkspaceInput(const char *text,unsigned cursor) {
+    // Preserve the keyboard's eight-pixel touch targets.
+    for (unsigned i=0;i<16;++i) memset(pixels+256*i,WORK_INPUT,240);
+    for (unsigned i=0;i<30 && text[i];++i) {
+        char cell[2]={text[i],0};
+        reportView::fit(pixels,8*i,0,8,16,cell,picker::Field);
+    }
+    volatile u16 *dst=bgGetGfxPtr(bgSub);
+    for (unsigned y=0;y<16;++y)
+        for (unsigned x=0;x<240;x+=2)
+            dst[(38+y)*128+4+x/2]=pixels[y*256+x] | (pixels[y*256+x+1]<<8);
+    if (cursor<30) WorkspaceRect(8+8*cursor,54,6,2,WORK_ACCENT);
 }
 
 static void MenuCanvasWriteRow(unsigned y, const char *text) {
@@ -228,36 +267,16 @@ static void MenuCanvasWriteRow(unsigned y, const char *text) {
 	}
 }
 
-static char pendingProgress[31];
-static unsigned progressY;
-static volatile bool progressQueued;
-
+static unsigned progressFrame;
 void MenuProgressQueue(unsigned y, const char *text) {
-	if (y < MENU_CONSOLE_TOP * 8 || y >= 192) return;
-	const unsigned len = strnlen(text, sizeof(pendingProgress) - 1);
-	const int irq = enterCriticalSection();
-	memcpy(pendingProgress, text, len);
-	pendingProgress[len] = 0;
-	progressY = y;
-	progressQueued = true;
-	leaveCriticalSection(irq);
+    if (y < MENU_CONSOLE_TOP*8 || y>=192 || progressFrame==menuFrames) return;
+    progressFrame=menuFrames;
+    MenuCanvasWriteRow(y,text);
+    PresentReports();
 }
-
-void MenuProgressCancel(void) {
-	progressQueued = false;
-}
-
-static volatile unsigned menuFrames;
-unsigned MenuFrameCount(void) {
-	return menuFrames;
-}
-
-void MenuProgressVBlank(void) {
-	++menuFrames;
-	if (!progressQueued) return;
-	MenuCanvasWriteRow(progressY, pendingProgress);
-	progressQueued = false;
-}
+void MenuProgressCancel(void) { progressFrame=~0u; }
+unsigned MenuFrameCount(void) { return menuFrames; }
+void MenuProgressVBlank(void) { ++menuFrames; }
 
 void consoleClearTop(bool KeepTopSelected) {
 	SelectTopConsole();
@@ -275,6 +294,7 @@ void PrintToTop(const char* Message, int data, bool clearScreen) {
 }
 
 void LoadTopScreen(bool showDebug) {
+    upperText.reset();
 	topDebug = showDebug;
 	if (showDebug) {
 		dmaCopy(topScreenDebugBitmap, bgGetGfxPtr(bg), topScreenDebugBitmapLen);
@@ -293,6 +313,7 @@ void TopDebugOverlayBegin() {
 	topOverlayX = tpConsole.cursorX;
 	topOverlayY = tpConsole.cursorY;
 	memcpy(topOverlayMap, tpConsole.fontBgMap, sizeof(topOverlayMap));
+	memset(tpConsole.fontBgMap,0,sizeof(topOverlayMap));
 	LoadTopScreen(true);
 }
 
@@ -307,9 +328,7 @@ void BrowserHelp(const char *title, const char *first, const char *second, const
 void TopDebugOverlayEnd() {
 	if (!topOverlayActive) return;
 	LoadTopScreen(topOverlayPreviousDebug);
-	// Map entries must be written as halfwords in VRAM.
-	volatile u16 *map = tpConsole.fontBgMap;
-	for (unsigned i = 0; i < 32 * 32; ++i) map[i] = topOverlayMap[i];
+	memcpy(tpConsole.fontBgMap,topOverlayMap,sizeof topOverlayMap);
 	tpConsole.cursorX = topOverlayX;
 	tpConsole.cursorY = topOverlayY;
 	SelectBotConsole();
@@ -317,6 +336,7 @@ void TopDebugOverlayEnd() {
 }
 
 void BootSplashInit() {
+	textReady=false;
 	videoSetMode(MODE_4_2D);
 	videoSetModeSub(MODE_4_2D);
 	vramSetBankA (VRAM_A_MAIN_BG);
@@ -338,6 +358,15 @@ void BootSplashInit() {
 	font.convertSingleColor = true;
 	consoleSetFont(&btConsole, &font);
 	consoleSetFont(&tpConsole, &font);
+    bgHide(btConsole.bgId);
+    bgHide(tpConsole.bgId);
+    btConsole.fontBgMap=lowerText.map;
+    tpConsole.fontBgMap=upperText.map;
+    memset(lowerText.map,0,sizeof lowerText.map);
+    memset(upperText.map,0,sizeof upperText.map);
+    lowerText.reset();
+    upperText.reset();
+    textReady=true;
 	
 	consoleSetWindow(&btConsole, 0, MENU_CONSOLE_TOP, 32, 24 - MENU_CONSOLE_TOP);
 	consoleSetWindow(&tpConsole, 1, 5, 30, 19);

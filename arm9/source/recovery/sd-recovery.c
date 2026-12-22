@@ -11,6 +11,7 @@
 
 #include "cart/slot1-watch.h"
 #include "region-recovery.h"
+#include "udisk/menu/udisk-setup.h"
 #include "recovery-ui.h"
 #include "diagnostics/boot-report.h"
 #include "ui/button-legend.h"
@@ -411,37 +412,53 @@ void nrio_region_screen(const char *heading)
     swiWaitForVBlank();
 }
 
+static bool disk_panel_active, disk_result;
+static char disk_title[64], disk_body[256];
+
+void nrio_disk_panel(const char *title, const char *text, bool final)
+{
+    if (!disk_panel_active) return;
+    snprintf(disk_title, sizeof disk_title, "%s", title);
+    snprintf(disk_body, sizeof disk_body, "%s", text);
+    disk_result = final;
+    if (!final) OperationPage(false, disk_title, disk_body, "Keep power connected", NULL);
+    SelectTopConsole();
+}
+
 bool nrio_confirm_write(void)
 {
-    puts("\nBack up this cart before writes\n"
-         "whenever possible.\n"
-         "\nHold L + R and press A to write.\n"
-         "B: cancel");
-    for (;;) {
-        swiWaitForVBlank();
-        if (nrio_slot1_changed()) return false;
-        scanKeys();
-        uint32_t down = keysDown();
-        if (down & KEY_B) return false;
-        if ((down & KEY_A) && (keysHeld() & (KEY_L | KEY_R)) == (KEY_L | KEY_R)) return true;
-    }
+    // The action-specific warnings already occupy one screen. Leave them
+    // in place throughout confirmation, including for block-0 recovery.
+    if (!disk_panel_active)
+        return nrio_udisk_confirm("Confirm NAND write",
+                                  "!This changes the N-Card.\nReview the target below.\n"
+                                  "Keep a backup of this cart.\nKeep power connected.\n"
+                                  "Hold L and R, then press A.", "L + R + A   Write");
+    OperationPage(false, disk_title, disk_body, "L + R + A   Write", "B   Cancel");
+    SelectTopConsole();
+    bool approved = nrio_wait_write_keys();
+    if (approved) nrio_disk_panel("Rechecking firmware", "Checking the cart and backup.\nDo not remove either card.", false);
+    else nrio_disk_panel("Cancelled", "Stopped before writing.", true);
+    return approved;
 }
 
 bool nrio_confirm_padding_erase(void)
 {
-    nrio_region_screen("Unstable NAND padding");
-    puts("Page 0xE looks like padding.\n"
-         "Its reads disagree.\n"
-         "Leave it erased if we write?\n\n"
-         "A: allow   B: cancel");
+    TopDebugOverlayBegin();
+    OperationPage(true, "Unstable NAND padding",
+                  "!Leave page 0xE erased?\nThe reads disagree.\nThis applies only if you later\n"
+                  "confirm the NAND write.", "A   Allow", "B   Cancel");
+    bool allow = false;
     for (;;) {
         swiWaitForVBlank();
-        if (nrio_slot1_changed()) return false;
+        if (nrio_slot1_changed()) break;
         scanKeys();
         uint32_t down = keysDown();
-        if (down & KEY_B) return false;
-        if (down & KEY_A) return true;
+        if (down & KEY_B) break;
+        if (down & KEY_A) { allow = true; break; }
     }
+    TopDebugOverlayEnd();
+    return allow;
 }
 
 void nrio_show_write_error(void)
@@ -1102,7 +1119,10 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
     const bool show_log = disk || action == 7 || action == 8 || action == 11;
     if (show_log) {
         TopDebugOverlayBegin();
-        SelectTopConsole();
+        disk_panel_active = true;
+        nrio_disk_panel(disk ? "XuluDisk Manager" : "uDisk setup",
+                        action == NRIO_DISK_REVIEW ? "Read-only review\nChecking the N-Card..." :
+                        "Checking the N-Card...\nReview required before writing.", false);
     }
     consoleClear();
     if (action == 5) return check_cart(root);
@@ -1159,7 +1179,10 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
         install_safe_mode(root, &info);
     }
     nrio_recovery_shutdown();
-    puts(next == NRIO_FOLLOWUP_NONE ? "\nA or B Back" : "\nA Setup options  B Back");
+    if (show_log) {
+        OperationPage(false, disk_title, disk_result ? disk_body : "See the result on the top screen.\nKeep your backups.",
+                      "A / B   Back", NULL);
+    } else puts(next == NRIO_FOLLOWUP_NONE ? "\nA or B Back" : "\nA Setup options  B Back");
     for (;;) {
         swiWaitForVBlank();
         if (nrio_slot1_changed()) {
@@ -1173,6 +1196,10 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
         }
         if (keysDown() & KEY_A) break;
     }
-    if (show_log) TopDebugOverlayEnd();
+    if (show_log) {
+        disk_panel_active = false;
+        WorkspaceEnd();
+        TopDebugOverlayEnd();
+    }
     return next;
 }

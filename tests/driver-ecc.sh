@@ -27,3 +27,8 @@ cc -std=c11 -O2 -no-pie -Wno-pointer-to-int-cast -Wno-int-to-pointer-cast -ffunc
  "$d/dldi/interface.c" "$d/ftl/sector_io.c" "$d/ftl/sector_read.c" "$d/ftl/state.c" \
  "$d/card/fifo.c" "$d/nand/ecc.c" "$d/nand/util.c" -o "$t/check"
 "$t/check"
+# Compile the actual lookup independently of the NAND I/O routines.
+sed '/^void nrio_load_zone(void)/,/^}/c\void nrio_load_zone(void) { if (nrio_cached_logical_page != UINT32_MAX) __builtin_trap(); }' "$d/ftl/mapping.c" >"$t/lookup.c"
+cc -std=c11 -O2 -no-pie -ffunction-sections -Wl,--gc-sections -I"$t" -I"$d" -I"$d/ftl" \
+ tests/menu-chunk.c "$t/lookup.c" "$d/ftl/state.c" -o "$t/map"
+"$t/map"

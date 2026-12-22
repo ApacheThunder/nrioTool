@@ -13,6 +13,10 @@ int BottomConsoleRow(void);
 void BottomConsoleQueuedColor(bool enabled);
 /* Bottom-only file workspace. Coordinates are pixels; rect x/width are even. */
 enum { WORK_BG = 1, WORK_PANEL, WORK_KEY, WORK_EDGE, WORK_FOCUS, WORK_ACCENT, WORK_INPUT };
+// Draw a review or progress page using the shared indexed canvas.
+// The caller owns key handling and restores overlays on every exit.
+void OperationPage(bool upper, const char *title, const char *body,
+                   const char *prompt, const char *cancel);
 void DrawPicker(const char *title, const char *const *names, unsigned count,
                 unsigned first, unsigned selected, bool exits);
 void WorkspaceBegin(void);
@@ -29,11 +33,8 @@ void TopDebugOverlayBegin(void);
 void BrowserHelp(const char *title, const char *first, const char *second, const char *third,
                  const char *detail, const char *name);
 void TopDebugOverlayEnd(void);
-/* Menu pickers shade the existing bottom artwork instead of replacing it. */
-void MenuCanvasBegin(void);
-void MenuCanvasEnd(void);
-void MenuCanvasShade(unsigned x, unsigned y, unsigned w, unsigned h);
-/* Publish a centered status row on VBlank, without blocking I/O. */
+void WorkspaceInput(const char *text,unsigned cursor);
+/* Publish progress at most once per frame without waiting on I/O. */
 void MenuProgressQueue(unsigned y, const char *text);
 void MenuProgressCancel(void);
 void MenuProgressVBlank(void);
