@@ -71,3 +71,69 @@ It mocks all storage access and checks the confirmation, backup, writer
 scope and read-only remount. The normal `tests/xulu-settings-entry.py`
 replay checks that the standard build omits the writer and stays
 read-only even if an unregistered cart would qualify.
+
+### When a registered bank fails validation
+
+Open **Utility Menu → Saves → 4 Mbit save banks**. Keep both registered
+addresses and the existing save. If validation fails, nrioTool rereads
+the affected bank twice per page, including the 64 spare bytes. It stops
+on a read failure or inconsistent reads. A stable scan reports the first
+page with invalid metadata or ECC, the number of failed and fully erased
+pages, or a mix of erased and populated pages. Page and sector numbers
+start at zero within the bank and page respectively.
+
+The ECC count describes the first affected sector. For example, 2/3 means
+that two stored copies match the ECC calculated from the sector data.
+Matching repeat reads show consistency only. nrioTool still reports a
+degraded copy. XuluMenu's Bank retry build can use a stable populated
+bank when two complete copies per sector match the data on reread.
+Newly programmed banks must pass all three checks. This review never
+repairs or reallocates banks.
+
+## Replace a damaged registered bank (experimental)
+
+The separate `BANK_REPLACE=1` build uses **Utility Menu → Saves → 4 Mbit
+save banks**. This build does not offer first-time provisioning. The
+regular build remains read-only on this page. Never delete a registration
+or clear a pending save to force a replacement.
+
+Use an independent SD with at least 4 MiB free, back up the cart files
+and keep power connected. The initial inspection reads the registration,
+journal and reserved window. It only offers a move when both raw scans
+agree, one populated bank is healthy, the other has recoverable ECC
+errors and a different slot is erased throughout its main and spare data.
+It rejects missing pages, bad markers, ambiguous sectors and inconsistent
+reads. An erased bank might have its current contents in SRAM.
+
+1. Check the proposed bank number and addresses. **B** leaves without
+   writing. **X** opens the confirmation. Release the buttons first.
+2. Hold **L + R + A** together for three seconds only if you intend to
+   program the spare. **B** cancels before writing. Do not remove the
+   cart or interrupt power once the operation starts.
+3. The tool writes a new SD folder named `BANKnnn` with the original
+   database, full raw window, proposed plan, recovered 256 KiB half
+   and any recognized overlay. It reads the backup back before programming.
+4. Only the selected spare receives pattern, inverse and recovered data.
+   Each pass is verified twice. The tool compares all seven other slots
+   to the raw backup before publishing a single changed registration.
+5. A verified old overlay is parked as `DSYSTEM/BANKSYS.BAK` so the
+   launcher can generate a new one with the new addresses. The previous
+   database is kept as `DSYSTEM/BANKOLD.BAK`. A read-only remount must
+   confirm the new database and pair before the tool reports success.
+
+This changes the cart-wide pair for every 4 Mbit game. It does not repair
+a corrupt save file or recreate missing data. Two matching ECC copies can
+confirm existing sector data. A single-bit data correction requires three
+identical stored codes and a matching recalculation after correction.
+Keep the original files and SD backup. The old physical bank is left in place.
+
+A power cut during the database rename can leave `SAVETYPE.SDB` missing.
+If the operation stops, preserve `BANKNEW.TMP`, `BANKOLD.BAK`,
+`BANKSYS.BAK`, the current database and the SD backup. Do not format,
+start another game or retry blindly. Interrupted writes do not resume
+automatically. Physical operation has not been verified.
+
+Run `sh tests/bank-replace.sh` with optional 512 KiB sample data for
+the disposable host replay. Run `python3 tests/bank-setup-controls.py`
+in the ARM build directory with Unicorn available to replay the buttons
+and the writer address bounds.

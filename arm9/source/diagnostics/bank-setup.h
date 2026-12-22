@@ -39,7 +39,9 @@ struct bank_job {
     size_t bytes;
     bool starter;
     char backup[32];
+    char review[144];
 };
+bool bank_review_registered(const struct bank_device *, struct bank_job *);
 const char *bank_inspect(const struct bank_device *d, struct bank_job *job,
                          bank_progress_fn progress);
 bool bank_backup(struct bank_job *job);
@@ -47,3 +49,17 @@ bool bank_verify_install(const struct bank_device *d, struct bank_job *job);
 const char *bank_install(const struct bank_device *d, struct bank_job *job,
                          bank_progress_fn progress);
 void bank_job_free(struct bank_job *job);
+
+#ifdef NRIO_BANK_REPLACE
+struct bank_move {
+    struct bank_pair old;
+    unsigned index, faults;
+    uint8_t *updated, *overlay;
+};
+const char *bank_move_plan(const struct bank_device *, struct bank_job *, struct bank_move *,
+                           bank_progress_fn);
+bool bank_move_backup(struct bank_job *, const struct bank_move *);
+const char *bank_move_install(const struct bank_device *, struct bank_job *,
+                              const struct bank_move *, bank_progress_fn);
+bool bank_move_verify(const struct bank_device *, struct bank_job *, const struct bank_move *);
+#endif

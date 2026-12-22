@@ -91,9 +91,41 @@ static void run(const char *msg) {
     assert(!strcmp(msg,result));
 }
 int main(int argc,char **argv) {
-    assert(argc==3 || argc==5);
+    assert(argc==3 || argc==4 || argc==5);
     menu=readFile(argv[1]); original=readFile(argv[2]);
     id={menu.size(),uint32_t(crc32(0,(const Bytef*)menu.data(),menu.size()))};
+    if (argc==4) {
+        const string archived=readFile(argv[3]);
+        assert(!mkdir("start",0777) && !chdir("start"));
+        fresh("archive");
+        put(live,archived);
+        run("XuluMenu installed and verified.");
+        assert(readFile(backup)==archived && readFile(sdBackup)==archived);
+        RestorePlan plan{};
+        assert(!reviewRestore(plan));
+        put(sdBackup,original);
+        assert(restoreStock(plan) && readFile(live)==menu);
+        put(sdBackup,archived);
+        string damaged=archived;
+        damaged[80]^=1;
+        put(backup,damaged);
+        put(sdBackup,damaged);
+        assert(stock(backup) && reviewRestore(plan) && readFile(live)==menu);
+        put(backup,archived);
+        put(sdBackup,archived);
+        assert(!reviewRestore(plan) && !restoreStock(plan));
+        assert(readFile(live)==archived && readFile(plan.rollback)==menu);
+        put(backup,original);
+        put(sdBackup,original);
+        assert(reviewRestore(plan) && readFile(restoreOld)==menu);
+        put(backup,archived);
+        put(sdBackup,archived);
+        assert(!reviewRestore(plan) && plan.finishOnly);
+        assert(!strcmp(finishRestore(plan),"Stock XMenu restored. Verified."));
+        assert(readFile(live)==archived && !present(restoreOld));
+        puts("PASS archive install, backup conflict, damage, rollback and restore");
+        return 0;
+    }
     // Optional disposable FAT image supplied by file-menu-fat.sh.
     if (argc==5) {
         const string phase=argv[3];

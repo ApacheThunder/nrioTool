@@ -61,12 +61,11 @@ static bool write_new(const char *path, const void *data, size_t n)
 
 #endif
 
-static bool save_idle(void)
+static bool journal_idle(void)
 {
     static const uint8_t zeros[512];
     const char *side[] = {JOURNAL ".xulu-old",
                           JOURNAL ".xulu-new",
-                          OVERLAY,
                           OVERLAY ".xulu-old",
                           OVERLAY ".xulu-new",
                           DIR_CART "X4NEW20.TMP",
@@ -77,6 +76,11 @@ static bool save_idle(void)
     size_t n = 0;
     int have = info(JOURNAL, &n);
     return !have || (have == 1 && (n == 0 || n == 512) && same(JOURNAL, zeros, n));
+}
+
+static bool save_idle(void)
+{
+    return info(OVERLAY, NULL) == 0 && journal_idle();
 }
 
 static bool idle(void)
@@ -150,8 +154,9 @@ const char *bank_inspect(const struct bank_device *d, struct bank_job *j, bank_p
         return "Bank records conflict.\nKeep database and saves.";
     if (reg == REGISTERED) {
         j->plan.pair = p;
-        if (!bank_pair_check(d, &p, j->states, j->work) || !original(j))
+        if (!bank_review_registered(d, j))
             return "Registered pair needs review.\nDo not reallocate.";
+        if (!original(j)) return "Database changed. Stop.";
         if (info(NEW, NULL) != 0)
             return "Registered. Staging file found.";
         if (j->states[0] == BANK_ERASED || j->states[1] == BANK_ERASED)
@@ -215,6 +220,7 @@ bool bank_backup(struct bank_job *j)
     return false;
 }
 
+#ifndef NRIO_BANK_REPLACE
 // BANKOLD.BAK is expected only after moving an existing database.
 static bool preserved_database(const struct bank_job *j)
 {
@@ -288,4 +294,9 @@ const char *bank_install(const struct bank_device *d, struct bank_job *j, bank_p
     return NULL;
 }
 
+#endif
+#endif
+
+#ifdef NRIO_BANK_REPLACE
+#include "bank-replace.inc"
 #endif

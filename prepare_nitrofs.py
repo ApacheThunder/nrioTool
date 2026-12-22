@@ -2,6 +2,8 @@
 """Stage NitroFS with a compressed GodMode9Nrio launch payload."""
 
 import argparse
+import hashlib
+import os
 from pathlib import Path
 import shutil
 from struct import pack
@@ -23,9 +25,16 @@ def stage(root):
     if output.exists():
         shutil.rmtree(output)
     shutil.copytree(source, output, ignore=lambda folder, names:
-                    {n for n in names if n.lower() in ("xulumenu.nds", "xulumenu.bin", "udisk-replacement.nds", "udisk-bridge.nds")
+                    {n for n in names if n.lower() in ("xulumenu.nds", "xulumenu.bin", "udisk-replacement.nds", "udisk-bridge.nds", "xuludisk-051.nds")
                      or (Path(folder) == source and n == "GM9Nrio.nds")})
     (output / "GM9Nrio.z").write_bytes(packed)
+    # Only stage the tested release. Never bundle a cart backup as firmware.
+    disk = os.environ.get("NRIO_XULUDISK_FILE")
+    if disk:
+        image = Path(disk).read_bytes()
+        if hashlib.sha256(image).hexdigest() != "4b4ef64b65fb9b2a82f9da5a5d5f113d333ab36fc51e0c8d8d62eecec0fc3675":
+            raise ValueError("Expected the approved XuluDisk 0.5.1 image")
+        (output / "XuluDisk-051.nds").write_bytes(image)
     for name in ("xulumenu.dsi", "xmenu.dat"):
         shutil.copyfile(root / "XuluMenu" / name, output / name)
     print(f"GodMode9Nrio: {len(payload):,} → {len(packed):,} bytes")

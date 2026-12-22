@@ -9,17 +9,21 @@ firmware works and only the files are missing, skip the firmware install.
 
 ## XuluDisk Manager
 
-For an experimental firmware review, use independent storage and place the
-release file at `nrioFiles/XuluDisk.nds`. Keep the DSi preview separate.
+Use independent storage for backups. A standalone build with XuluDisk
+included needs only `nrioTool.nds` on the SD, plus any required backup
+files. The manager uses the built-in image first, even if an old copy
+remains on the SD. Builds without that image need the matching release
+at `nrioFiles/XuluDisk.nds`. Keep the DSi preview separate.
 Open **Utility Menu → XuluDisk Manager → Review / verify (read only)**.
 The review checks the installed image, safe-mode route, secondary map and
 six padded allocations. On matching installations it stops after checking
 the live image. Otherwise it checks the candidate and simulates the block plan.
 A review creates no backup and makes no changes to NAND.
 
-The manager targets XuluDisk v0.5, SHA-256 prefix `702f59554020`.
-Use the matching nrioTool build and `nrioFiles/XuluDisk.nds` together.
-The previous v0.4.1 build `5b38b2cee6d2` and v0.4 build `e935e9752c88` are supported upgrade sources.
+The manager targets XuluDisk v0.5.1, SHA-256 prefix `4b4ef64b65fb`.
+The review screen shows the selected source. The same source is reopened
+and verified after confirmation. A mismatch stops the install.
+The previous v0.5 build `702f59554020`, v0.4.1 build `5b38b2cee6d2` and v0.4 build `e935e9752c88` are supported upgrade sources.
 An older manager can still report that v0.4 is already installed because
 it compares against its own target before reading the SD candidate.
 It requires a recognized safe-mode route, the supported six-allocation
@@ -33,6 +37,51 @@ checks its length and verifies all six allocations before the first erase.
 Each block is checked again as it is written. Leave the storage inserted
 and power connected until verification finishes. A failure after the
 first erase can still leave a partially written image.
+
+### Unfamiliar carts and boot tables
+
+Review can identify the secondary table and uDisk CRCs even when the
+primary route is unfamiliar. An unverified route stays read-only. If a
+DSi reports stock safe mode, firmware identification alone does not
+establish that it can boot a replacement.
+
+For a supported primary route, the manager checks all 48 contiguous
+16 KiB entries and reads every map sector twice. Revision 3 tables may
+differ after the terminator if the footer is intact. The archived extended
+revision 1 table also works with a verified runtime. The manager preserves
+these tables, compares the entire map again before and after programming,
+and backs up only the firmware blocks that it targets. A different
+executable, map entry, or inconsistent read stops the operation.
+The archived Fire Link 16 Gbit stock image with a single padding bit
+changed is recognized by its full CRC. The 8 Gbit capture with two
+changed executable bytes remains read-only.
+
+### Interrupted Sunny Flash installation (experimental)
+
+One archived 8 Gbit Sunny Flash had a replacement header over the remaining
+stock firmware. The original session failed verification at NAND page
+`0x130`. Keep a second copy of the original `region-004` directory off the
+SD. Leave the original `nrioFiles/region-004/blocks.bin` in place. If you
+have the original file separately, the tool also checks `nrioFiles/blocks.bin`.
+Do not overwrite any existing backup. It checks the NAND ID, four recorded
+addresses and complete block checksums including spare data before accepting
+either location. Never substitute another cart's backup.
+
+Use **XuluDisk Manager → Review / verify (read only)** first. The captured
+case requires the matching NAND ID and geometry, full raw boot and map
+blocks, all six live allocation checksums, the original four backup records
+and XuluDisk 0.5.1. The review should say **Sunny Flash recovery**, **Stock
+backup verified** and **Blocks checked 3**. A mismatch must be investigated before
+any write. Do not attempt a custom install or a format to get past a stop.
+
+The separate install action creates a fresh three-block backup, checks it
+and rechecks the source before erasing. It writes `0xC0000`, `0x100000`
+and finally `0x80000`. Neither boot map nor the safe-mode ROM is a target.
+The fresh backup contains the interrupted image. Only the original
+`region-004` holds the stock bytes. Neither a successful preview nor a
+simulated restore proves a working cold boot. A failed write can leave a
+different partial state that this exact-match recovery will refuse.
+Preserve the logs and both backups. There is no automatic rollback.
 
 ### If the manager stops for a save
 
@@ -121,7 +170,10 @@ to get past a warning.
    a recognized XuluMenu installation can be replaced. The tool checks
    `cart:/DSYSTEM/XMENU.BAK` first, then `sd:/nrioFiles/XMENU.BAK` if the
    cart backup is absent. Every available copy must match the full size
-   and CRC32 of the supported stock image. Custom builds can pass the
+   and CRC32 of the same supported stock image. Besides bundled stock,
+   the verified archives include MK5 2.56 (`1DC78C29`), DS Fire Link 2.55
+   (`EB9A248C`), DS Linker 2.55 (`B20BC417`) and N-Card 2.55 v27
+   (`721C4854`). Custom builds can pass the
    three-resource check and still fail this stricter check.
 2. Press **B** to cancel without writing. To proceed, keep power connected,
    release the selection button and press **A** again. The tool verifies
@@ -194,7 +246,7 @@ a first step if only menu files are missing. It restores the bundled
 still needs physical-cart verification.
 
 **Experimental rollback.** The nrioTool stock installer can recognize
-XuluDisk v0.5 (`702f59554020`), v0.4.1 (`5b38b2cee6d2`), v0.4 (`e935e9752c88`, `6a9f7d797d57` and `1fbff4c00e8f`) and two v0.3 builds (`755b432b2978` and
+XuluDisk v0.5.1 (`4b4ef64b65fb`), v0.5 (`702f59554020`), v0.4.1 (`5b38b2cee6d2`), v0.4 (`e935e9752c88`, `6a9f7d797d57` and `1fbff4c00e8f`) and two v0.3 builds (`755b432b2978` and
 `8d9c0fa251fc`) by their fingerprints on a standard secondary map. The
 identifiers shown here are SHA-256 prefixes. **Install stock uDisk 1.45** requires separate
 backup storage, a recognized safe-mode route and a match for all six

@@ -52,15 +52,26 @@ enum nrio_launch_chain_result nrio_walk_launch_chain(nrio_launch_read read,
     const uint64_t data = (uint64_t)reserved + (uint64_t)fats * fatlen + (entries + 15) / 16;
     if (data >= total || (uint64_t)base + total > UINT32_MAX ||
         (partition_sectors && total > partition_sectors) || !fatlen) return NRIO_LAUNCH_CHAIN_LAYOUT;
-    const uint32_t clusters = (total - data) / spc;
+    uint32_t clusters = (total - data) / spc;
     if (spc < NRIO_LAUNCH_CHUNK / 512 || !clusters || clusters >= 0x0ffffff5)
         return NRIO_LAUNCH_CHAIN_LAYOUT;
     // The number of data clusters determines the FAT type, not its label.
     const unsigned bits = clusters < 4085 ? 12 : clusters < 65525 ? 16 : 32;
     const uint32_t reserved_cluster = bits == 12 ? 0xff0 : bits == 16 ? 0xfff0 : 0x0ffffff0;
     const uint32_t fat_bytes = ((clusters + 2) * (uint64_t)bits + 7) / 8;
+#ifdef XULU_BRIDGE
+    const bool short_legacy = false; // Keep the pinned recovery firmware unchanged.
+#else
+    // ExpressCard and MK5 GIGA stock FAT16 images advertise 108 more
+    // entries than either FAT contains. Only walk existing chains inside
+    // the common table extent. Never infer links from the following FAT.
+    const bool short_legacy = !base && bits == 16 &&
+        total == 3978944 && spc == 128 && reserved == 14 && fats == 2 &&
+        entries == 2048 && fat16 == 121 && !memcmp(buf + 54, "FAT16   ", 8);
+#endif
+    if (short_legacy) clusters = fatlen * 256 - 2;
     if ((bits != 32 && (!fat16 || !entries)) || (bits == 32 && (fat16 || entries)) ||
-        (uint64_t)fatlen * 512 < fat_bytes) return NRIO_LAUNCH_CHAIN_LAYOUT;
+        (!short_legacy && (uint64_t)fatlen * 512 < fat_bytes)) return NRIO_LAUNCH_CHAIN_LAYOUT;
     unsigned active = 0;
     if (bits == 32 && (buf[40] & 0x80)) {
         active = buf[40] & 0xf;
@@ -101,6 +112,11 @@ enum nrio_launch_chain_result nrio_walk_launch_chain(nrio_launch_read read,
         out->last_cluster = cluster;
         if (cached != at) {
             if (!read(context, at, buf)) return NRIO_LAUNCH_CHAIN_IO;
+            if (short_legacy) {
+                uint8_t mirror[512];
+                if (!read(context, at + fatlen, mirror)) return NRIO_LAUNCH_CHAIN_IO;
+                if (memcmp(buf, mirror, sizeof mirror)) return NRIO_LAUNCH_CHAIN_INVALID;
+            }
             cached = at;
         }
         if (bits == 12) {

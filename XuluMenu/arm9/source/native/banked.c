@@ -97,6 +97,43 @@ enum bank_state bank_read(const struct bank_device *d, const struct bank_pair *p
     return state;
 }
 
+#ifndef XULU_BRIDGE
+// Existing banks only. After a strict failure, require two identical raw
+// reads of every page. Never substitute a corrected byte or infer an
+// erased bank. Program and erase verification still use bank_read.
+enum bank_state bank_read_save(const struct bank_device *d, const struct bank_pair *p,
+                               unsigned index, uint8_t *data)
+{
+    enum bank_state state = bank_read(d, p, index, data);
+    if (state != BANK_INVALID || !bank_layout(d, p) || index > 1 || !data || !d->read)
+        return state;
+
+    // Synchronous menu only. Keep the extra page off the ARM9 stack.
+    static uint8_t again[BANK_PAGE] __attribute__((aligned(4)));
+    for (unsigned off = 0; off < BANK_BYTES; off += BANK_PAGE) {
+        uint8_t spare[64] __attribute__((aligned(4))), repeat[64] __attribute__((aligned(4)));
+        uint8_t *page = data + off;
+        uint32_t at = p->addr[index] + off;
+        if (!d->read(at, page, spare) || !d->read(at, again, repeat) ||
+            memcmp(page, again, BANK_PAGE) || memcmp(spare, repeat, 64))
+            return BANK_INVALID;
+        uint8_t expected[64];
+        metadata(expected, page);
+        if (memcmp(spare, expected, 4) || spare[7] || spare[11] || spare[15])
+            return BANK_INVALID;
+        for (unsigned i = 0; i < 64; i += 16) {
+            unsigned matches = 0;
+            for (unsigned j = 4; j <= 12; j += 4)
+                matches += !memcmp(spare + i + j, expected + i + j, 3);
+            if (matches < 2)
+                return BANK_INVALID;
+        }
+        XULU_PROGRESS();
+    }
+    return BANK_DATA;
+}
+#endif
+
 // Never allocate by probing NAND. Only reuse a verified stock pair.
 // Check both sides before changing either. A pending owner must be
 // committed by the caller before reaching this routine.
@@ -107,7 +144,7 @@ bool bank_restore(const struct bank_device *d, const struct bank_pair *p, const 
         return false;
     enum bank_state states[2];
     for (unsigned i = 0; i < 2; i++) {
-        states[i] = bank_read(d, p, i, verify + i * BANK_BYTES);
+        states[i] = bank_read_save(d, p, i, verify + i * BANK_BYTES);
         if (states[i] == BANK_INVALID)
             return false;
     }

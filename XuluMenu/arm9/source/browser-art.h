@@ -322,11 +322,11 @@ struct Banner {
 
 enum ThemePart { Settings=1, Upper=2, Lower=4, Alternate=8, Icons=16 };
 // The same paths are used by stock XMenu. FAT lookup is case insensitive.
-inline unsigned loadTheme(Skin &skin,const char *folder,Banner *icons=nullptr) {
+inline unsigned loadTheme(Skin &skin,const char *folder,Banner *icons=nullptr,bool startup=false) {
     const char *files[]={"GLOBAL.INI","C_FILE.BMP","DESKTOP.BMP","DESKTOP2.BMP",
                          "FOLDER.BIN","PLACEHOLDER.BIN","INVALID.BIN"};
     unsigned loaded=0;
-    for (int i=0;i<(icons?7:4);++i) {
+    for (int i=0;i<(startup?3:icons?7:4);++i) {
         if (i>=4) icons[i-4].reset(false);
         char path[160];
         int n=snprintf(path,sizeof(path),"%s/%s",folder,files[i]);

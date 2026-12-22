@@ -106,6 +106,12 @@ inline constexpr MenuBuild builds[] = {
     {{968704,0xA71B9D02},"HB-save"}, // 2 Mbit homebrew save support
     {{970240,0xE1B99490},"DB+288"}, // adds 288 save-type fallbacks
     {{970752,0x79837DC6},"Power"}, // stabilized charger indicator
+    {{970752,0xDF458925},"Startup"}, // themed startup and save writeback
+    {{971264,0x4D59E05B},"Bank check"}, // specific 4 Mbit launch failures
+    {{971776,0x4F4E9A16},"Bank retry"}, // stable redundant ECC recovery
+    {{971776,0xF2D937F7},"Legacy FAT"}, // bounded DSGBAFLS chains
+    {{971776,0xD4363CD8},"Mirrored"}, // match stock table layout across brands
+    {{972288,0xB2E68D39},"Split map"}, // first-pass NAND split handling
 };
 inline const MenuBuild *lookupBuild(nrio_file_id id) {
     for (const auto &build:builds) if (same(id,build.id)) return &build;

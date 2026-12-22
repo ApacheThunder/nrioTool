@@ -168,6 +168,12 @@ const char *stageCartXuluMenu(u32 bytes, u32 *staged)
                        (bytes == 968704 && crc == 0xa71b9d02) ||
                        (bytes == 970240 && crc == 0xe1b99490) ||
                        (bytes == 970752 && crc == 0x79837dc6) ||
+                       (bytes == 970752 && crc == 0xdf458925) ||
+                       (bytes == 971264 && crc == 0x4d59e05b) ||
+                       (bytes == 971776 && crc == 0x4f4e9a16) ||
+                       (bytes == 971776 && crc == 0xf2d937f7) ||
+                       (bytes == 971776 && crc == 0xd4363cd8) ||
+                       (bytes == 972288 && crc == 0xb2e68d39) ||
                        (nrio_asset_expand(NRIO_ASSET_XULU_MANIFEST, &m, sizeof m) &&
                         bytes == m.menu_bytes && crc == m.menu_crc);
     if (!known) return "Unrecognized XuluMenu build.";

@@ -14,7 +14,10 @@
 #define OLD "cart:/DSYSTEM/BANKOLD.BAK"
 #define NEW "cart:/DSYSTEM/BANKNEW.TMP"
 #define LAST "cart:/DSYSTEM/LASTSAVE.SDB"
-static uint8_t nand[SETUP_REGION], starter[BANK_BYTES], original[BANK_BYTES];
+static uint8_t nand[SETUP_REGION], starter[BANK_BYTES];
+#ifndef NRIO_BANK_REPLACE
+static uint8_t original[BANK_BYTES];
+#endif
 static size_t size;
 static unsigned erases, programs, fail_at, corrupt_at, writes;
 static bool fail_publish;
@@ -27,7 +30,7 @@ static void flip_first(const char *name)
     assert(byte != EOF && !fseek(f, 0, SEEK_SET));
     assert(fputc(byte ^ 1, f) != EOF && !fclose(f));
 }
-static unsigned unstable_page;
+static unsigned unstable_page, unreadable, alternating, flip;
 static struct bank_device device;
 static struct bank_job job;
 static uint32_t allowed[2];
@@ -96,8 +99,10 @@ static bool read_raw(uint32_t at, uint8_t *data, uint8_t *spare)
         spare[11] = spare[15] = 0xab;
         return true;
     }
+    if (at == unreadable) return false;
     uint8_t *p = page(at);
     memcpy(data, p, BANK_PAGE);
+    if (at == alternating && (++flip & 1)) data[0] ^= 1;
     memcpy(spare, p + BANK_PAGE, 64);
     if (at == unstable_page) {
         data[0] ^= 1;
@@ -151,6 +156,7 @@ static void fresh(unsigned pages, bool has_db)
     erases = programs = fail_at = corrupt_at = writes = 0;
     fail_publish = false;
 }
+#ifndef NRIO_BANK_REPLACE
 static void plan(void)
 {
     assert(!bank_inspect(&device, &job, NULL));
@@ -158,6 +164,7 @@ static void plan(void)
     memcpy(allowed, job.plan.pair.addr, sizeof allowed);
     assert(bank_backup(&job));
 }
+#endif
 static const char *inspect(void)
 {
     bank_job_free(&job);
@@ -166,6 +173,7 @@ static const char *inspect(void)
     assert(msg && prior == writes);
     return msg;
 }
+#ifndef NRIO_BANK_REPLACE
 static const char *damage;
 static bool after_test;
 static void change_during_scan(const char *step, unsigned slot)
@@ -243,6 +251,32 @@ int main(int argc, char **argv)
             assert(bank_install(&device, &job, NULL) && programs == 768);
             page(allowed[0])[BANK_PAGE + 8] ^= 1;
             assert(strstr(inspect(), "needs review"));
+            assert(strstr(job.review,"Bank 1 first bad page 0") && strstr(job.review,"OK 2/3"));
+            page(allowed[0])[BANK_PAGE + 8] ^= 1;
+            unsigned at = allowed[1] + 127 * BANK_PAGE;
+            uint8_t *raw = page(at), saved[SETUP_PAGE];
+            memcpy(saved, raw, sizeof saved);
+            raw[BANK_PAGE + 16 + 8] ^= 1;
+            assert(strstr(inspect(), "needs review") && strstr(job.review,"Bank 2 first bad page 127"));
+            assert(strstr(job.review,"Sector 1 ECC copies OK 2/3") && strstr(job.review,"Repeat reads match"));
+            raw[BANK_PAGE + 16 + 4] ^= 1;
+            raw[BANK_PAGE + 16 + 12] ^= 1;
+            assert(strstr(inspect(), "needs review") && strstr(job.review,"OK 0/3"));
+            raw[BANK_PAGE] = 0;
+            assert(strstr(inspect(), "needs review") && strstr(job.review,"Spare 00AA55AA"));
+            memset(raw, 255, sizeof saved);
+            assert(strstr(inspect(), "needs review") && strstr(job.review,"1 erased, 127 data"));
+            memcpy(raw, saved, sizeof saved);
+            unstable_page = at;
+            assert(strstr(inspect(), "needs review") && strstr(job.review,"now agree"));
+            unreadable = at;
+            assert(strstr(inspect(), "needs review") && strstr(job.review,"Read failed"));
+            unreadable = 0;
+            alternating = at;
+            flip = 0;
+            assert(strstr(inspect(), "needs review") && strstr(job.review,"Data reads differ"));
+            alternating = 0;
+            assert(strstr(inspect(), "ECC verified") && !*job.review);
             assert(programs == 768);
         }
         printf("PASS %u pages: existing, conflicts, starter, nonadjacent empty pair, ECC, repeat\n",
@@ -423,4 +457,6 @@ int main(int argc, char **argv)
         puts("PASS captured data with reconstructed ECC and pending erased window preserved");
     }
     bank_job_free(&job);
+    return 0;
 }
+#endif

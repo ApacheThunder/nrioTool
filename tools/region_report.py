@@ -57,7 +57,7 @@ def progress(text, addresses):
     return [f'Blocks logged as verified   {verified}/{len(addresses)}', state]
 
 
-def compare_udisk(blocks, previous):
+def compare_udisk(blocks, previous, *, payload_only=False):
     """Check a complete managed, contiguous six-allocation pre-write image."""
     if not blocks:
         raise ValueError("Missing firmware backup")
@@ -65,13 +65,18 @@ def compare_udisk(blocks, previous):
     if size not in (0x20000, 0x40000):
         raise ValueError("Unsupported erase block size")
     payload = range(0x80000, 0x140000, size)
-    if set(blocks) != {0x40000, *payload} or any(len(b) != size for b in blocks.values()):
-        raise ValueError("Expected six uDisk allocations and the secondary map block")
-    # Only the first 128 KiB of the map block belongs to the stock route.
-    table = blocks[0x40000][:0x20000]
-    entries = struct.unpack_from('<49I', table)
-    if entries != (*range(0x80000, 0x140000, 0x4000), 0xffffffff) or zlib.crc32(table) != 0xd9d5e30a:
-        raise ValueError("Secondary map differs from the managed uDisk route")
+    expected_blocks = set(payload) if payload_only else {0x40000, *payload}
+    if set(blocks) != expected_blocks or any(len(b) != size for b in blocks.values()):
+        raise ValueError("Unexpected blocks for the selected backup type")
+    if payload_only:
+        proof = "Payload-only backup. No map evidence."
+    else:
+        # Only the first 128 KiB of the map block belongs to the stock route.
+        table = blocks[0x40000][:0x20000]
+        entries = struct.unpack_from('<49I', table)
+        if entries != (*range(0x80000, 0x140000, 0x4000), 0xffffffff) or zlib.crc32(table) != 0xd9d5e30a:
+            raise ValueError("Secondary map differs from the managed uDisk route")
+        proof = "Secondary map verified   48 entries and terminator"
     image = b''.join(blocks[a] for a in payload)
     if not 512 <= len(previous) <= len(image):
         raise ValueError("Invalid previous firmware size")
@@ -79,13 +84,13 @@ def compare_udisk(blocks, previous):
     if image != expected:
         offset = next(i for i, (a, b) in enumerate(zip(image, expected)) if a != b)
         raise ValueError(f"Previous firmware mismatch at main address 0x{offset+0x80000:08X}")
-    return ["Secondary map verified   48 entries and terminator",
+    return [proof,
             f"Previous firmware matched   {len(previous)} bytes plus {len(image)-len(previous)} padding bytes",
             f"Previous file SHA-256   {hashlib.sha256(previous).hexdigest()}",
             f"Six-allocation CRC32   {zlib.crc32(image):08X}"]
 
 
-def report(folder, previous=None):
+def report(folder, previous=None, *, payload_only=False):
     text = (folder / "SESSION.TXT").read_text()
     data = (folder / "blocks.bin").read_bytes()
     magic, count = struct.unpack_from("<8sI", data)
@@ -131,7 +136,7 @@ def report(folder, previous=None):
     if offset != len(data):
         raise ValueError("Unexpected trailing bytes")
     if previous is not None:
-        lines.extend(compare_udisk(blocks, previous.read_bytes()))
+        lines.extend(compare_udisk(blocks, previous.read_bytes(), payload_only=payload_only))
     lines.extend(progress(text, addresses))
     if page is not None:
         lines.extend(location or ["Failed page outside backed-up blocks"])
@@ -142,10 +147,14 @@ def report(folder, previous=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
-    parser.add_argument("--previous-udisk", type=Path,
+    compare = parser.add_mutually_exclusive_group()
+    compare.add_argument("--previous-payload", type=Path,
+                         help="check only the six allocations for a session that preserved the map")
+    compare.add_argument("--previous-udisk", type=Path,
                         help="compare against the image installed BEFORE this session")
     args = parser.parse_args()
     try:
-        print(report(args.folder, args.previous_udisk))
+        print(report(args.folder, args.previous_udisk or args.previous_payload,
+                     payload_only=args.previous_payload is not None))
     except (ValueError, OSError, struct.error) as error:
         parser.error(str(error))

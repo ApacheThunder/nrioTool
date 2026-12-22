@@ -43,8 +43,7 @@ of every utility or proof of hardware compatibility.
 Check Cart and SRL dumping now recognize the six new uDisk fingerprints.
 Check Cart labels six archived safe-mode ARM9 matches, including a
 diagnostic-only match for the exact old 4 Gbit Fire Link header. The match
-identifies firmware bytes, not the board. No installer, raw NAND write
-path, or format approval was added for these archives. The FAT images
+identifies firmware bytes, not the board. Those diagnostic labels do not authorize a write. The FAT images
 provide logical sectors, not the raw spare records needed for a reliable
 donorless block-0 restore.
 
@@ -73,3 +72,18 @@ verifies the new archive entries contain no write-eligible image hashes.
   just near the start. Treat both as captures of an uncertain read
   view, not as evidence that those physical NAND ranges should be
   rewritten or that the sampling stride matches an erase block.
+
+## Compatibility follow-up
+
+The 0.5.1 manager preserves inactive table bytes on supported alternative
+maps. The exact Fire Link 16 Gbit padding variant is eligible only with a
+verified primary path, supported geometry and a complete backup. Host
+replays combine archived secondary data with a separate known primary
+fixture. They do not prove a physical boot on either Fire Link.
+
+Set `NRIO_ARCHIVE` to the extracted archive root for `tests/file-menu.sh`
+and `tests/xuludisk-recovery.sh`. The former checks four archived menus
+through install, backup conflict, damage, restore and rollback. The latter
+exercises 20 layout cases per console mode. The MK5 GIGA and ExpressCard
+short FAT16 layout is accepted by both chain readers only within the
+addressable cluster range and only with agreeing mirrored FAT sectors.

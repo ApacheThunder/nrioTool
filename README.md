@@ -21,6 +21,17 @@ Tested carts include
 A cart being listed or identified by Check Cart does not mean every write
 operation supports its hardware or current boot layout.
 
+## Standalone XuluDisk Manager build
+
+To include the verified XuluDisk 0.5.1 firmware in a clean build, set
+`NRIO_XULUDISK_FILE` to the absolute path of the matching `XuluDisk.nds`
+before running make. The packager verifies the SHA-256 and stops on a
+different image. Clean the build when changing this setting. No cart
+backup belongs in the source `nrioFiles` folder.
+
+See [the read-only review and recovery steps](docs/update-and-format.md#xuludisk-manager).
+Installing nrioTool on SD does not install firmware on the cart.
+
 ## Start here
 
 If you’re not sure what went wrong, open **Utility Menu → Check Cart** first.
@@ -55,6 +66,12 @@ file only, with no online lookup.
 | HB-save | A71B9D02 | 2 Mbit homebrew save support |
 | DB+288 | E1B99490 | Adds 288 fallback save types |
 | Power | 79837DC6 | Charging indicator and power sampling |
+| Startup | DF458925 | Use the selected theme during save writeback |
+| Bank check | 4D59E05B | Identify which 4 Mbit launch check failed |
+| Bank retry | 4F4E9A16 | Retry stable 4 Mbit data with redundant ECC |
+| Legacy FAT | F2D937F7 | Read bounded stock ExpressCard and MK5 GIGA file chains |
+| Mirrored | D4363CD8 | Recognize the same mirrored FAT16 geometry across brands |
+| Split map | B2E68D39 | Discover split ROM chunks on the first mapping pass |
 
 The labels identify exact menu images. A rebuild with a different checksum
 may show as unknown even if it includes the same features.
@@ -389,11 +406,16 @@ after programming.
 For a managed six-allocation uDisk session, add
 `--previous-udisk /path/to/previous/XuluDisk.nds` to compare with a
 trusted copy of the firmware that was on the cart **before** the update.
-For an upgrade from v0.4.1 to v0.5, supply v0.4.1. The tool checks the
+For an upgrade from v0.5 to v0.5.1, supply v0.5. The tool checks the
 secondary map, reconstructs the payload in memory by physical address,
 and compares all 768 KiB including the erased tail. It reports the first
 mismatch without extracting or writing an image. Use the basic check
 alone for custom layouts or when the previous file is unavailable.
+
+If the manager preserved the entire table and backed up only firmware
+blocks, use `--previous-payload /path/to/previous/XuluDisk.nds`. This
+mode checks all six allocations, rejects extra or missing blocks and
+explicitly reports that the backup contains no map evidence.
 
 The report counts completed block checks in backup order. For uDisk
 updates, even 4/4 or 7/7 can be followed by an interruption before the

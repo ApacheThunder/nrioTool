@@ -2,6 +2,7 @@
 // background and its palette on stdin (palette first).
 #include "ui/operation-view.h"
 #include <cassert>
+#include <initializer_list>
 
 static uint8_t pixels[256*192], art[256*192];
 static uint16_t pal[256], original[256];
@@ -23,6 +24,22 @@ int main(int argc,char **argv) {
         if (render) fwrite(pixels,sizeof pixels,1,stdout);
         if (cancel) assert(pixels[177*256+6]==WORK_ACCENT);
     };
+    page("Review passed","Sunny Flash recovery\nTarget\tXuluDisk 0.5.1\nSource\tBuilt in\n"
+         "Blocks checked\t3\nStock backup verified\n#Next, return and select\nInstall / update XuluDisk","A / B   Back");
+    page("Sunny Flash recovery","!Experimental recovery\nXuluDisk 0.5.1 / 3 blocks\nKeep both backups\n"
+         "region-004/blocks.bin\nsd:/nrioFiles/region-999\nKeep power connected.\nHold L and R, then press A.",
+         "L + R + A   Write","B   Cancel");
+    page("Stock backup needed","Find your original blocks.bin.\n#Copy it into either folder\n"
+         "nrioFiles/region-004/\nnrioFiles/\nUse this cart's backup only.\nNo changes made.","A / B   Back");
+    page("Write stopped","!Update incomplete\nVerified blocks\t2 / 3\nDo not retry or format.\n"
+         "#Keep this backup folder\nsd:/nrioFiles/region-999\nKeep the original backup too.","A / B   Back");
+    page("Write complete","XuluDisk 0.5.1 verified.\nSafe mode kept.\n#Keep your backup folder\n"
+         "sd:/nrioFiles/region-999\nPower off. Hold L + R when\nstarting the N-Card to check\nrecovery.","A / B   Back");
+    for (const char *line: {"Install / update XuluDisk","Find your original blocks.bin.",
+                            "Keep the original backup too.","sd:/nrioFiles/region-999",
+                            "starting the N-Card to check","Use this cart's backup only.",
+                            "XuluDisk 0.5.1 / 3 blocks","Copy it into either folder"})
+        assert(ui::measure(line)<=228);
     page("Restore stock XMenu","#Stock source\ncart:/DSYSTEM/XMENU.BAK\nStock CRC32\tD766D235\n"
          "XuluMenu CRC32\tC8806839\n#SD rollback file\nsd:/nrioFiles/C8806839.XUL","Read-only review");
     page("Confirm restore","!Replace cart:/xmenu.dat?\nRestore the verified stock menu.\n"

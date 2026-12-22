@@ -22,7 +22,8 @@
 ------------------------------------------------------------------*/
 #include <stdint.h>
 
-void iconTitleInit (void);
+void iconTitleInit(bool messageOnly=false);
+void startupConsole();
 bool browserInit();
 void browserPage(int count, const char *names[], const bool dirs[]);
 void browserShow(int index, int total, const char *names[], uint32_t fileBytes,bool slide,const char *notice=nullptr);

@@ -40,7 +40,7 @@ checkarm9:
 	$(MAKE) -C arm9
 
 #---------------------------------------------------------------------------------
-$(TARGET).nds : $(NITRO_FILES) $(wildcard $(NITRO_FILES)/*) prepare_nitrofs.py arm7/$(TARGET).elf arm9/$(TARGET).elf nrio.dldi
+$(TARGET).nds : $(NRIO_XULUDISK_FILE) $(NITRO_FILES) $(wildcard $(NITRO_FILES)/*) prepare_nitrofs.py arm7/$(TARGET).elf arm9/$(TARGET).elf nrio.dldi
 	@python3 prepare_nitrofs.py "$(CURDIR)"
 	@ndstool	-c $@ -7 arm7/$(TARGET).elf -9 arm9/$(TARGET).elf \
 				-b $(CURDIR)/icon.bmp "NAND Cart Tool;For N-Card/Clones;By Apache Thunder" \

@@ -1,6 +1,14 @@
 #include "bank-setup.h"
 #include "udisk/updater.h"
 #include <string.h>
+#include <stdio.h>
+#ifdef ARM9
+#include <nds.h>
+#else
+typedef uint32_t u32;
+typedef uint8_t u8;
+#endif
+#include "../../../XuluMenu/arm9/nrio-driver/card/nand_ecc.h"
 
 static bool blank(const uint8_t *p, size_t n)
 {
@@ -47,24 +55,98 @@ enum registration bank_registration(const struct bank_device *d, const uint8_t *
     return REGISTERED;
 }
 
-bool bank_pair_check(const struct bank_device *d, const struct bank_pair *p,
-                     enum bank_state state[2], uint8_t *work)
+typedef struct {
+    _Alignas(4) uint8_t data[BANK_PAGE], spare[64];
+} raw_page;
+_Static_assert(sizeof(raw_page) == SETUP_PAGE, "unexpected padding");
+// A failed validation stays failed, even if the follow-up reads agree.
+// Reuse the two bank buffers. Do not export any save data or arm a writer.
+static void diagnose(const struct bank_device *d, struct bank_job *j, unsigned bank)
+{
+    raw_page *a = (raw_page *)j->work, *b = (raw_page *)(j->work + BANK_BYTES);
+    const uint32_t base = j->plan.pair.addr[bank];
+    char reason[48] = {0};
+    unsigned first = 0, bad = 0, empty = 0;
+    for (unsigned i = 0; i < BANK_BYTES / BANK_PAGE; ++i) {
+        uint32_t at = base + i * BANK_PAGE;
+        if (!d->read(at, a->data, a->spare) || !d->read(at, b->data, b->spare)) {
+            snprintf(j->review, sizeof j->review, "Bank %u page %u\nRead failed at %08lX",
+                     bank + 1, i, (unsigned long)at);
+            return;
+        }
+        if (memcmp(a, b, sizeof *a)) {
+            snprintf(j->review, sizeof j->review, "Bank %u page %u\n%s reads differ",
+                     bank + 1, i, memcmp(a->data, b->data, BANK_PAGE) ? "Data" : "Spare");
+            return;
+        }
+        const uint8_t *s = a->spare;
+        if (blank(s, 64) && blank(a->data, BANK_PAGE)) {
+            ++empty;
+            continue;
+        }
+        if (memcmp(s, "\x55\xaa\x55\xaa", 4) || s[7] || s[11] || s[15]) {
+            if (bad++ == 0) {
+                first = i;
+                snprintf(reason, sizeof reason, "Spare %02X%02X%02X%02X %02X%02X%02X",
+                         s[0],s[1],s[2],s[3],s[7],s[11],s[15]);
+            }
+            continue;
+        }
+        for (unsigned k = 0; k < 4; ++k) {
+            uint8_t ecc[3];
+            nrio_calculate_sector_ecc((const uint32_t *)(a->data + k * 512), ecc);
+            unsigned matches = 0;
+            for (unsigned copy = 4; copy <= 12; copy += 4)
+                matches += !memcmp(s + k * 16 + copy, ecc, 3);
+            if (matches != 3) {
+                if (bad++ == 0) {
+                    first = i;
+                    snprintf(reason, sizeof reason, "Sector %u ECC copies OK %u/3", k, matches);
+                }
+                break;
+            }
+        }
+    }
+    if (bad)
+        snprintf(j->review, sizeof j->review,
+                 "Bank %u first bad page %u\n%s\n%u failed, %u erased\nRepeat reads match",
+                 bank + 1, first, reason, bad, empty);
+    else if (empty && empty != BANK_BYTES / BANK_PAGE)
+        snprintf(j->review, sizeof j->review, "Bank %u mixed pages\n%u erased, %u data\nRepeat reads match",
+                 bank + 1, empty, BANK_BYTES / BANK_PAGE - empty);
+    else
+        snprintf(j->review, sizeof j->review, "Bank %u failed earlier\nRepeat reads now agree", bank + 1);
+}
+
+static bool check_pair(const struct bank_device *d, const struct bank_pair *p,
+                       enum bank_state state[2], uint8_t *work, struct bank_job *review)
 {
     if (!bank_geometry_ok(d) || !bank_layout(d, p) || !work)
         return false;
     for (unsigned i = 0; i < 2; ++i) {
         state[i] = bank_read(d, p, i, work);
         if (state[i] == BANK_INVALID || bank_read(d, p, i, work + BANK_BYTES) != state[i] ||
-            memcmp(work, work + BANK_BYTES, BANK_BYTES))
+            memcmp(work, work + BANK_BYTES, BANK_BYTES)) {
+            if (review) diagnose(d, review, i);
             return false;
+        }
     }
-    return state[0] == BANK_DATA || state[1] == BANK_DATA;
+    if (state[0] == BANK_DATA || state[1] == BANK_DATA) return true;
+    if (review) strcpy(review->review, "Both banks erased");
+    return false;
 }
 
-typedef struct {
-    _Alignas(4) uint8_t data[BANK_PAGE], spare[64];
-} raw_page;
-_Static_assert(sizeof(raw_page) == SETUP_PAGE, "unexpected padding");
+bool bank_pair_check(const struct bank_device *d, const struct bank_pair *p,
+                     enum bank_state state[2], uint8_t *work)
+{
+    return check_pair(d, p, state, work, NULL);
+}
+
+bool bank_review_registered(const struct bank_device *d, struct bank_job *j)
+{
+    return check_pair(d, &j->plan.pair, j->states, j->work, j);
+}
+
 static bool table_read(const struct bank_device *d, raw_page *p)
 {
     const uint8_t *s = p->spare;
@@ -121,7 +203,7 @@ bool bank_plan_empty(const struct bank_device *d, const uint8_t *image, struct b
     return p->blank >= 2 && bank_layout(d, &p->pair);
 }
 
-#ifndef NRIO_BANK_INSPECT_ONLY
+#if !defined(NRIO_BANK_INSPECT_ONLY) && !defined(NRIO_BANK_REPLACE)
 static void seed(raw_page *p)
 {
     memset(p, 255, sizeof *p);

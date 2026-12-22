@@ -28,6 +28,27 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
     arm9/source/recovery_nand/restore.c -Wl,--gc-sections -o "$tmp/check"
 report_tests="$PWD/tests/region-report.py"
 report_tool="$PWD/tools/region_report.py"
+if [ -n "${NRIO_ARCHIVE:-}" ]; then
+    dumps=$(realpath "$NRIO_ARCHIVE/DS Fire Link/Dumps")
+    (cd "$tmp" && ./check --map-variants "$safe" "$disk" "$dumps/16GBit/nrio_data.bin" "$dumps/8GBit/nrio_data.bin")
+fi
+if [ -n "${NRIO_SUNNY_CAPTURE:-}" ]; then
+    capture=$(realpath "$NRIO_SUNNY_CAPTURE")
+    mkdir -p "$tmp/recovery/manager/region-004"
+    cp "$capture/blocks.bin" "$tmp/recovery/blocks.bin"
+    cp "$capture/blocks.bin" "$tmp/recovery/manager/region-004/"
+    unzip -p "$capture/block0-000.zip" spare.bin > "$tmp/recovery/spare"
+    (cd "$tmp/recovery" && ../check --sunny-recovery "$capture/nrio_data.bin" "$disk")
+fi
+if [ -n "${NRIO_SUNNY_MAIN:-}" ]; then
+    sunny=$(realpath "$NRIO_SUNNY_MAIN")
+    (cd "$tmp" && ./check --sunny-review "$sunny" > sunny.log)
+    for line in 'Stock uDisk 1.45  6/6' 'Primary map differs' 'Safe ROM + padding differs' \
+                'Secondary map differs' 'First difference 00080000' 'First difference 00120000'; do
+        test "$(grep -Fxc "$line" "$tmp/sunny.log")" = 3
+    done
+    echo "PASS Sunny Flash read-only replay"
+fi
 cd "$tmp"
 
 if [ "$#" -ge 3 ]; then

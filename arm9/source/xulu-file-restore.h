@@ -43,6 +43,22 @@ inline bool otherTransaction()
            present("cart:/DSYSTEM/BANKNEW.TMP");
 }
 
+// Match complete images, including the boot code outside the three
+// resources used for bank support. Never infer the version from a name.
+inline bool identifyStock(const char *path, nrio_file_id bundled, nrio_file_id &found)
+{
+    nrio_file_id actual{};
+    if (!nrio_file_identify(path, limit, &actual)) return false;
+    if (!same(actual, bundled)) {
+        const bool archived =
+            (actual.bytes == 0x140000 && (actual.crc == 0x1dc78c29 || actual.crc == 0xeb9a248c)) ||
+            (actual.bytes == 0x100000 && (actual.crc == 0xb20bc417 || actual.crc == 0x721c4854));
+        if (!archived || !stock(path)) return false;
+    }
+    found = actual;
+    return true;
+}
+
 // No changes during review. Only accept a backup matching the complete
 // supported stock build. The resource signature alone does not cover boot code.
 inline const char *reviewRestore(RestorePlan &plan)
@@ -55,7 +71,8 @@ inline const char *reviewRestore(RestorePlan &plan)
         return "Cannot read xmenu.dat.";
     // Power can fail after publication but before the final remount.
     // Only offer cleanup for a verified pair of rollback copies.
-    plan.finishOnly = found && nrio_file_matches(live, plan.stockId);
+    const nrio_file_id bundled = plan.stockId;
+    plan.finishOnly = found && identifyStock(live, bundled, plan.stockId);
     if (plan.finishOnly && present(restoreOld) == 0)
         return "Stock XMenu already installed.";
     if (!saveIdle())
@@ -67,10 +84,13 @@ inline const char *reviewRestore(RestorePlan &plan)
         return "Cannot check XMENU.BAK.";
     if (!cart && !sd)
         return "No stock XMENU.BAK found.";
-    if ((cart && !nrio_file_matches(backup, plan.stockId)) ||
-        (sd && !nrio_file_matches(sdBackup, plan.stockId)))
-        return "Stock backup mismatch.\nKeep both copies.";
     plan.from = cart ? backup : sdBackup;
+    nrio_file_id sourceId{};
+    if (!identifyStock(plan.from, bundled, sourceId) ||
+        (plan.finishOnly && !same(sourceId, plan.stockId)) ||
+        (cart && sd && !nrio_file_matches(sdBackup, sourceId)))
+        return "Stock backup mismatch.\nKeep both copies.";
+    plan.stockId = sourceId;
 
     int old = present(restoreOld), next = present(restoreNew);
     if (old < 0 || next < 0 || present(restoreTemp))

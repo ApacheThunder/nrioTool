@@ -30,6 +30,13 @@ bool bank_layout(const struct bank_device *dev, const struct bank_pair *pair);
 bool bank_lookup(const struct bank_device *dev, struct bank_pair *pair);
 enum bank_state bank_read(const struct bank_device *dev, const struct bank_pair *pair,
                           unsigned index, uint8_t *data);
+#ifdef XULU_BRIDGE
+#define bank_read_save bank_read
+#else
+// Launch and pending-save reads only. Keep diagnostics and write verification strict.
+enum bank_state bank_read_save(const struct bank_device *dev, const struct bank_pair *pair,
+                               unsigned index, uint8_t *data);
+#endif
 bool bank_restore(const struct bank_device *dev, const struct bank_pair *pair, const uint8_t *save,
                   uint8_t *verify);
 bool bank_verify_worker(void);

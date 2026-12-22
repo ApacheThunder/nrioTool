@@ -58,7 +58,15 @@ image = b'\x1e'*661568
 payload = image.ljust(0xc0000,b'\xff')
 for size in (0x20000,0x40000):
     blocks = {0x80000+i:payload[i:i+size] for i in range(0,len(payload),size)}
+    expect_invalid(blocks,image)
+    assert 'No map evidence' in compare_udisk(blocks,image,payload_only=True)[0]
     blocks[0x40000] = bytes(table).ljust(size,b'\xff')
+    try:
+        compare_udisk(blocks,image,payload_only=True)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('Payload mode ignored an extra block')
     expect_invalid(blocks,image)  # A matching prefix alone is insufficient.
     for i in range(48,0x10000//4):
         struct.pack_into('<I',table,4*i,(0xffffffff+(i%8)*0x4000)&0xffffffff)

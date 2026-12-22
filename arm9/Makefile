@@ -139,7 +139,9 @@ udisk-setup.o: CFLAGS += $(UI_FRAME_FLAGS)
 # Qualification programs raw NAND and is opt-in during hardware validation.
 .PHONY: bank-mode
 bank-menu.o bank-files.o bank-setup.o: bank-mode
-ifneq ($(BANK_WRITE),1)
+ifeq ($(BANK_REPLACE),1)
+bank-menu.o bank-files.o bank-setup.o: CFLAGS += -DNRIO_BANK_REPLACE
+else ifneq ($(BANK_WRITE),1)
 bank-menu.o bank-files.o bank-setup.o: CFLAGS += -DNRIO_BANK_INSPECT_ONLY
 endif
 

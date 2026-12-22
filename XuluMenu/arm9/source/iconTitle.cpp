@@ -62,13 +62,50 @@ static void present(unsigned dirty) {
     });
 }
 
-void iconTitleInit() {
+static unsigned readSkin(Skin &skin,const char *name,Banner *icons) {
+    unsigned loaded=0;
+    if (strcmp(name,".")) {
+        char folder[160];
+        if (*name) snprintf(folder,sizeof(folder),"fat:/DSYSTEM/THEMES/%.95s",name);
+        else strcpy(folder,"fat:/DSYSTEM");
+        loaded=loadTheme(skin,folder,icons,!icons);
+    } else if (icons) {
+        for (int i=0;i<3;++i) icons[i].reset(false);
+    }
+    if (!(loaded&browser::Upper)) decompress(hbmenu_bannerBitmap,skin.top,LZ77);
+    if (!(loaded&browser::Lower)) decompress(consolebgBitmap,skin.bottom,LZ77);
+    return loaded;
+}
+
+// Do not hold artwork or browser buffers across pending save recovery.
+static Skin *startup;
+void iconTitleInit(bool messageOnly) {
+    if (!messageOnly && strcmp(prefs.theme,".")) {
+        startup=new(std::nothrow) Skin;
+        if (startup) readSkin(*startup,prefs.theme,nullptr);
+    }
     videoSetMode(MODE_4_2D);
     vramSetPrimaryBanks(VRAM_A_MAIN_BG, VRAM_B_MAIN_SPRITE, VRAM_C_LCD, VRAM_D_LCD);
     mainScreen=bgGetGfxPtr(bgInit(3,BgType_Bmp16,BgSize_B16_256x256,0,0));
-    decompress(hbmenu_bannerBitmap,mainScreen,LZ77Vram);
+    if (startup) memcpy(mainScreen,startup->top,sizeof startup->top);
+    else decompress(hbmenu_bannerBitmap,mainScreen,LZ77Vram);
     bgUpdate();
-    ui::label(mainScreen,8,136,240,"XuluMenu",white,ui::Center);
+    ui::label(mainScreen,8,136,240,"XuluMenu",
+              startup && startup->legacy?startup->colors[Message]:white,ui::Center);
+}
+
+// initConsole sets the default palette and spinner, so apply the theme last.
+void startupConsole() {
+    if (!startup) {
+        decompress(consolebgBitmap,touchScreen,LZ77Vram);
+        return;
+    }
+    memcpy(touchScreen,startup->bottom,sizeof startup->bottom);
+    ui::consoleInk(startup->colors[startup->legacy?Message:HeadText],
+                   startup->colors[Head],startup->bottom[0]);
+    xulu_spinner_colors(startup->wait);
+    delete startup;
+    startup=nullptr;
 }
 
 struct CachedBanner {
@@ -109,15 +146,7 @@ static bool loadSkin(const char *name) {
     Skin &s=view->skin;
     s.~Skin();
     new(&s) Skin;
-    char folder[160];
-    unsigned loaded=0;
-    if (strcmp(name,".")) {
-        if (*name) snprintf(folder,sizeof(folder),"fat:/DSYSTEM/THEMES/%.95s",name);
-        else strcpy(folder,"fat:/DSYSTEM");
-        loaded=loadTheme(s,folder,view->icons);
-    } else for (auto &icon:view->icons) icon.reset(false);
-    if (!(loaded&browser::Upper)) decompress(hbmenu_bannerBitmap,s.top,LZ77);
-    if (!(loaded&browser::Lower)) decompress(consolebgBitmap,s.bottom,LZ77);
+    unsigned loaded=readSkin(s,name,view->icons);
     xulu_spinner_colors(s.wait);
     return !*name || !strcmp(name,".") || loaded;
 }

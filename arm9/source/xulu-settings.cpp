@@ -252,7 +252,8 @@ static const char *backupState(const char *path, nrio_file_id stock) {
     int found = filemenu::present(path);
     if (!found) return "absent";
     if (found < 0 || !stock.bytes) return "unknown";
-    return nrio_file_matches(path, stock) ? "verified" : "mismatch";
+    nrio_file_id actual{};
+    return filemenu::identifyStock(path, stock, actual) ? "verified" : "mismatch";
 }
 
 enum class Receipt { Checks, Library, Incomplete };
@@ -356,7 +357,7 @@ void RunCartChecks() {
     OperationPage(true,"Read-only diagnostics","Checking menu, saves and banks.\n"
                   "The report is saved to the SD.","No changes to the N-Card",nullptr);
     filemenu::showStep("Checking bundle...");
-    static char report[1536], owner[XULU_SAVE_PATH_BYTES], bankDetails[160];
+    static char report[1536], owner[XULU_SAVE_PATH_BYTES], bankDetails[256];
     static XuluConfig config{};
     nrio_xulu_manifest m{};
     nrio_file_id installed{}, stock{};

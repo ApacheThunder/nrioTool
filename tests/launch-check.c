@@ -125,7 +125,56 @@ static void check_fat12(const char *boot_sector) {
     assert(nrio_check_launch_chain(read_fat12,NULL,&f,341,1,&chain)==NRIO_LAUNCH_CHAIN_LAYOUT);
 }
 
+static unsigned mode, visits;
+static bool sector(void *context, uint32_t at, uint8_t *b)
+{
+    (void)context;
+    memset(b, 0, 512);
+    if (!at) {
+        b[0]=0xeb;
+        memcpy(b+3,"DSGBAFLS",8);
+        if (mode==1) b[3]='X';
+        b[12]=2; b[13]=128; b[14]=14; b[16]=2; b[18]=8;
+        b[22]=121; b[32]=0xc0; b[33]=0xb6; b[34]=0x3c;
+        if (mode==5) b[22]=120;
+        memcpy(b+54,"FAT16   ",8);
+        b[510]=0x55; b[511]=0xaa;
+        return true;
+    }
+    assert(at==14 || at==135 || at==134 || at==255);
+    if (mode==2 && at==135) return false;
+    unsigned next=mode==3 ? 30976 : 30975;
+    if (mode==4 && at==135) next=12;
+    b[4]=next; b[5]=next>>8;
+    b[510]=b[511]=0xff;
+    return true;
+}
+static bool legacy_visit(void *context, uint32_t first, uint32_t n)
+{
+    (void)context;
+    assert(n==128 && (first==384 || first==384+(30975-2)*128));
+    ++visits;
+    return true;
+}
+static void legacy(void)
+{
+    struct nrio_launch_chain chain;
+    const int expected[]={NRIO_LAUNCH_CHAIN_OK,NRIO_LAUNCH_CHAIN_OK,NRIO_LAUNCH_CHAIN_IO,
+                          NRIO_LAUNCH_CHAIN_INVALID,NRIO_LAUNCH_CHAIN_INVALID,NRIO_LAUNCH_CHAIN_LAYOUT};
+    for (mode=0;mode<6;++mode) {
+        visits=0;
+        int rc=nrio_walk_launch_chain(sector,NULL,legacy_visit,NULL,2,131072,&chain);
+        assert(rc==expected[mode]);
+        assert(visits==(mode<2 ? 2 : (mode==5 ? 0 : 1)));
+    }
+    mode=visits=0;
+    assert(nrio_walk_launch_chain(sector,NULL,legacy_visit,NULL,30976,1,&chain)==NRIO_LAUNCH_CHAIN_INVALID);
+    assert(!visits);
+    puts("PASS bounded legacy FAT16, mirror failure and disagreement, out-of-table links");
+}
+
 int main(int argc, char **argv) {
+    legacy();
     struct fake f={0};
     struct nrio_launch_chain chain;
     for (int i=0; i<3; i++) {

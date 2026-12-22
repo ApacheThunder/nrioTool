@@ -353,19 +353,28 @@ static bool collect_repairs(const char *path, nrio_launch_read read, void *disk,
     size_t n = strlen(path);
     if (n <= 4 || n >= 256 || path[n-4] != '.') return false;
     memcpy(name, path, n-4);
+    const char *available = NULL;
     for (unsigned i=0;i<2;i++) {
-        memcpy(name+n-4, i ? ".FX2" : ".FIX", 5);
-        if (stat(name, &st)) return errno == ENOENT;
+        const char *extension = i ? ".FX2" : ".FIX";
+        memcpy(name+n-4, extension, 5);
+        if (stat(name, &st)) {
+            if (errno != ENOENT) return false;
+            if (!available) available = extension;
+            continue;
+        }
+        // Ignore unrelated or incomplete files without overwriting them.
+        // The other slot may still hold a verified copy.
+        if (!S_ISREG(st.st_mode) || st.st_size <= 0 ||
+            st.st_size > MAX_REPAIRS*BANK_CHUNK || st.st_size % BANK_CHUNK) continue;
         struct xulu_native_map part;
-        if (!S_ISREG(st.st_mode) || !st.st_ino || st.st_size <= 0 ||
-            st.st_size > MAX_REPAIRS*BANK_CHUNK || st.st_size % BANK_CHUNK ||
-            xulu_collect_rom_lbas(read,disk,st.st_ino,st.st_size,copies+fix->entries,
+        if (!st.st_ino || xulu_collect_rom_lbas(read,disk,st.st_ino,st.st_size,copies+fix->entries,
                                    MAX_REPAIRS,&part)!=NRIO_LAUNCH_CHAIN_OK ||
             part.entries!=st.st_size/BANK_CHUNK) return false;
         *modified = *modified*33u + st.st_mtime;
         fix->entries += part.entries;
     }
-    name[0]=0; // Neither file may be replaced.
+    if (available) memcpy(name+n-4, available, 5);
+    else name[0]=0; // Neither file may be replaced.
     return true;
 }
 
@@ -394,9 +403,6 @@ static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mou
     const bool wasArm7 = (REG_EXMEMCNT & ARM7_OWNS_CARD) != 0;
     const DISC_INTERFACE *disk = mounted_nrio ? NULL : dldiGetInternal();
     const bool force = (keysHeld() & KEY_L) != 0;
-    // Ordinary games keep the direct map path. A split is the only
-    // reason to retry with logical LBAs and repair files retained.
-    bool repairs = banked != 0;
     bool second = false;
     unsigned created = 0;
     struct b7_cache *carry = NULL;
@@ -429,10 +435,9 @@ rebuild: ;
         struct xulu_native_map fix = {0};
         uint32_t modified = 0;
         char fix_name[256];
-        if (repairs && !collect_repairs(path, read, (void *)disk, copies, &fix, &modified, fix_name)) {
-            puts("Invalid B7 .FIX file.");
-            goto done;
-        }
+        // FAT reads must precede direct NAND access. Ignore an unrelated
+        // sidecar on ordinary titles unless a split actually needs repair.
+        bool pool_ok = collect_repairs(path, read, (void *)disk, copies, &fix, &modified, fix_name);
         sysSetCardOwner(BUS_OWNER_ARM9);
         if (!mounted_nrio && !DLDI_Startup()) {
             puts("Could not start NRIO mapping.");
@@ -443,30 +448,28 @@ rebuild: ;
             puts("NRIO read differs from file.");
             goto done;
         }
-        XULU_STEP("Mapping ROM...");
+        // Discover split chunks on the first pass for every save type.
+        // Keep the pre-translation LBAs for checked reads and never retry
+        // with a partially translated map.
         struct b7_plan plan = {0};
-        uint32_t *logical = NULL;
-        if (repairs) {
-            if ((created && fix.entries<created) || !(logical=malloc(result.entries*sizeof(*logical)))) {
-                puts("Cannot plan .FIX");
+        uint32_t *logical = malloc(result.entries*sizeof(*logical));
+        if (logical) memcpy(logical, map, result.entries*sizeof(*logical));
+        plan.logical = logical;
+        status = b7_discover(map,&result,physical_sector,equal_pending_pages);
+        if (status == NRIO_LAUNCH_CHAIN_OK) {
+            bool repairs = banked != 0;
+            for (unsigned i=0; !repairs && i<result.entries; ++i)
+                repairs = map[i] == UINT32_MAX;
+            if (nrio_bus_fault || (repairs && (!logical || !pool_ok ||
+                (created && fix.entries < created)))) {
+                puts(nrio_bus_fault ? "NAND read failed during mapping." :
+                     !logical ? "Not enough RAM for repairs." :
+                     !pool_ok ? "Invalid B7 .FIX file." : "New repair file is incomplete.");
+                free(logical);
                 if (!mounted_nrio) DLDI_Shutdown();
                 goto done;
             }
-            memcpy(logical, map, result.entries*sizeof(*logical));
-            plan.logical = logical;
-            status = b7_discover(map,&result,physical_sector,equal_pending_pages);
-            if (status == NRIO_LAUNCH_CHAIN_OK) XULU_STEP("Checking repairs...");
-        } else {
-            status = xulu_resolve_rom_map(physical_sector,equal_pending_pages,NULL,map,&result);
-            if (status != NRIO_LAUNCH_CHAIN_OK && result.failure == XULU_MAP_SPLIT && !nrio_bus_fault) {
-                // Resolution overwrote earlier LBAs. Recollect the entire
-                // chain before reading the split through the checked driver.
-                if (!mounted_nrio) DLDI_Shutdown();
-                repairs = true;
-                goto rebuild;
-            }
-        }
-        if (status == NRIO_LAUNCH_CHAIN_OK) {
+            if (repairs) XULU_STEP("Checking repairs...");
             struct b7_key key = {B7_MAGIC, b7_hash(header, sizeof(header)), bytes,
                 st->st_ino, st->st_mtime, result.entries, chain, fix.entries,
                 0, modified, banked};
@@ -474,7 +477,7 @@ rebuild: ;
             if (repairs && (nrio_bus_fault || !verify_repairs(map, copies, &fix, key,
                     !banked ? B7_SPLITS : second ? B7_AUTO : force ? B7_MANUAL : created ? B7_AFTER_FIX : B7_AUTO,
                     &refresh, !second,
-                    logical ? &plan : NULL, &carry))) {
+                    &plan, &carry))) {
                 free(plan.data);
                 free(logical);
                 puts("B7 .FIX verification failed.");
@@ -489,7 +492,7 @@ rebuild: ;
                     free(plan.data);
                     goto done;
                 }
-                XULU_COUNT("Adding %u chunks to %s\n",plan.count,fix.entries?"FX2":"FIX");
+                XULU_COUNT("Adding %u chunks to %s\n",plan.count,fix_name+strlen(fix_name)-3);
                 unsigned padded = b7_pad(&plan);
                 bool ok = xulu_write_fix(fix_name,plan.data,padded*BANK_CHUNK);
                 free(plan.data);

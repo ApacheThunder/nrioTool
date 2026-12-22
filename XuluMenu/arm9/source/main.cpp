@@ -32,7 +32,6 @@
 #ifndef XULU_BRIDGE
 #include "args.h"
 #include "file_browse.h"
-#include "consolebg.h"
 #include "iconTitle.h"
 #include "menu-audio.h"
 #else
@@ -58,17 +57,17 @@ void InitGUI(bool messageOnly=false) {
 	videoSetMode(MODE_0_2D);
 	BG_PALETTE[0]=ui::statusBackground;
 #else
-	iconTitleInit();
+	iconTitleInit(messageOnly);
 #endif
 	videoSetModeSub(MODE_4_2D);
 	vramSetBankC(VRAM_C_SUB_BG);
 	int bgSub = bgInitSub(3, BgType_Bmp16, BgSize_B16_256x256, 2, 0);
-#ifndef XULU_BRIDGE
-    if (!messageOnly) decompress(consolebgBitmap, bgGetGfxPtr(bgSub), LZ77Vram);
-#endif
     if (messageOnly) dmaFillHalfWords(ui::statusBackground,bgGetGfxPtr(bgSub),256*192*2);
     bgSetPriority(bgSub, 3);
     ui::initConsole();
+#ifndef XULU_BRIDGE
+    if (!messageOnly) startupConsole();
+#endif
     keysSetRepeat(19,3);
 }
 

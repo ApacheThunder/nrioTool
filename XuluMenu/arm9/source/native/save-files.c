@@ -403,7 +403,7 @@ static bool bank_snapshot(const struct bank_device *d, const struct bank_pair *p
 {
     *active=-1;
     for (unsigned i=0;i<2;i++) {
-        enum bank_state state=bank_read(d,pair,i,out+i*BANK_BYTES);
+        enum bank_state state=bank_read_save(d,pair,i,out+i*BANK_BYTES);
         if (state==BANK_INVALID) return false;
         if (state==BANK_ERASED) {
             if (*active>=0) return false;
@@ -741,8 +741,8 @@ bool irai_restore_banks(const uint8_t *image, const char *path)
         matches_file(names.ds,check,BANK_SAVE_BYTES,NULL) && bw_named_save(check,image+12) &&
         irai_same_trainer(check,save);
     if (ok) {
-        enum bank_state a=bank_read(&d,&pair,0,check);
-        enum bank_state b=bank_read(&d,&pair,1,check+BANK_BYTES);
+        enum bank_state a=bank_read_save(&d,&pair,0,check);
+        enum bank_state b=bank_read_save(&d,&pair,1,check+BANK_BYTES);
         ok=a!=BANK_INVALID && b!=BANK_INVALID && (a==BANK_DATA || b==BANK_DATA);
     }
     if (ok) ok=publish_file(BANK_OVERLAY,image,BANK_BYTES,false) &&
@@ -882,11 +882,24 @@ static enum xulu_stage_result begin_banked(const char *rom, unsigned *overlay)
     struct stat st;
     uint8_t *save=malloc(BANK_SAVE_BYTES), *check=malloc(BANK_SAVE_BYTES);
     XULU_STEP("Reading 4 Mbit save...");
-    ok=save && check && recover_previous(path,&present);
+    ok=save && check;
+    if (!ok) puts("Not enough free RAM.");
+    else if (!recover_previous(path,&present)) {
+        puts("Check save and .xulu-old.");
+        ok=false;
+    }
     if (ok && present) {
-        ok=!stat(path,&st) && st.st_size==BANK_SAVE_BYTES &&
-           read_save_prefix(path,save,BANK_SAVE_BYTES) && matches_file(path,save,BANK_SAVE_BYTES,NULL);
-        if (!ok) puts("Need a 512 KiB save.");
+        if (stat(path,&st)) {
+            puts("Cannot check save size.");
+            ok=false;
+        } else if (st.st_size!=BANK_SAVE_BYTES) {
+            puts("Need a 512 KiB save.");
+            ok=false;
+        } else {
+            ok=read_save_prefix(path,save,BANK_SAVE_BYTES) &&
+               matches_file(path,save,BANK_SAVE_BYTES,NULL);
+            if (!ok) puts("Save read or recheck failed.");
+        }
     } else if (ok) memset(save,0xff,BANK_SAVE_BYTES);
     if (ok && present) {
         struct diamond_slot slots[2];
@@ -895,35 +908,62 @@ static enum xulu_stage_result begin_banked(const char *rom, unsigned *overlay)
     }
     // Do not replace the old overlay until the backing data also checks out.
     if (ok) {
-        enum bank_state a=bank_read(&d,&pair,0,check);
-        enum bank_state b=bank_read(&d,&pair,1,check+BANK_BYTES);
+        XULU_STEP("Checking both save banks...");
+        enum bank_state a=bank_read_save(&d,&pair,0,check);
+        enum bank_state b=bank_read_save(&d,&pair,1,check+BANK_BYTES);
         ok=a!=BANK_INVALID && b!=BANK_INVALID && (a==BANK_DATA || b==BANK_DATA);
+        if (!ok) {
+            if (a==BANK_INVALID) puts("Bank 1 read or ECC failed.");
+            if (b==BANK_INVALID) puts("Bank 2 read or ECC failed.");
+            if (a==BANK_ERASED && b==BANK_ERASED) puts("Both save banks erased.");
+            puts("Run nrioTool bank check.");
+        }
     }
     // Reuse the verification buffer to compare the original ROM window.
     // Unmodified chunks stay on the ROM's own physical mapping.
     unsigned mask = 0;
     if (ok && patch == BANK_PATCH_READY) {
+        XULU_STEP("Checking ROM overlay...");
         ok = read_bank_image(rom, check);
+        if (!ok) puts("ROM reread failed.");
         for (unsigned i = 0; ok && i < 16; ++i)
             if (memcmp(image + i*BANK_CHUNK, check + i*BANK_CHUNK, BANK_CHUNK))
                 mask |= 1u << i;
-        if (!(mask & 1)) ok = false;
+        if (ok && !(mask & 1)) {
+            puts("No header patch found.");
+            ok=false;
+        }
     }
-    if (ok && patch==BANK_PATCH_READY) ok=publish_file(BANK_OVERLAY,image,BANK_BYTES,false) &&
-               matches_file(BANK_OVERLAY,image,BANK_BYTES,NULL);
+    if (ok && patch==BANK_PATCH_READY) {
+        XULU_STEP("Updating SYSTEM.SDB...");
+        ok=publish_file(BANK_OVERLAY,image,BANK_BYTES,false);
+        if (!ok) puts("SYSTEM.SDB update failed.");
+        else if (!matches_file(BANK_OVERLAY,image,BANK_BYTES,NULL)) {
+            puts("SYSTEM.SDB reread failed.");
+            ok=false;
+        }
+    }
     free(image);
     // All file writes have finished. Revalidate the live geometry and
     // both persisted addresses before allowing a raw bank restore.
     struct bank_pair confirmed;
-    if (ok) ok=open_banks(&d,&confirmed) && !memcmp(&pair,&confirmed,sizeof(pair)) &&
-               (patch!=BANK_PATCH_READY || verified_overlay(&confirmed));
+    if (ok) {
+        XULU_STEP("Rechecking bank addresses...");
+        ok=open_banks(&d,&confirmed);
+        if (ok && memcmp(&pair,&confirmed,sizeof(pair))) {
+            puts("Bank addresses changed.");
+            ok=false;
+        }
+        if (ok && patch==BANK_PATCH_READY) ok=verified_overlay(&confirmed);
+    }
     if (ok) {
         XULU_STEP("Restoring both banks...");
         ok=bank_restore(&d,&pair,save,check);
+        if (!ok) puts("Bank restore failed.");
     }
     free(check);
     free(save);
-    if (!ok) { puts("4 Mbit setup failed."); return XULU_STAGE_ERROR; }
+    if (!ok) return XULU_STAGE_ERROR;
     uint8_t record[XULU_SAVE_RECORD_BYTES];
     const size_t size=xulu_bank_record(name,record);
     if (!create_record(record,size)) return XULU_STAGE_ERROR;

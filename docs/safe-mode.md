@@ -127,3 +127,24 @@ another page is unstable or the layout is not recognized.
   `0x3000–0x7FFF`. This is a hardware finding for that layout, not a
   general rule that this range can be erased on every cart.
 - Replacement diagnostics go to `nrioFiles/ADVANCED.TXT`. Staged writes keep `region-NNN/blocks.bin` and `region-NNN/SESSION.TXT` with the original main and spare bytes. Keep those if verification fails. The region extractor can verify the snapshot and export its individual blocks. [Region extractor](https://github.com/nextcode4u/DLDI-REA-Decomp/blob/main/n-card/nrioTool/unpack_region.py)
+
+### Sunny Flash boot review
+
+On the captured 8 Gbit Sunny Flash, the primary ROM has a full ARM7
+program and the secondary map continues past the six uDisk allocations.
+The standard DSi safe-mode patch and managed map checks do not apply.
+
+Use **Utility Menu → XuluDisk Manager → Review / verify (read only)**.
+The diagnostic fallback compares the primary map sector, padded safe ROM and secondary
+map with the capture, then checks each 128 KiB allocation against stock
+uDisk 1.45. Each sector is read twice. A difference identifies the start
+of an allocation, not a failing page. Even 6/6 does not verify spare bytes
+or establish that the cart boots. Keep the original backup after a failed
+write. Safe-mode replacement remains blocked. For the single recognized
+interrupted uDisk image see [Sunny Flash recovery](update-and-format.md#interrupted-sunny-flash-installation-experimental).
+That path retains the existing safe-mode program and both maps.
+
+For host replay, set `NRIO_SUNNY_MAIN` to the locally extracted main-area
+dump when running `tests/xuludisk-recovery.sh`. Set `NRIO_SUNNY_CAPTURE`
+to a directory containing `nrio_data.bin`, `block0-000.zip` and the original
+`blocks.bin` to exercise the interrupted installation. No cart dump is distributed.
