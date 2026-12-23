@@ -41,6 +41,7 @@ static void describe(const struct bank_job *job)
 // Raw writes are bounded again at the device, including after card removal.
 static const struct bank_plan *armed;
 #ifdef NRIO_BANK_REPLACE
+extern volatile bool sdMounted;
 static uint32_t move_target;
 #endif
 static bool allowed(uint32_t at)
@@ -113,8 +114,9 @@ static const char *offer_move(struct bank_job *j, const struct bank_move *m)
     iprintf("Bank %u   %08lX > %08lX\n",index+1,(unsigned long)m->old.addr[index],
             (unsigned long)j->plan.pair.addr[index]);
     iprintf("Affected sectors  %u\n",m->faults);
-    puts("Old banks stay intact.\nBackup to SD, test spare,\ncopy and verify, then switch.\n"
-         "Keep power connected.\nX  Review    B  Cancel");
+    puts("Affects all 4 Mbit games.\nOld banks stay intact.\n"
+         "Backup to SD, test spare,\ncopy and verify, then switch.\n"
+         "X  Review repair    B  Cancel");
     unsigned key;
     do {
         if (!nrio_slot1_allowed()) return "Card changed.";
@@ -123,7 +125,11 @@ static const char *offer_move(struct bank_job *j, const struct bank_move *m)
         key=keysDown() & (KEY_X|KEY_B);
     } while (!key);
     if (key & KEY_B) return "Cancelled. No changes.";
-    puts("Experimental NAND write.\nHold L + R + A for 3 seconds.\nB cancels.");
+    consoleClear();
+    puts("Confirm bank repair\nExperimental NAND write.");
+    iprintf("Move bank %u to %08lX\n",index+1,(unsigned long)j->plan.pair.addr[index]);
+    puts("Keep power connected.\nRelease all buttons first.\n"
+         "Hold L + R + A for 3 seconds.\nB cancels.");
     // Require a release after X before counting the write chord.
     do {
         if (!nrio_slot1_allowed()) return "Card changed.";
@@ -153,7 +159,7 @@ static const char *offer_move(struct bank_job *j, const struct bank_move *m)
     nrioTool_unmount_setup_cart();
     if (!ok) return "Recheck failed. Keep backup.";
     j->review[0]=0;
-    return "New bank verified.\nOld bank and backup kept.";
+    return "New bank verified.\nOld bank and backup kept.\nRetry the game in XuluMenu.";
 }
 #else
 static const char *offer(struct bank_job *j)
@@ -222,9 +228,14 @@ void nrio_bank_menu(void)
 #ifdef NRIO_BANK_REPLACE
         struct bank_move move = {0};
         bool requested = job.review[0] && nrio_slot1_allowed();
-        if (requested) msg=bank_move_plan(&d,&job,&move,progress);
+        if (requested && !sdMounted)
+            msg="Repair needs an SD backup.\nRun from the DSi SD.";
+        else if (requested) {
+            puts("Checking for a safe spare...");
+            msg=bank_move_plan(&d,&job,&move,progress);
+        }
         nrioTool_unmount_setup_cart();
-        if (requested && !msg) {
+        if (requested && !msg && nrio_slot1_allowed()) {
             read_only=false;
             msg=offer_move(&job,&move);
         } else if (!msg) msg="Unregistered. Preview only.";

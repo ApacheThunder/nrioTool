@@ -136,12 +136,16 @@ snapshot-menu.o rom-dump-ui.o file-browser.o name-editor.o sd-recovery.o \
 udisk-setup.o: CFLAGS += $(UI_FRAME_FLAGS)
 
 # Always rebuild the three setup objects across inspection / writer switches.
-# Qualification programs raw NAND and is opt-in during hardware validation.
+# Normal builds can move a recoverable registered bank to an erased spare.
+# First-time provisioning is a separate developer build. BANK_REPLACE=0
+# keeps the inspection-only variant available.
 .PHONY: bank-mode
 bank-menu.o bank-files.o bank-setup.o: bank-mode
-ifeq ($(BANK_REPLACE),1)
+ifeq ($(BANK_WRITE),1)
+# Provisioning only. Never link both writers.
+else ifneq ($(BANK_REPLACE),0)
 bank-menu.o bank-files.o bank-setup.o: CFLAGS += -DNRIO_BANK_REPLACE
-else ifneq ($(BANK_WRITE),1)
+else
 bank-menu.o bank-files.o bank-setup.o: CFLAGS += -DNRIO_BANK_INSPECT_ONLY
 endif
 

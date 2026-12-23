@@ -28,8 +28,9 @@ def replay(mode):
     start = symbols['__bss_start__']
     u.mem_write(start, bytes(symbols['__bss_end__']-start))
     u.mem_write(stop+16, b'Stopped by test\0')
+    if moving: u.mem_write(symbols["sdMounted"],bytes([mode!="no SD"]))
     events, lines = [], []
-    down = ([B] if mode == 'blocked' else [X | B if mode == 'back' else X, B])
+    down = ([B] if mode in ('blocked','no SD','no spare') else [X | B if mode == 'back' else X, B])
     held = [confirm]*180
     if mode == 'cancel':
         held[-1] |= B
@@ -65,6 +66,8 @@ def replay(mode):
                     result = stop+16
             if name == 'bank_inspect' and mode == 'blocked':
                 result = stop+16
+            elif name == 'bank_move_plan' and mode == 'no spare':
+                result = stop+16
             elif name == backup:
                 assert not held
                 result = int(mode != 'backup')
@@ -90,7 +93,7 @@ def replay(mode):
     assert u.reg_read(UC_ARM_REG_PC) == stop and not down, (mode, events, hex(u.reg_read(UC_ARM_REG_PC)), down, lines[:6])
     expected = ['nrioTool_check_cart_filesystem','nrioTool_mount_report_cart','bank_inspect',
                 'nrioTool_unmount_setup_cart']
-    if mode not in ('blocked','back','cancel','release'):
+    if mode not in ('blocked','no SD','no spare','back','cancel','release'):
         expected.append(backup)
         if mode != 'backup':
             expected.append('nrioTool_mount_setup_cart')
@@ -100,7 +103,7 @@ def replay(mode):
                     expected.append('nrioTool_mount_report_cart')
                     if mode != 'remount':
                         expected.extend([verify,'nrioTool_unmount_setup_cart'])
-    if moving and mode != 'blocked':
+    if moving and mode not in ('blocked','no SD'):
         expected.insert(3,'bank_move_plan')
     assert events == expected + ['bank_job_free'], (mode, events)
     success = b'New bank verified.' if moving else b'Banks installed and verified.'
@@ -112,6 +115,9 @@ for case in ('blocked','back','cancel','release','backup','mount','install','rem
 print('PASS 10 linked ARM9 bank setup cases including cancellation, writer scope and read-only recheck')
 
 if moving:
+    replay('no SD')
+    replay('no spare')
+    print('PASS missing SD and unavailable spare never arm the writer')
     assert 'bank_qualify_empty' not in symbols and 'bank_install' not in symbols
     u=Uc(UC_ARCH_ARM,UC_MODE_ARM)
     u.mem_map(base,0x1000000)

@@ -1,4 +1,4 @@
-// Included by bank-files.c in the replacement-only build. Never called
+// Included by bank-files.c for registered bank recovery. Never called
 // by the launcher, the automatic QA report, or the provisioning flow.
 #include "udisk/updater.h"
 

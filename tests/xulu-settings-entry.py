@@ -197,7 +197,9 @@ del status_cart, status_bundle, stubs["nrio_file_identify"]
 print("PASS linked status labels, checksums, upgrade direction and unknown CRC")
 
 # A regular build must remain read-only even on an eligible blank cart.
-assert not {"bank_install", "bank_backup", "bank_qualify_empty", "bank_verify_install"} & sym.keys()
+assert not {"bank_install", "bank_qualify_empty", "bank_verify_install"} & sym.keys()
+assert {"bank_move_plan", "bank_move_install", "bank_move_verify"} <= sym.keys()
+stubs.update(bank_move_plan=STOP+4, bank_move_backup=0, bank_move_install=STOP+4, free=0)
 stubs.update(bank_inspect=STOP+4, bank_job_free=0)
 for mounted,eligible in ((0,False),(1,True),(1,False)):
     stubs["nrioTool_mount_report_cart"] = mounted
@@ -212,7 +214,8 @@ for mounted,eligible in ((0,False),(1,True),(1,False)):
     assert events.count("bank_inspect") == events.count("nrioTool_unmount_setup_cart") == mounted
     assert "nrioTool_mount_setup_cart" not in events
     assert events.count("bank_job_free")==1
-print("PASS linked 4 Mbit bank check, writer excluded, eligible and registered read-only, failure and close")
+    assert not {"bank_move_plan","bank_move_backup","bank_move_install"} & set(events)
+print("PASS linked 4 Mbit bank check, provisioning excluded, eligible and registered read-only, failure and close")
 
 # Run the linked stock restore controls. The filesystem swap is separately
 # fault-tested with real files in file-menu.cpp.

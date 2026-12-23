@@ -1,7 +1,9 @@
 # N-Card 4 Mbit save banks
 
 Select **Utility Menu → Saves → 4 Mbit save banks** in nrioTool on the DSi SD.
-The standard build only inspects the cart on this page. The original
+Inspection starts read-only. If one registered bank can be recovered,
+nrioTool offers **X → Review repair**. **B** cancels before writing.
+This experimental repair affects every 4 Mbit game on the cart. The
 XuluMenu installer, snapshot tool and firmware actions remain separate.
 
 ## Read the result
@@ -36,7 +38,7 @@ The feature has been simulated. Do not use a working cart for provisioning tests
 2. The planner verifies a recognized 64- or 128-page erase geometry and the
    filesystem mapping table. It reads the reserved 4–6 MiB window twice
    and chooses the first two fully erased 256 KiB areas, including spare bytes.
-3. Review the proposed addresses. **B** cancels. Only the experimental build
+3. Review the proposed addresses. **B** cancels. Only the provisioning build
    offers **X** to review, then both **L/R shoulder buttons + A** held for
    three seconds to approve. Keep the console powered throughout the operation.
 4. A new SD BANKnnn folder holds WINDOW.BIN (raw pages and spare), ORIGINAL.SDB
@@ -69,7 +71,7 @@ For the ARM9 control replay, build with `BANK_WRITE=1` in a disposable
 build directory and run `python3 tests/bank-setup-controls.py` there.
 It mocks all storage access and checks the confirmation, backup, writer
 scope and read-only remount. The normal `tests/xulu-settings-entry.py`
-replay checks that the standard build omits the writer and stays
+replay checks that the standard build omits the provisioning writer and stays
 read-only even if an unregistered cart would qualify.
 
 ### When a registered bank fails validation
@@ -87,15 +89,16 @@ that two stored copies match the ECC calculated from the sector data.
 Matching repeat reads show consistency only. nrioTool still reports a
 degraded copy. XuluMenu's Bank retry build can use a stable populated
 bank when two complete copies per sector match the data on reread.
-Newly programmed banks must pass all three checks. This review never
-repairs or reallocates banks.
+Newly programmed banks must pass all three checks. The initial review makes
+no changes. A separate confirmation is required to move a bank.
 
 ## Replace a damaged registered bank (experimental)
 
-The separate `BANK_REPLACE=1` build uses **Utility Menu → Saves → 4 Mbit
-save banks**. This build does not offer first-time provisioning. The
-regular build remains read-only on this page. Never delete a registration
-or clear a pending save to force a replacement.
+The regular nrioTool build includes migration under **Utility Menu →
+Saves → 4 Mbit save banks**. No separate download or firmware update
+is needed. It does not offer first-time provisioning. Automatic diagnostics
+remain read-only. Build with `BANK_REPLACE=0` to omit migration entirely.
+Never delete a registration or clear a pending save to force a replacement.
 
 Use an independent SD with at least 4 MiB free, back up the cart files
 and keep power connected. The initial inspection reads the registration,
@@ -120,6 +123,9 @@ reads. An erased bank might have its current contents in SRAM.
    launcher can generate a new one with the new addresses. The previous
    database is kept as `DSYSTEM/BANKOLD.BAK`. A read-only remount must
    confirm the new database and pair before the tool reports success.
+6. After **New bank verified**, keep the backup folder and retry the game
+   in XuluMenu. If the check cannot verify the data, keep both original
+   banks and all saves. Formatting the cart will not recover them.
 
 This changes the cart-wide pair for every 4 Mbit game. It does not repair
 a corrupt save file or recreate missing data. Two matching ECC copies can
