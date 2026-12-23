@@ -387,17 +387,17 @@ static bool sunny_review(const struct nrio_raw_info *info, struct nrio_boot_rom 
         {0x20000, 0x20000, 0x8ae74be1},
         {NRIO_RAW_SECONDARY_TABLE, UDISK_ALLOCATION_BYTES, 0xaf0a3fdb}
     };
-    // Padded 128 KiB allocations of XuluDisk 0.5.1. Display only.
-    static const uint32_t xulu051[] = {
-        0x425fad1e, 0xd531fe99, 0x754abdc4, 0xb7e21bca, 0xb26a14a9, 0x4a48f1d3
+    // Whole padded allocations for read-only identification.
+    static const struct { const char *label; uint32_t chunks[6]; } versions[] = {
+        {"XuluDisk 0.5.1", {0x425fad1e, 0xd531fe99, 0x754abdc4, 0xb7e21bca, 0xb26a14a9, 0x4a48f1d3}},
+        {"XuluDisk 0.5.2", {0x43d5519d, 0xf232b915, 0x754abdc4, 0xb7e21bca, 0x3031c388, 0x4a48f1d3}},
+        {"XuluDisk 0.5.3", {0x010f66d3, 0x80bc09f0, 0x90a528ff, 0xf8702c97, 0xfbf19a77, 0x4a48f1d3}},
+        {NRIO_XULUDISK_LABEL, {0x5cf6712d, 0x13bc8b05, 0x15be938e, 0xd6896826, 0xa2fe8888, 0x2029151f}},
+        {"XuluDisk 0.6", {0x257a393b, 0x53d7741b, 0xca143c84, 0x696f18ba, 0x88e04796, 0xa8ea1151}},
+        {"XuluDisk 0.5.5", {0xb505a89a, 0xd624f48e, 0xf6dc3f2d, 0x06513bce, 0xb20c654f, 0x4a48f1d3}},
+        {"XuluDisk 0.5.4", {0x6607283b, 0x0cfd3f5d, 0xa6942580, 0x698020c9, 0xdc0be21f, 0x561cffbe}},
     };
-    static const uint32_t xulu052[] = {
-        0x43d5519d, 0xf232b915, 0x754abdc4, 0xb7e21bca, 0x3031c388, 0x4a48f1d3
-    };
-    static const uint32_t xulu053[] = {
-        0x010f66d3, 0x80bc09f0, 0x90a528ff, 0xf8702c97, 0xfbf19a77, 0x4a48f1d3
-    };
-    bool older = true, previous = true, current = true;
+    unsigned candidates = (1u << (sizeof versions / sizeof *versions)) - 1;
     const char *label[] = {"Primary map", "Safe ROM + padding", "Secondary map"};
     char message[256];
     uint32_t crc;
@@ -424,15 +424,14 @@ static bool sunny_review(const struct nrio_raw_info *info, struct nrio_boot_rom 
             snprintf(message, sizeof message, "Sunny layout unconfirmed\n%s differs\nNo NAND writes.", label[i]);
             goto result;
         }
-        if (crc != xulu051[i - 3]) older = false;
-        if (crc != xulu052[i - 3]) previous = false;
-        if (crc != xulu053[i - 3]) current = false;
+        for (unsigned j=0; j<sizeof versions / sizeof *versions; ++j)
+            if (crc != versions[j].chunks[i-3]) candidates &= ~(1u<<j);
         if (crc == stock[i - 3]) ++matched;
         else if (!first) first = address;
     }
-    if (current || previous || older)
+    if (candidates)
         snprintf(message, sizeof message, "%s detected.\nBoot area not verified.\nRun Check Cart. No writes.",
-                 current ? NRIO_XULUDISK_LABEL : previous ? "XuluDisk 0.5.2" : "XuluDisk 0.5.1");
+                 versions[__builtin_ctz(candidates)].label);
     else if (matched == 6)
         snprintf(message, sizeof message, "Sunny Flash maps match\nStock uDisk 1.45  6/6\nFull ARM7. Review only.\nNo NAND writes.");
     else
@@ -519,7 +518,7 @@ static bool disk_route_matches(const struct nrio_raw_info *info, uint32_t expect
     return rom.address == UDISK_PAYLOAD_NAND_OFFSET && rom.kind == expected;
 }
 
-#define DISK_EMBEDDED "nitro:/XuluDisk-053.nds"
+#define DISK_EMBEDDED "nitro:/XuluDisk-061.nds"
 struct hidden_payload {
     bool embedded;
     const struct verified_source *disk_route;
@@ -1971,6 +1970,10 @@ static const char *xuludisk_release(uint32_t crc)
     switch (crc) {
     case NRIO_XULUDISK_CRC: return NRIO_XULUDISK_NAME;
     case NRIO_XULUDISK_PREVIOUS_CRC: return NRIO_XULUDISK_PREVIOUS_NAME;
+    case 0x5d012065: return "XuluDisk 0.5.5 (cc1e3ba8)";
+    case 0x41c2b72b: return "XuluDisk 0.5.4 (ad830c8b)";
+    case 0x740225e4: return "XuluDisk 0.5.3 (c0555480)";
+    case 0xa1a0e327: return "XuluDisk 0.5.2 (035e6b58)";
     case 0xcc197be6: return "XuluDisk 0.5.1 (4b4ef64b)";
     case 0x43b78eae: return "XuluDisk 0.5 (702f5955)";
     case 0xdc59f0c4: return "XuluDisk 0.4.1 (5b38b2ce)";
