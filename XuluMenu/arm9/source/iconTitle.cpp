@@ -631,20 +631,22 @@ void browserSettings() {
     Preferences original=prefs;
     const bool wasAlternate=view->skin.desktop==view->skin.alternate;
     int current=0,theme=scanThemes();
-    const char *labels[]={"Volume","Animations","Clock","Touch","Start at","Startup sound","Launch log","Save details","Auto XMenu","Theme"};
+    const char *labels[]={"Volume","Animations","Clock","Touch","Start at","Startup sound","Launch log","Save details","Auto XMenu","Verbose boot","Theme"};
     const char *volume[]={"Muted","25%","50%","75%","100%"};
     const char *note=nullptr;
     for (;;) {
         drawMenu("XuluMenu   /   Settings",current==Options?"A Preview    Start Save    B Cancel":"Select Text   Start Save   B Back",note);
-        for (int i=0;i<Options;++i) {
+        // Keep the footer clear when the theme row scrolls into view.
+        const int first=current>9 ? current-9 : 0;
+        for (int i=first;i<Options && i<first+10;++i) {
             bool on=prefs.value[i];
             const char *value=on?"On":"Off";
             if (i==Volume) value=volume[prefs.value[i]];
             if (i==Twelve) value=on?"12 hour":"24 hour";
             if (i==Resume) value=on?"Last title":"Root";
-            option(i,labels[i],value,current==i);
+            option(i-first,labels[i],value,current==i);
         }
-        option(Options,labels[Options],missingTheme?"Unavailable":theme==0?"DSYSTEM":theme==1?"Built-in":themes[theme],current==Options);
+        if (Options<first+10) option(Options-first,labels[Options],missingTheme?"Unavailable":theme==0?"DSYSTEM":theme==1?"Built-in":themes[theme],current==Options);
         int k=input();
         note=nullptr;
         if (k==KEY_SELECT) { textPreview(); continue; }

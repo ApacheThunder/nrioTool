@@ -136,6 +136,7 @@ inline constexpr MenuBuild builds[] = {
     {{972288,0xB2E68D39},"Split map"}, // first-pass NAND split handling
     {{972288,0x460665C0},"Split reuse"}, // checked physical runs and trimmed ROMs
     {{973824,0x1D23D963},"DS once"}, // temporary DS launch choice and compact diagnostics
+    {{974336,0xDCED8E53},"Quiet boot"},
 };
 inline const MenuBuild *lookupBuild(nrio_file_id id) {
     for (const auto &build:builds) if (same(id,build.id)) return &build;

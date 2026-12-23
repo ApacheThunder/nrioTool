@@ -19,7 +19,7 @@ static const char *editSettings() {
     static XuluConfig config{};
     if (!config.load()) return "Check XULU.INI or XULU.CBK.";
     const char *labels[Options]={"Volume","Animations","Clock","Touch","Start at",
-                                 "Startup sound","Launch log","Save details","Auto XMenu"};
+                                 "Startup sound","Launch log","Save details","Auto XMenu","Verbose boot"};
     const char *levels[]={"Muted","25%","50%","75%","100%"};
     int row=AutoXMenu;
     for (;;) {

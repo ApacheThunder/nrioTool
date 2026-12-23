@@ -155,8 +155,9 @@ const struct nrio_udisk_archive *nrio_identify_archived_udisk(
         /* XuluDisk builds. Each unwrapped image CRC
            covers all six allocations, including erased trailing bytes.
            Only the stock installer checks this CRC and the full map. */
-        {{NRIO_XULUDISK_NAME, NRIO_XULUDISK_BYTES, false, {NRIO_XULUDISK_CRC}}, 0x87ab4e18, 0xbfb3e50a},
-        {{NRIO_XULUDISK_PREVIOUS_NAME, 0xa2640, false, {NRIO_XULUDISK_PREVIOUS_CRC}}, 0x0ef45c50, 0xc654f262},
+        {{NRIO_XULUDISK_NAME, NRIO_XULUDISK_BYTES, false, {NRIO_XULUDISK_CRC}}, 0xf307a961, 0xc0585d39},
+        {{NRIO_XULUDISK_PREVIOUS_NAME, 0xa2640, false, {NRIO_XULUDISK_PREVIOUS_CRC}}, 0x87ab4e18, 0xbfb3e50a},
+        {{"XuluDisk 0.5.1 (4b4ef64b)", 0xa2640, false, {0xcc197be6}}, 0x0ef45c50, 0xc654f262},
         {{"XuluDisk 0.5 (702f5955)", 0xa2440, false, {0x43b78eae}}, 0xff749750, 0x60b3963a},
         {{"XuluDisk 0.4.1 (5b38b2ce)", 0xa1840, false, {0xdc59f0c4}}, 0xac7686e9, 0xe3fab3cf},
         {{"XuluDisk 0.4 (e935e975)", 0xa1840, false, {0x4eb833b7}}, 0x8cf9f735, 0xe3fab3cf},

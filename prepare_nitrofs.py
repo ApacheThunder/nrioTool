@@ -29,16 +29,16 @@ def stage(root):
     if output.exists():
         shutil.rmtree(output)
     shutil.copytree(source, output, ignore=lambda folder, names:
-                    {n for n in names if n.lower() in ("xulumenu.nds", "xulumenu.bin", "udisk-replacement.nds", "udisk-bridge.nds", "xuludisk-051.nds", "xuludisk-052.nds")
+                    {n for n in names if n.lower() in ("xulumenu.nds", "xulumenu.bin", "udisk-replacement.nds", "udisk-bridge.nds", "xuludisk-051.nds", "xuludisk-052.nds", "xuludisk-053.nds")
                      or (Path(folder) == source and n == "GM9Nrio.nds")})
     (output / "GM9Nrio.z").write_bytes(packed)
     # Only stage the tested release. Never bundle a cart backup as firmware.
     disk = os.environ.get("NRIO_XULUDISK_FILE")
     if disk:
         image = Path(disk).read_bytes()
-        if hashlib.sha256(image).hexdigest() != "035e6b582fe36d6e2ce2e493bebc9c7faec37f2a07c237f28882aa19f46fc5bf":
-            raise ValueError("Expected the approved XuluDisk 0.5.2 image")
-        (output / "XuluDisk-052.nds").write_bytes(image)
+        if hashlib.sha256(image).hexdigest() != "c0555480eeae9047762118712e5b7eac710e8e1e2e6c16d6ef86595fcf20f397":
+            raise ValueError("Expected the approved XuluDisk 0.5.3 image")
+        (output / "XuluDisk-053.nds").write_bytes(image)
     for name in ("xulumenu.dsi", "xmenu.dat"):
         shutil.copyfile(root / "XuluMenu" / name, output / name)
     print(f"GodMode9Nrio: {len(payload):,} → {len(packed):,} bytes")

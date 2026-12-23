@@ -39,7 +39,7 @@ operation supports its hardware or current boot layout.
 
 ## Standalone XuluDisk Manager build
 
-To include the verified XuluDisk 0.5.2 firmware in a clean build, set
+To include the verified XuluDisk 0.5.3 firmware in a clean build, set
 `NRIO_XULUDISK_FILE` to the absolute path of the matching `XuluDisk.nds`
 before running make. The packager verifies the SHA-256 and stops on a
 different image. Clean the build when changing this setting. No cart
@@ -310,7 +310,7 @@ simulated hardware. Physical USB tests of earlier builds do not establish
 that this version works with every adapter.
 
 The standard build embeds `data/usb_mount.bin`, the same 73,280-byte
-N-Card image used by XuluDisk 0.5.2. It uses the integrated NRIO driver
+N-Card image used by XuluDisk 0.5.3. It uses the integrated NRIO driver
 and checks the FAT extent, the last sector and the driver's capacity
 before exposing the volume. The pinned USB SHA-256 is
 `57a2798a477be8631dd6dc4dbb2147891d6c71ef968bb1e856932ffc09937975`.
@@ -458,7 +458,7 @@ after programming.
 For a managed six-allocation uDisk session, add
 `--previous-udisk /path/to/previous/XuluDisk.nds` to compare with a
 trusted copy of the firmware that was on the cart **before** the update.
-For an upgrade from v0.5.1 to v0.5.2, supply v0.5.1. The tool checks the
+For an upgrade from v0.5.2 to v0.5.3, supply v0.5.2. The tool checks the
 secondary map, reconstructs the payload in memory by physical address,
 and compares all 768 KiB including the erased tail. It reports the first
 mismatch without extracting or writing an image. Use the basic check

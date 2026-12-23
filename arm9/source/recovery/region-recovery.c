@@ -394,7 +394,10 @@ static bool sunny_review(const struct nrio_raw_info *info, struct nrio_boot_rom 
     static const uint32_t xulu052[] = {
         0x43d5519d, 0xf232b915, 0x754abdc4, 0xb7e21bca, 0x3031c388, 0x4a48f1d3
     };
-    bool previous = true, current = true;
+    static const uint32_t xulu053[] = {
+        0x010f66d3, 0x80bc09f0, 0x90a528ff, 0xf8702c97, 0xfbf19a77, 0x4a48f1d3
+    };
+    bool older = true, previous = true, current = true;
     const char *label[] = {"Primary map", "Safe ROM + padding", "Secondary map"};
     char message[256];
     uint32_t crc;
@@ -421,14 +424,15 @@ static bool sunny_review(const struct nrio_raw_info *info, struct nrio_boot_rom 
             snprintf(message, sizeof message, "Sunny layout unconfirmed\n%s differs\nNo NAND writes.", label[i]);
             goto result;
         }
-        if (crc != xulu051[i - 3]) previous = false;
-        if (crc != xulu052[i - 3]) current = false;
+        if (crc != xulu051[i - 3]) older = false;
+        if (crc != xulu052[i - 3]) previous = false;
+        if (crc != xulu053[i - 3]) current = false;
         if (crc == stock[i - 3]) ++matched;
         else if (!first) first = address;
     }
-    if (current || previous)
+    if (current || previous || older)
         snprintf(message, sizeof message, "%s detected.\nBoot area not verified.\nRun Check Cart. No writes.",
-                 current ? NRIO_XULUDISK_LABEL : "XuluDisk 0.5.1");
+                 current ? NRIO_XULUDISK_LABEL : previous ? "XuluDisk 0.5.2" : "XuluDisk 0.5.1");
     else if (matched == 6)
         snprintf(message, sizeof message, "Sunny Flash maps match\nStock uDisk 1.45  6/6\nFull ARM7. Review only.\nNo NAND writes.");
     else
@@ -515,7 +519,7 @@ static bool disk_route_matches(const struct nrio_raw_info *info, uint32_t expect
     return rom.address == UDISK_PAYLOAD_NAND_OFFSET && rom.kind == expected;
 }
 
-#define DISK_EMBEDDED "nitro:/XuluDisk-052.nds"
+#define DISK_EMBEDDED "nitro:/XuluDisk-053.nds"
 struct hidden_payload {
     bool embedded;
     const struct verified_source *disk_route;
@@ -1967,6 +1971,7 @@ static const char *xuludisk_release(uint32_t crc)
     switch (crc) {
     case NRIO_XULUDISK_CRC: return NRIO_XULUDISK_NAME;
     case NRIO_XULUDISK_PREVIOUS_CRC: return NRIO_XULUDISK_PREVIOUS_NAME;
+    case 0xcc197be6: return "XuluDisk 0.5.1 (4b4ef64b)";
     case 0x43b78eae: return "XuluDisk 0.5 (702f5955)";
     case 0xdc59f0c4: return "XuluDisk 0.4.1 (5b38b2ce)";
     case 0x4eb833b7: return "XuluDisk 0.4 (e935e975)";
