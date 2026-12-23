@@ -27,7 +27,7 @@ static enum b7_result b7_try_runs(uint32_t *address, uint32_t lba, uint32_t *buf
     // Compare the entire physical copy again before publishing the address.
     uint32_t *again=malloc(BANK_CHUNK);
     if (!again) return B7_NO_MATCH;
-    bool stable=read_checked_chunk(lba,again) && !memcmp(buf,again,BANK_CHUNK);
+    bool stable=read_checked_chunk(lba,again,BANK_CHUNK) && !memcmp(buf,again,BANK_CHUNK);
     free(again);
     if (!stable) return B7_SOURCE_IO;
     result=b7_match_copy(address,&candidate,1,&used,buf,read_slot_page,nrio_check_sector);
@@ -126,7 +126,7 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
         if (!split && (splits_only || (!miss && cache->tag[i] == tag))) continue;
         const unsigned offset=i*BANK_CHUNK;
         unsigned remaining=BANK_CHUNK;
-        if (splits_only && split) {
+        if (split) {
             if (offset>=key.bytes) { ok=false; break; }
             if (key.bytes-offset<BANK_CHUNK) remaining=key.bytes-offset;
         }
@@ -140,14 +140,12 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
         unsigned sector = 0, before = used;
         enum b7_result result;
         if (split) {
-            if (!plan || !read_checked_chunk(plan->logical[i],buf)) {
+            if (!plan || !read_checked_chunk(plan->logical[i],buf,remaining)) {
                 puts("Cannot read game data.");
                 if (XULU_VERBOSE) printf("Split read failed %u\n",i);
                 ok=false;
                 break;
             }
-            if (remaining < BANK_CHUNK)
-                memset((uint8_t *)buf+remaining,0xff,BANK_CHUNK-remaining);
             result = b7_match_copy(map+i,copies,usable,&used,buf,read_slot_page,nrio_check_sector);
             if (remaining >= BANK_CHUNK && (result==B7_NO_MATCH || result==B7_COPY_ECC))
                 result=b7_try_runs(map+i,plan->logical[i],buf,physical_sector);
@@ -156,10 +154,7 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
                                      read_slot_page,nrio_check_sector,&sector);
         }
         if ((result == B7_NO_MATCH || result == B7_COPY_ECC) && plan) {
-            if (b7_append(plan,i,buf,remaining < BANK_CHUNK,read_checked_chunk)) {
-                // Never copy bytes outside a trimmed ROM into a repair file.
-                if (remaining < BANK_CHUNK)
-                    memset(plan->data+(plan->count-1)*BANK_CHUNK+remaining,0xff,BANK_CHUNK-remaining);
+            if (b7_append(plan,i,buf,remaining,read_checked_chunk)) {
                 if (cache) cache->tag[i] = tag | 1u;
                 continue;
             }

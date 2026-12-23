@@ -91,6 +91,11 @@ file only, with no online lookup.
 | Legacy FAT | F2D937F7 | Read bounded stock ExpressCard and MK5 GIGA file chains |
 | Mirrored | D4363CD8 | Recognize the same mirrored FAT16 geometry across brands |
 | Split map | B2E68D39 | Discover split ROM chunks on the first mapping pass |
+| Split reuse | 460665C0 | Reuse verified physical ranges |
+| DS once | 1D23D963 | Temporary DS launch choice |
+| Quiet boot | DCED8E53 | Verbose boot preference |
+| Trimmed ROM | 52CA5FC9 | Bound final chunk repairs to the file length |
+| Shared pad | C0A3C3A3 | Map trimmed cartridge space to a shared verified FF block |
 
 The labels identify exact menu images. A rebuild with a different checksum
 may show as unknown even if it includes the same features.

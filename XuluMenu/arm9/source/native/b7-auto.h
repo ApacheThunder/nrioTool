@@ -19,7 +19,7 @@ struct b7_plan {
 // An unresolved chunk is a sentinel during discovery only. The launch
 // path must replace every sentinel before publishing the map.
 static inline enum nrio_launch_chain_result b7_discover(uint32_t *map,
-    struct xulu_native_map *out, xulu_physical_sector physical, xulu_equal_range equal)
+    struct xulu_native_map *out, uint32_t bytes, xulu_physical_sector physical, xulu_equal_range equal)
 {
     for (unsigned i=0; i<out->entries; ++i) {
 #ifdef ARM9
@@ -29,7 +29,16 @@ static inline enum nrio_launch_chain_result b7_discover(uint32_t *map,
         enum nrio_launch_chain_result status =
             xulu_resolve_rom_map(physical, equal, NULL, map+i, &part);
         if (status == NRIO_LAUNCH_CHAIN_OK) continue;
-        if (part.failure == XULU_MAP_SPLIT) {
+        // A trimmed file can end before the last programmed NAND page
+        // of its FAT allocation. Never accept a missing in-file sector.
+        uint32_t offset = i * NRIO_LAUNCH_CHUNK;
+        if (offset >= bytes && (part.failure == XULU_MAP_UNMAPPED || part.failure == XULU_MAP_SPLIT)) {
+            out->entries = i;
+            break;
+        }
+        bool padding = part.failure == XULU_MAP_UNMAPPED &&
+            part.failed_lba - map[i] >= (bytes - offset + 511) / 512;
+        if (part.failure == XULU_MAP_SPLIT || padding) {
             map[i] = UINT32_MAX;
             continue;
         }
@@ -43,7 +52,7 @@ static inline enum nrio_launch_chain_result b7_discover(uint32_t *map,
 // Require two matching reads through the checked driver. If an ECC
 // correction triggered this repair, compare with that corrected raw read.
 static inline bool b7_append(struct b7_plan *plan, unsigned i, uint32_t *buf,
-                             bool split, bool (*read_chunk)(uint32_t, void *))
+                             unsigned remaining, bool (*read_chunk)(uint32_t, void *, unsigned))
 {
     if (!plan || plan->count >= MAX_REPAIRS) return false;
     size_t bytes = NRIO_LAUNCH_CHUNK;
@@ -54,8 +63,8 @@ static inline bool b7_append(struct b7_plan *plan, unsigned i, uint32_t *buf,
     }
     uint8_t *dst = plan->data + plan->count*bytes;
     uint32_t lba = plan->logical[i];
-    if (!read_chunk(lba,dst) || (!split && memcmp(buf,dst,bytes)) ||
-        !read_chunk(lba,buf) || memcmp(buf,dst,bytes)) return false;
+    if (!read_chunk(lba,dst,remaining) || memcmp(buf,dst,bytes) ||
+        !read_chunk(lba,buf,remaining) || memcmp(buf,dst,bytes)) return false;
     ++plan->count;
     return true;
 }

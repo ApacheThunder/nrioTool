@@ -4,6 +4,8 @@
 #include "save-transport.h"
 #include "launch.h"
 
+#define XULU_PAD_PATH "fat:/DSYSTEM/XULUPAD.BIN"
+
 bool xulu_create_fix(const char *, const uint8_t *, unsigned);
 bool xulu_write_fix(const char *, const uint8_t *, unsigned);
 

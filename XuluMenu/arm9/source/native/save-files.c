@@ -139,6 +139,12 @@ bool xulu_create_fix(const char *name, const uint8_t *data, unsigned bytes)
 {
     bool found;
     char path[XULU_SAVE_PATH_BYTES+24];
+#ifndef XULU_BRIDGE
+    if (!strcmp(name,XULU_PAD_PATH)) {
+        if (!data || bytes!=BANK_CHUNK) return false;
+        for (unsigned i=0;i<bytes;i++) if (data[i]!=0xff) return false;
+    } else
+#endif
     if (!data || !bytes || bytes%65536 || bytes>1048576 ||
         strlen(name)>=XULU_SAVE_PATH_BYTES || strlen(name)<5 ||
         (strcmp(name+strlen(name)-4,".FIX") && strcmp(name+strlen(name)-4,".FX2"))) return false;

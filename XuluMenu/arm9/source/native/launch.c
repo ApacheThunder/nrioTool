@@ -346,6 +346,9 @@ static bool map_overlay(nrio_launch_read read, void *disk, uint32_t *map,
 
 // Collect FAT addresses before switching from browser I/O to direct NAND I/O.
 
+#ifndef XULU_BRIDGE
+#include "b7-padding.inc"
+#endif
 static bool collect_repairs(const char *path, nrio_launch_read read, void *disk,
                             uint32_t *copies, struct xulu_native_map *fix, uint32_t *modified, char *name)
 {
@@ -393,10 +396,12 @@ static bool collect_repairs(const char *path, nrio_launch_read read, void *disk,
     return true;
 }
 
-static bool read_checked_chunk(uint32_t lba, void *buf)
+static bool read_checked_chunk(uint32_t lba, void *buf, unsigned bytes)
 {
     nrio_cached_logical_page = UINT32_MAX;
-    bool ok = DLDI_ReadSectors(lba,BANK_CHUNK/512,buf);
+    if (!bytes || bytes > BANK_CHUNK) return false;
+    bool ok = DLDI_ReadSectors(lba,(bytes+511)/512,buf);
+    if (ok && bytes < BANK_CHUNK) memset((uint8_t *)buf+bytes,0xff,BANK_CHUNK-bytes);
     nrio_cached_logical_page = UINT32_MAX;
     return ok && !nrio_bus_fault;
 }
@@ -406,7 +411,7 @@ static bool read_checked_chunk(uint32_t lba, void *buf)
 #endif
 #include "b7-verify.inc"
 
-static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mounted_nrio, unsigned banked)
+static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mounted_nrio, unsigned banked, bool retail)
 {
     uint32_t *map = malloc(XULU_MAP_MAX * sizeof(*map));
     if (!map) {
@@ -420,6 +425,11 @@ static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mou
     const bool force = (keysHeld() & KEY_L) != 0;
     bool second = false;
     unsigned created = 0;
+#ifndef XULU_BRIDGE
+    bool pad_created=false;
+#else
+    (void)retail;
+#endif
     struct b7_cache *carry = NULL;
 rebuild: ;
     XULU_STEP("Reading N-Card FAT...");
@@ -440,6 +450,17 @@ rebuild: ;
             puts("File and cart map disagree.\nCheck the game copy.");
             goto done;
         }
+#ifndef XULU_BRIDGE
+        unsigned capacity=retail ? padding_entries((const uint8_t *)header,bytes) : 0;
+        uint32_t pad_lba=0, pad=0;
+        if (capacity) {
+            bool prior=pad_created;
+            if (!padding_lba(read,(void *)disk,&pad_lba,&pad_created)) {
+                if (!prior && pad_created) goto rebuild;
+                capacity=0;
+            }
+        }
+#endif
         // Fingerprint the original file before overlay substitution or FTL translation.
         uint32_t chain = banked ? b7_hash(map, result.entries * sizeof(*map)) : 0;
         if (banked && !map_overlay(read,(void *)disk,map,result.entries,header,banked)) {
@@ -470,11 +491,24 @@ rebuild: ;
         uint32_t *logical = malloc(result.entries*sizeof(*logical));
         if (logical) memcpy(logical, map, result.entries*sizeof(*logical));
         plan.logical = logical;
-        status = b7_discover(map,&result,physical_sector,equal_pending_pages);
+#ifndef XULU_BRIDGE
+        if (capacity) {
+            pad=padding_address(pad_lba);
+            if (pad) result.entries=(bytes-1)/BANK_CHUNK+1;
+        }
+#endif
+        status = b7_discover(map,&result,bytes,physical_sector,equal_pending_pages);
         if (status == NRIO_LAUNCH_CHAIN_OK) {
             // Ordinary FAT chains can include unused trailing allocation.
             // Preserve the stock extent unless only padding needs a redirect.
             const unsigned needed = (bytes-1)/BANK_CHUNK+1;
+#ifndef XULU_BRIDGE
+            // Never point a partial final chunk at the shared FF block.
+            // Reuse a clean tail, or ask the verified repair path to pad it.
+            if (pad && bytes%BANK_CHUNK && map[needed-1]!=UINT32_MAX &&
+                !erased_suffix(map[needed-1],bytes%BANK_CHUNK))
+                map[needed-1]=UINT32_MAX;
+#endif
             if (!banked) {
                 for (unsigned i=needed; i<result.entries; ++i) {
                     if (map[i] == UINT32_MAX) { result.entries=needed; break; }
@@ -542,6 +576,12 @@ rebuild: ;
             // In DS mode, match the stock XMenu raw map transactions.
             nrio_use_stock_map_transfers(!isDSiMode());
             XULU_STEP("Preparing game map...");
+#ifndef XULU_BRIDGE
+            // All real chunks and repairs have now been resolved. Padding
+            // never enters the source checksum, cache or repair budget.
+            if (pad && result.entries==needed)
+                while (result.entries<capacity) map[result.entries++]=pad;
+#endif
             stock_slot = publish_game_map(map, result.entries);
             if (!stock_slot) puts("No usable game map slot.\nRun Check Cart in nrioTool.");
             nrio_use_stock_map_transfers(false);
@@ -567,9 +607,13 @@ rebuild: ;
                      "Invalid FAT chain.");
                 break;
             }
-            puts(result.failure == XULU_MAP_UNMAPPED ? "Sector has no NAND address." :
-                 result.failure == XULU_MAP_UNALIGNED ? "NAND not 16 KiB aligned." :
-                 "Cannot verify the ROM map.");
+            if (result.failure == XULU_MAP_UNMAPPED) {
+                puts("Cannot locate game data.");
+                printf("Chunk %lu  LBA %08lX\n", (unsigned long)result.failed_entry,
+                       (unsigned long)result.failed_lba);
+                puts("Check the ROM in nrioTool.\nKeep your save file.");
+            } else puts(result.failure == XULU_MAP_UNALIGNED ? "NAND not 16 KiB aligned." :
+                        "Cannot verify the ROM map.");
             break;
     }
 done:
@@ -605,7 +649,7 @@ bool xulu_select_twl_rom_map(const char *path, uint32_t bytes, unsigned save_typ
         puts("Game file changed or missing.");
         return false;
     }
-    const uint32_t slot = prepare_b7_map(path, &st, true, overlay);
+    const uint32_t slot = prepare_b7_map(path, &st, true, overlay, true);
     if (!slot) return false;
     XULU_STEP("Starting game...");
     if (!activate_retail_map(slot, save_type, overlay)) {
@@ -644,6 +688,7 @@ static bool confirm_launch_without_b7(void)
         if (keysDown() & KEY_A) return true;
     }
 }
+
 
 bool xulu_finish_pending_native_save(void)
 {
@@ -725,7 +770,7 @@ void xulu_launch_homebrew(const char *path, int argc, const char **argv)
             return;
         }
         if (st.st_size >= 0x8200) {
-            slot = prepare_b7_map(path, &st, false, false);
+            slot = prepare_b7_map(path, &st, false, false, false);
             // Don't silently let an updater use a stale mapping.
             if (!slot && !confirm_launch_without_b7()) return;
         }
@@ -801,7 +846,7 @@ void xulu_launch_native_game(const char *path)
     const enum xulu_stage_result saved = xulu_prepare_retail_save(path, save_type, false, &overlay);
     if (saved == XULU_STAGE_CANCELLED) return;
     if (saved != XULU_STAGE_READY) goto prompt;
-    stock_slot = prepare_b7_map(path, &st, false, overlay);
+    stock_slot = prepare_b7_map(path, &st, false, overlay, true);
     if (stock_slot) {
         // Stock selects the verified map and final save mode on ARM9,
         // then the ARM7 loader reads the table and opens the raw ROM path.
