@@ -16,7 +16,7 @@ cpu.mem_map(0x02000000, 0x1000000)
 cpu.mem_write(base, image[offset:offset+length])
 start = sym["__bss_start__"]
 cpu.mem_write(start, bytes(sym["__bss_end__"]-start))
-STOP = 0x02ff0000
+STOP = 0x02e00000  # Scratch and return target must stay outside DTCM.
 cpu.mem_write(STOP+4, struct.pack("<I", 2))  # ENOENT
 stubs = dict(SelectBotConsole=0, consoleClear=0, puts=0, printf=0,
              nrioTool_check_cart_filesystem=0, nrioTool_mount_setup_cart=1,
@@ -72,7 +72,7 @@ def hook(u, pc, size, data):
         assert "nrioTool_unmount_setup_cart" in events
         if mode.startswith("library") and events.count("open")>1:
             ext = b"ERR" if mode in ("library-error","library-ecc") else b"CSV"
-            assert string(u.reg_read(UC_ARM_REG_R0)) == b"sd:/LIB%03d.%s" % (events.count("open")-2,ext)
+            assert string(u.reg_read(UC_ARM_REG_R0)) == b"sd:/LIB%03d.%s" % (events.count("open")-2,ext), (mode,string(u.reg_read(UC_ARM_REG_R0)),events[-10:])
             assert events.count("nrioTool_unmount_setup_cart")==2
             if mode=="library-existing" and events.count("open")==2:
                 u.mem_write(STOP+4,struct.pack("<I",17))
@@ -322,8 +322,8 @@ install="_ZN8filemenu7installE12nrio_file_id"
 stubs[install]=STOP+1024
 cpu.mem_write(STOP+1024,b"XuluMenu already installed.\0")
 for installer_case,asset,mount,message in [
-    ("bad bundle",0,1,b"Cannot read bundled menu."),
-    ("no cart",1,0,b"Cannot mount N-Card."),
+    ("bad bundle",0,1,b"Cannot read bundled menu.\nCopy nrioTool.nds to the SD\nroot again and relaunch."),
+    ("no cart",1,0,b"Cannot open cart files.\nRun Check Cart. Do not format.\nNo menu changes."),
     ("repeat",1,1,b"XuluMenu already installed.")]:
     stubs.update(nrio_asset_expand=asset,nrioTool_mount_setup_cart=mount)
     events.clear()

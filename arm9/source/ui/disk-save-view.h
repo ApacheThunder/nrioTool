@@ -14,7 +14,7 @@ inline void pending(bool canBoot, bool stock) {
                   "No firmware changes",nullptr);
     const char *steps=stock ?
         "#After reboot\nReopen nrioTool.\nUtility Menu > XuluDisk Manager\nChoose Return to stock uDisk.\nThe save will be checked again." :
-        "#After reboot\nReopen nrioTool.\nUtility Menu > XuluDisk Manager\nChoose Install / update XuluDisk.\nThe save will be checked again.";
+        "#After reboot\nReopen nrioTool.\nMain Menu > Install XuluDisk.\nThe save will be checked again.";
     OperationPage(false,canBoot?"Boot XMenu/XuluMenu":"Boot the N-Card normally",
                   steps,canBoot?"A  Boot cart menu":"B  Back, then boot the N-Card",canBoot?"B  Back":nullptr);
 }
@@ -25,7 +25,7 @@ inline void blocked(DiskSave state) {
         state==DiskSave::Unknown ? "Unrecognized save record." : "Cannot verify the save record.";
     OperationPage(true,"Save check stopped",issue,"No firmware changes",nullptr);
     OperationPage(false,"Check the cart first",
-                  "Open Utility Menu > Check Cart.\n"
+                  "Open Main Menu > Check Cart.\n"
                   "Keep the save files intact.\n"
                   "Do not format or start a game.\n"
                   "Retry only after the save\n"

@@ -110,7 +110,7 @@ static bool parseArgFileNds(const std::string& filename, std::string& ndsPath) {
  */
 static bool toAbsPath(const string& filename, const char* basePath, string& filePath) {
 	// Copy existing absolute or empty paths
-	if (filename.size() == 0 || filename[0] == '/') {
+	if (filename.empty() || filename[0] == '/' || !strncasecmp(filename.c_str(),"fat:/",5)) {
 		filePath = filename;
 		return true;
 	}
@@ -214,8 +214,7 @@ vector<string> argsGetExtensionList() {
 			if (dirent->d_type != DT_REG)continue;
 			if (dirent->d_name[0] != '.' && strCaseEnd(dirent->d_name, EXT_EXT)) {
 				size_t extPos = strlen(dirent->d_name) - EXT_EXT.size();
-				dirent->d_name[extPos] = '\0';
-				extensionList.push_back(dirent->d_name);
+				extensionList.push_back("." + string(dirent->d_name,extPos));
 			}
 		}
 		closedir(dir);

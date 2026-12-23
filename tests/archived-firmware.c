@@ -132,6 +132,18 @@ static int check_identity(void)
     assert(layout.stage2_table == table && layout.bootleg && !layout.udisk_table);
     uint32_t blocks;
     assert(nrio_srl_plan(table, sectors, addresses, &blocks) && blocks == 1 && addresses[0] == target);
+    le32(header + 0x80, 0xc000);
+    le32(nand + table + 4, target + 0x8000);
+    le32(nand + table + 8, target + 0x4000);
+    assert(nrio_srl_plan(table, sectors, addresses, &blocks) && blocks == 3);
+    assert(addresses[1] == target + 0x8000 && addresses[2] == target + 0x4000);
+    le32(nand + table + 8, target);
+    assert(!nrio_srl_plan(table, sectors, addresses, &blocks));
+    le32(nand + table + 8, NAND_BYTES);
+    assert(!nrio_srl_plan(table, sectors, addresses, &blocks));
+    le32(header + 0x80, 0x800);
+    memset(nand + table + 4, 0xff, 8);
+    puts("PASS reordered dump chunks, duplicate and out-of-range rejection");
     header[0x15e] ^= 1;
     assert(!nrio_srl_direct_ds(target, sectors));
     memcpy(header + 0x0c, "DSGB", 4);

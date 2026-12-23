@@ -619,7 +619,9 @@ static bool paste(const struct volume *volumes, unsigned count, unsigned volume,
                 message("Copy verified. Could not\nremove the source.");
             } else if (result == NRIO_FILE_OLD_KEPT) {
                 ++warnings;
-                message("Copy verified. Old file kept\nas NRIOxxxx.BAK.");
+                char notice[96];
+                snprintf(notice,sizeof notice,"Copy verified. Old file kept\nas %s in the\ndestination folder.",nrio_transfer.backup_name);
+                message(notice);
             }
             strcpy(done_names[completed], display(basename_of(dest), 31));
             ++completed;
@@ -634,7 +636,9 @@ static bool paste(const struct volume *volumes, unsigned count, unsigned volume,
             if (result == NRIO_FILE_PENDING_MOVE)
                 message("Pending save. Use Copy.");
             if (result == NRIO_FILE_RESTORE_FAILED) {
-                message("Could not finish replace.\nOld file is NRIOxxxx.BAK.");
+                char notice[128];
+                snprintf(notice,sizeof notice,"Replacement stopped.\nOld file in destination folder\n%s\nSource file kept.",nrio_transfer.backup_name);
+                message(notice);
                 stopped = true;
                 break;
             }
@@ -645,7 +649,6 @@ static bool paste(const struct volume *volumes, unsigned count, unsigned volume,
              "%s\n\nCompleted: %u of %u\nSkipped:   %u\nFailed:    %u\nWarnings:  %u\nStill queued: %u",
              stopped ? "Transfer stopped" : "Transfer finished", completed, total,
              skipped, failed, warnings, clip->count);
-    if (nrio_indexed_chunks) snprintf(summary+strlen(summary),sizeof(summary)-strlen(summary),"\nB7 indexed %u chunks",nrio_indexed_chunks);
     transfer_summary(summary, done_names, completed);
     return true;
 }
@@ -721,7 +724,6 @@ static bool paste_folder(const char *dir, const char *label, struct clipboard *c
              result == NRIO_FOLDER_OK ? "Folder copy finished." :
              result == NRIO_FOLDER_CANCELLED ? "Folder copy stopped." :
              "Folder copy failed.", stats.copied, stats.skipped);
-    if (nrio_indexed_chunks) snprintf(summary+strlen(summary),sizeof(summary)-strlen(summary),"\nB7 indexed %u chunks",nrio_indexed_chunks);
     if (result == NRIO_FOLDER_OK) clear_picks(clip);
     message(summary);
     return true;

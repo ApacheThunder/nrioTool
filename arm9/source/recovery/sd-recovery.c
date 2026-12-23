@@ -412,11 +412,17 @@ void nrio_region_screen(const char *heading)
     swiWaitForVBlank();
 }
 
-static bool disk_panel_active, disk_result;
+static bool disk_panel_active, disk_result, safe_panels_enabled;
 static char disk_title[64], disk_body[256];
 
 void nrio_disk_panel(const char *title, const char *text, bool final)
 {
+    // Start the themed overlay only when the safe-mode planner provides
+    // its own confirmation or result. Other routes keep the console UI.
+    if (!disk_panel_active && safe_panels_enabled) {
+        TopDebugOverlayBegin();
+        disk_panel_active = true;
+    }
     if (!disk_panel_active) return;
     snprintf(disk_title, sizeof disk_title, "%s", title);
     snprintf(disk_body, sizeof disk_body, "%s", text);
@@ -1116,6 +1122,7 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
     // Retired XuluMenu firmware actions must never fall through to safe mode.
     const bool disk = action == NRIO_DISK_REVIEW || action == NRIO_DISK_INSTALL;
     if (!disk && (action < 0 || action > 17 || action == 10)) return NRIO_FOLLOWUP_NONE;
+    disk_result = false;
     const bool show_log = disk || action == 7 || action == 8 || action == 11;
     if (show_log) {
         TopDebugOverlayBegin();
@@ -1168,7 +1175,9 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
     } else if (action == 9) {
         nrio_bypass_safe_mode(root, &info, restore_image, save_snapshot_block0);
     } else if (action >= 6 && action <= 8) {
+        safe_panels_enabled = action == 6;
         nrio_install_region(root, &info, restore_image, action >= 7, action == 8);
+        safe_panels_enabled = false;
     } else if (action == 4) {
         restore_saved_block0(root, &info);
     } else if (action == 3) {
@@ -1179,7 +1188,7 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
         install_safe_mode(root, &info);
     }
     nrio_recovery_shutdown();
-    if (show_log) {
+    if (disk_panel_active) {
         OperationPage(false, disk_title, disk_result ? disk_body : "See the result on the top screen.\nKeep your backups.",
                       "A / B   Back", NULL);
     } else puts(next == NRIO_FOLLOWUP_NONE ? "\nA or B Back" : "\nA Setup options  B Back");
@@ -1196,7 +1205,7 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
         }
         if (keysDown() & KEY_A) break;
     }
-    if (show_log) {
+    if (disk_panel_active) {
         disk_panel_active = false;
         WorkspaceEnd();
         TopDebugOverlayEnd();

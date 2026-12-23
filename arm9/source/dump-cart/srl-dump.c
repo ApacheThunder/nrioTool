@@ -114,6 +114,10 @@ bool nrio_srl_plan(uint32_t table, uint32_t sectors,
         if (archive && archive->wrapped) required = (archive->bytes + NRIO_SRL_MAP_BLOCK - 1) / NRIO_SRL_MAP_BLOCK;
     }
 
+    // With a bounded ROM, table order defines file order. Physical
+    // allocations may move backwards. An unknown-size prefix still needs
+    // the original ascending heuristic to avoid walking into other tables.
+    uint32_t highest = 0;
     uint32_t limit = required ? required : NRIO_SRL_MAP_ENTRIES;
     const uint32_t entries_per_sector = SECTOR / 4;
     uint32_t count = 0;
@@ -124,11 +128,15 @@ bool nrio_srl_plan(uint32_t table, uint32_t sectors,
             uint32_t address = word(data + 4 * i);
             if (!valid_address(address, sectors) ||
                 (!count && address != first) ||
-                (count && address <= addresses[count - 1])) {
+                (!required && count && address <= highest)) {
                 if (required || !count) return false;
                 *blocks = count;
                 return true;
             }
+            if (address <= highest) {
+                for (uint32_t j = 0; j < count; ++j)
+                    if (addresses[j] == address) return false;
+            } else highest = address;
             addresses[count++] = address;
         }
     }

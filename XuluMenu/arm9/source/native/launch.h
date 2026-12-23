@@ -17,7 +17,7 @@ bool xulu_confirm_unpatched(void);
 enum xulu_stage_result xulu_prepare_retail_save(const char *path, unsigned save_type, bool enhanced, unsigned *overlay);
 bool xulu_select_twl_rom_map(const char *path, uint32_t bytes, unsigned save_type,
                              bool enhanced, unsigned overlay, uint32_t *selected);
-bool xulu_homebrew_save(const char *path, unsigned long size);
+enum xulu_stage_result xulu_homebrew_save(const char *path, unsigned long size);
 void xulu_launch_homebrew(const char *path, int argc, const char **argv);
 void xulu_launch_native_game(const char *path);
 #ifdef __cplusplus

@@ -66,7 +66,7 @@ static const char *editSettings() {
 void RunXuluSettings() {
     TopDebugOverlayBegin();
     OperationPage(false,"XuluMenu settings","Checking N-Card...","Please wait",nullptr);
-    const char *message="Cannot mount N-Card.";
+    const char *message="Cannot open cart files.\nRun Check Cart. Do not format.\nNo menu changes.";
     if (nrioTool_check_cart_filesystem()==NRIO_CART_FS_READY && nrioTool_mount_setup_cart()) {
         message=editSettings();
         nrioTool_unmount_setup_cart();
@@ -118,14 +118,14 @@ void filemenu::showStep(const char *message) {
 void InstallXuluMenu() {
     FileScreen screen("Install XuluMenu");
     OperationPage(true,"File installation","#Target\ncart:/xmenu.dat\n#Stock backup\n"
-                  "cart:/DSYSTEM/XMENU.BAK\n#SD backup\nsd:/nrioFiles/XMENU.BAK",
+                  "cart:/DSYSTEM/XMENU.BAK\n#SD backup\nsd:/nrioFiles/",
                   "uDisk and game saves stay in place",nullptr);
     filemenu::showStep("Checking N-Card...");
     nrio_xulu_manifest manifest;
-    const char *message="Cannot read bundled menu.";
+    const char *message="Cannot read bundled menu.\nCopy nrioTool.nds to the SD\nroot again and relaunch.";
     if (nrio_asset_expand(NRIO_ASSET_XULU_MANIFEST,&manifest,sizeof(manifest)) &&
         manifest.menu_bytes>=0x4000 && manifest.menu_bytes<=filemenu::limit) {
-        message="Cannot mount N-Card.";
+        message="Cannot open cart files.\nRun Check Cart. Do not format.\nNo menu changes.";
         if (nrioTool_check_cart_filesystem()==NRIO_CART_FS_READY && nrioTool_mount_setup_cart()) {
             message=filemenu::install({manifest.menu_bytes,manifest.menu_crc});
             nrioTool_unmount_setup_cart();
@@ -377,7 +377,14 @@ void RunCartChecks() {
         const char *xuluBoot = filemenu::firstBootFile(false);
         if (!nrio_asset_info(NRIO_ASSET_XMENU, &stock.bytes, &stock.crc)) stock = {};
         const char *cartBak = backupState(filemenu::backup, stock);
-        const char *sdBak = backupState(filemenu::sdBackup, stock);
+        char alternate[48];
+        nrio_file_id cartStock{};
+        const char *sdPath=filemenu::sdBackup;
+        if (filemenu::identifyStock(filemenu::backup,stock,cartStock) &&
+            !nrio_file_matches(sdPath,cartStock) &&
+            nrio_file_matches(filemenu::stockPath(cartStock,alternate),cartStock))
+            sdPath=alternate;
+        const char *sdBak = backupState(sdPath, stock);
         const char *journal = filemenu::journalStatus(owner);
         filemenu::RestorePlan plan{};
         const char *reason = filemenu::reviewRestore(plan);

@@ -20,6 +20,10 @@ def stage(root):
     source, output = root / "nrioFiles", root / "build" / "nitrofs"
     if output.is_symlink() or output.parent.is_symlink():
         raise ValueError("NitroFS staging must be a local build directory.")
+    # Never distribute recovery sessions or individual cart backups.
+    for item in source.rglob("*"):
+        if item.name.lower() in {"sunnystock.bin", "blocks.bin", "nrio_data.bin", "xmenu.bak"}:
+            raise ValueError("Remove private cart backups from the distribution folder.")
     payload = (source / "GM9Nrio.nds").read_bytes()
     packed = pack_gm9(payload)
     if output.exists():

@@ -116,7 +116,8 @@ static bool locate(const char *path,string &name,vector<DirEntry> &files,
 }
 }
 
-string browseForFile(const vector<string>& extensionList, string& selected) {
+string browseForFile(const vector<string>& extensionList, string& selected, bool *dsOnce) {
+    if (dsOnce) *dsOnce=false;
     using namespace browser;
     traceFinish();
     static bool first=true;
@@ -241,7 +242,7 @@ string browseForFile(const vector<string>& extensionList, string& selected) {
             const DirEntry &entry=files[current];
             if (!entry.isDirectory) {
 #ifndef XULU_BANK_CHECK
-                if (graphics && !browserLaunchReview(entry.name.c_str())) {
+                if (graphics && !browserLaunchReview(entry.name.c_str(),dsOnce)) {
                     page=-1;
                     continue;
                 }

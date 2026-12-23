@@ -62,12 +62,11 @@ enum nrio_launch_chain_result nrio_walk_launch_chain(nrio_launch_read read,
 #ifdef XULU_BRIDGE
     const bool short_legacy = false; // Keep the pinned recovery firmware unchanged.
 #else
-    // ExpressCard and MK5 GIGA stock FAT16 images advertise 108 more
-    // entries than either FAT contains. Only walk existing chains inside
-    // the common table extent. Never infer links from the following FAT.
-    const bool short_legacy = !base && bits == 16 &&
-        total == 3978944 && spc == 128 && reserved == 14 && fats == 2 &&
-        entries == 2048 && fat16 == 121 && !memcmp(buf + 54, "FAT16   ", 8);
+    // Some FAT16 formatters round the table length down by one sector.
+    // Only walk the common, mirrored, addressable part of those volumes.
+    const bool short_legacy = bits == 16 && fat16 && fats == 2 && entries &&
+        !(entries % 16) && (uint64_t)fatlen * 512 < fat_bytes &&
+        fat_bytes - fatlen * 512 < 512 && fatlen * 256 - 2 >= 4085;
 #endif
     if (short_legacy) clusters = fatlen * 256 - 2;
     if ((bits != 32 && (!fat16 || !entries)) || (bits == 32 && (fat16 || entries)) ||

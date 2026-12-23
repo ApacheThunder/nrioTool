@@ -1,5 +1,39 @@
 enum b7_scan { B7_AUTO, B7_MANUAL, B7_AFTER_FIX, B7_SPLITS };
 
+// A pending write can leave one complete, clean physical copy even
+// when the two backing blocks disagree. Only try the two aligned runs
+// supplying this logical chunk. Never flush or release a live FTL block.
+static enum b7_result b7_try_runs(uint32_t *address, uint32_t lba, uint32_t *buf,
+                                  xulu_physical_sector physical)
+{
+    if (!physical) return B7_NO_MATCH;
+    uint32_t runs[2];
+    unsigned count=0;
+    for (unsigned i=0; i<BANK_CHUNK/512; ++i) {
+        uint32_t at, offset=i*512;
+        if (!physical(NULL,lba+i,&at)) return B7_SOURCE_IO;
+        if (at<=offset || (at-offset)%BANK_CHUNK) return B7_NO_MATCH;
+        if (count && runs[count-1]==at-offset) continue;
+        if (count==2 || offset%2048) return B7_NO_MATCH;
+        runs[count++]=at-offset;
+    }
+    if (count!=2) return B7_NO_MATCH;
+    unsigned used=0;
+    uint32_t candidate;
+    enum b7_result result=b7_match_copy(&candidate,runs,count,&used,buf,
+                                        read_slot_page,nrio_check_sector);
+    if (result!=B7_OK) return result;
+    // Re-read through the logical driver after touching the raw page cache.
+    // Compare the entire physical copy again before publishing the address.
+    uint32_t *again=malloc(BANK_CHUNK);
+    if (!again) return B7_NO_MATCH;
+    bool stable=read_checked_chunk(lba,again) && !memcmp(buf,again,BANK_CHUNK);
+    free(again);
+    if (!stable) return B7_SOURCE_IO;
+    result=b7_match_copy(address,&candidate,1,&used,buf,read_slot_page,nrio_check_sector);
+    return result==B7_OK ? B7_OK : B7_SOURCE_IO;
+}
+
 static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_map *fix,
                            struct b7_key key, enum b7_scan force, bool *refresh, bool can_store,
                            struct b7_plan *plan, struct b7_cache **carry)
@@ -14,13 +48,14 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
         if (xulu_resolve_rom_map(physical_sector, equal_pending_pages, NULL, &addr, &part)
             == NRIO_LAUNCH_CHAIN_OK) copies[usable++] = addr;
         else if (part.failure != XULU_MAP_SPLIT) {
-            printf("FIX map error %u at %u\n", (unsigned)part.failure,i);
+            puts("Cannot read repair data.");
+            if (XULU_VERBOSE) printf("FIX map error %u at %u\n", (unsigned)part.failure,i);
             return false;
         }
     }
-    if (fix->entries) XULU_COUNT("FIX usable %u/%lu\n",usable,(unsigned long)fix->entries);
+    if (fix->entries && XULU_VERBOSE) XULU_COUNT("FIX usable %u/%lu\n",usable,(unsigned long)fix->entries);
     uint32_t *buf = malloc(BANK_CHUNK);
-    if (!buf) { puts("B7 out of memory"); return false; }
+    if (!buf) { puts("Not enough memory to check ROM."); return false; }
     nrio_cached_logical_page = UINT32_MAX;
     char file[64];
     // A partial scan must neither trust nor publish a full B7 cache.
@@ -41,7 +76,7 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
         // No disk cache is published until the physical repairs pass.
         cache->key = key;
         miss = NULL;
-        XULU_STEP("Rechecking B7...");
+        XULU_STEP("Rechecking game data...");
     } else if (!cache) miss = "no memory";
     else if (available) {
         XULU_STEP("Checking N-Card cache...");
@@ -61,7 +96,7 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
                     imported = true;
                     cache->key = key;
                     miss = NULL;
-                    XULU_STEP("B7 verified copy");
+                    XULU_STEP("Copy verified.");
                 }
             }
         } else if (errno != ENOENT) {
@@ -73,58 +108,73 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
     unsigned used = 0, moved = 0, total = 0;
     bool ok = true;
     if (splits_only) {
-        XULU_STEP("Checking split chunks...");
+        XULU_STEP("Checking game data...");
     } else if (!miss) {
         for (unsigned i = 0; i < key.chunks; ++i) {
             uint32_t prior = cache->tag[i];
             if ((prior & ~1u) != b7_tag(map[i])) ++moved;
             if (prior != b7_tag(map[i])) ++total;
         }
-        XULU_COUNT("B7 fast %u/%lu\n", total, (unsigned long)key.chunks);
+        if (XULU_VERBOSE) XULU_COUNT("B7 fast %u/%lu\n", total, (unsigned long)key.chunks);
     } else {
-        XULU_COUNT("B7 full: %s\n", miss);
+        if (XULU_VERBOSE) XULU_COUNT("B7 full: %s\n", miss);
         if (cache) cache->key = key;
     }
     for (unsigned i = 0; ok && i < key.chunks; ++i) {
         uint32_t tag = b7_tag(map[i]);
         bool split = map[i] == UINT32_MAX;
         if (!split && (splits_only || (!miss && cache->tag[i] == tag))) continue;
-        if (splits_only && i >= key.bytes / BANK_CHUNK) {
-            puts("Incomplete split chunk.");
-            ok = false;
-            break;
+        const unsigned offset=i*BANK_CHUNK;
+        unsigned remaining=BANK_CHUNK;
+        if (splits_only && split) {
+            if (offset>=key.bytes) { ok=false; break; }
+            if (key.bytes-offset<BANK_CHUNK) remaining=key.bytes-offset;
         }
         if (!splits_only && miss && !(i % 128)) {
             // The first progress tick replaces the reason before the next VBlank.
-            XULU_COUNT("B7 %s %u/%lu\n", force==B7_MANUAL ? "manual" : "check",
+            if (XULU_VERBOSE) XULU_COUNT("B7 %s %u/%lu\n", force==B7_MANUAL ? "manual" : "check",
                        i, (unsigned long)key.chunks);
+            else XULU_COUNT("Checking game %lu%%\n",(unsigned long)i*100/key.chunks);
             fflush(stdout);
         }
         unsigned sector = 0, before = used;
         enum b7_result result;
         if (split) {
             if (!plan || !read_checked_chunk(plan->logical[i],buf)) {
-                printf("\nSplit read failed %u\n",i);
+                puts("Cannot read game data.");
+                if (XULU_VERBOSE) printf("Split read failed %u\n",i);
                 ok=false;
                 break;
             }
+            if (remaining < BANK_CHUNK)
+                memset((uint8_t *)buf+remaining,0xff,BANK_CHUNK-remaining);
             result = b7_match_copy(map+i,copies,usable,&used,buf,read_slot_page,nrio_check_sector);
+            if (remaining >= BANK_CHUNK && (result==B7_NO_MATCH || result==B7_COPY_ECC))
+                result=b7_try_runs(map+i,plan->logical[i],buf,physical_sector);
         } else {
             result = b7_repair_chunk(map+i,copies,usable,&used,buf,
                                      read_slot_page,nrio_check_sector,&sector);
         }
         if ((result == B7_NO_MATCH || result == B7_COPY_ECC) && plan) {
-            if (b7_append(plan,i,buf,false,read_checked_chunk)) {
+            if (b7_append(plan,i,buf,remaining < BANK_CHUNK,read_checked_chunk)) {
+                // Never copy bytes outside a trimmed ROM into a repair file.
+                if (remaining < BANK_CHUNK)
+                    memset(plan->data+(plan->count-1)*BANK_CHUNK+remaining,0xff,BANK_CHUNK-remaining);
                 if (cache) cache->tag[i] = tag | 1u;
                 continue;
             }
-            puts("Repair limit or read error");
+            puts("Could not build a repair.");
         }
         if (result == B7_OK) XULU_PROGRESS();
         if (result != B7_OK) {
             const char *reason[] = {"OK", "ROM read", "ROM ECC", "No ECC majority",
                                     "FIX read", "No matching FIX", "FIX ECC"};
-            printf("\n%s\nChunk %u sector %u\nNAND %08lX\n", reason[result], i,
+            if (!XULU_VERBOSE) {
+                puts(result == B7_COPY_IO ? "Cannot read a repair file." :
+                     result == B7_SOURCE_IO ? "Game data could not be read." :
+                     "Game data did not verify.");
+                puts("Open nrioTool > Check Cart.\nPress Y to scan the cart.");
+            } else printf("\n%s\nChunk %u sector %u\nNAND %08lX\n", reason[result], i,
                    sector, (unsigned long)map[i]);
             ok = false;
         } else if (cache) {
@@ -135,7 +185,7 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
     }
     free(buf);
     if (ok && (!plan || !plan->count) && cache && (miss || moved || imported || rebuild) && available && can_store) {
-        XULU_STEP("Saving B7 cache...");
+        XULU_STEP("Saving verification...");
         cache->checksum = b7_checksum(cache,key.chunks);
         // Even a failed cart write can move physical pages. Rebuild
         // once with cache publication disabled before using the map.

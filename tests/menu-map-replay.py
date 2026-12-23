@@ -88,8 +88,8 @@ def replay(symbols, image, shift, spc, boundary, fault='', cart=None):
                 write(b+24,len(content) if cart is not None else SIZE,8)
                 result=0
             else:
-                assert path.startswith(b'cart:/autorun')
-                result=0xffffffff
+                assert path.startswith(b'cart:/autorun') and cart is None
+                result=0 if fault=='autorun' else 0xffffffff
         elif name=='fopen':
             assert bytes(c.mem_read(a,16))==b'cart:/xmenu.dat\0'
             assert bytes(c.mem_read(b,3))==b'rb\0'
@@ -186,6 +186,7 @@ if __name__=='__main__':
                 assert '00004600, entry 0' in replay(sym,rom,shift,spc,8,'writable')
         print('PASS linked 0x4600 FAT walk, pending pages, stale maps and write guards (32 cases)')
 
+        assert 'autorun' in replay(sym,rom,7,64,1,'autorun')
         for path in [Path('XuluMenu/xmenu.dat')]+args.menus:
             cart=path.read_bytes()
             assert replay(sym,rom,7,64,1,'stale',cart)=='direct'

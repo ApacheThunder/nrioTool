@@ -84,6 +84,19 @@ fixture. They do not prove a physical boot on either Fire Link.
 Set `NRIO_ARCHIVE` to the extracted archive root for `tests/file-menu.sh`
 and `tests/xuludisk-recovery.sh`. The former checks four archived menus
 through install, backup conflict, damage, restore and rollback. The latter
-exercises 20 layout cases per console mode. The MK5 GIGA and ExpressCard
+exercises 24 layout cases per console mode. These cover short revision
+2 and 3 maps, extended revision 1 maps, changed inactive bytes, broken
+active entries and changes after confirmation. With the Sunny Flash
+fixtures, the suite also installs XuluDisk and returns to stock using
+a simulated unknown ID, 64-page geometry and reordered primary chunks.
+Those tests supply geometry explicitly. They cannot validate detection
+of a new NAND chip on hardware.
+
+The 8 Gbit Fire Link image differs from the verified stock 1.45 payload
+at relative offsets `0x4AA9D` and `0x580F2`. Both fall inside the ARM9
+section. The manager accepts the map structure and leaves this unidentified
+executable read-only. The 16 Gbit capture differs in padding at `0xBFFFC`.
+
+The MK5 GIGA and ExpressCard
 short FAT16 layout is accepted by both chain readers only within the
 addressable cluster range and only with agreeing mirrored FAT sectors.

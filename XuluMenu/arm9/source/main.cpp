@@ -72,6 +72,14 @@ void InitGUI(bool messageOnly=false) {
 }
 
 #ifndef XULU_BRIDGE
+static void waitForBack() {
+    puts("\nA or B Back");
+    const unsigned keys=KEY_A|KEY_B;
+    do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & keys);
+    do { swiWaitForVBlank(); scanKeys(); } while (!(keysDown() & keys));
+    do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & keys);
+}
+
 static bool ConfirmTwlFallback() {
 	ui::clearConsole();
 	puts("DSi-only header detected.\n");
@@ -115,29 +123,29 @@ int FileBrowser() {
 		? vector<string>{".nds", ".srl", ".dsi", ".app"} : argsGetExtensionList();
 	string selected;
 	while(1) {
-		string filename = browseForFile(extensionList, selected);
+		bool dsOnce=false;
+		string filename = browseForFile(extensionList, selected, &dsOnce);
 		if (dsiMode) {
 			XULU_STEP("Loading...");
 			swiWaitForVBlank();
 			const XuluNdsKind kind = xuluNdsKind(filename.c_str());
 			if (kind == XULU_NDS_TWL_ONLY)
 				puts("DSi-exclusive games are unsupported.");
-			else if (kind == XULU_NDS_HOMEBREW)
-				xulu_launch_twl_homebrew(filename.c_str());
-			else if (xulu_launch_twl(filename.c_str(), kind == XULU_NDS_TWL_ENHANCED &&
-                                     !browser::forceDS(filename.c_str()))
+			else if (kind == XULU_NDS_HOMEBREW) {
+				if (xulu_launch_twl_homebrew(filename.c_str()) == XULU_TWL_CANCELLED) continue;
+			} else if (xulu_launch_twl(filename.c_str(), kind == XULU_NDS_TWL_ENHANCED &&
+                                     !dsOnce && !browser::forceDS(filename.c_str()))
 			         == XULU_TWL_CANCELLED)
 				continue;
-			puts("\nA or B Back");
-			do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & (KEY_A | KEY_B));
-			do { swiWaitForVBlank(); scanKeys(); } while (!(keysDown() & (KEY_A | KEY_B)));
-			do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & (KEY_A | KEY_B));
+			waitForBack();
 			continue;
 		}
 		// Construct a command line
 		vector<string> argarray;
 		if (!argsFillArray(filename, argarray)) {
-			iprintf("\n\nInvalid NDS or arg file selected\n");
+			XULU_STEP("Cannot open launcher");
+			puts("Check the file and target path.");
+			waitForBack();
 			continue;
 		}
 		const XuluNdsKind kind = xuluNdsKind(argarray[0].c_str());
@@ -155,7 +163,9 @@ int FileBrowser() {
 				xulu_launch_homebrew(c_args[0], c_args.size(), c_args.data());
 			} else {
 				int err = runNdsFile(c_args[0], c_args.size(), c_args.data());
-				iprintf("\n\nStart failed. Error %i\n", err);
+				puts(xulu_loader_error(err));
+				if (XULU_VERBOSE) iprintf("Loader error %i\n",err);
+				waitForBack();
 			}
 		}
 		argarray.clear();
@@ -227,7 +237,7 @@ int main(void) {
 		return FileBrowser();
 	}
 	InitGUI(true);
-	puts("N-Card setup failed.");
+	puts("Cannot open the N-Card.\nPower off and reseat the cart.");
 	for (;;) swiWaitForVBlank();
 #else
 	// Keep the recovery and Slot-2 paths ahead of the filesystem.

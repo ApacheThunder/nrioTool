@@ -43,22 +43,6 @@ inline bool otherTransaction()
            present("cart:/DSYSTEM/BANKNEW.TMP");
 }
 
-// Match complete images, including the boot code outside the three
-// resources used for bank support. Never infer the version from a name.
-inline bool identifyStock(const char *path, nrio_file_id bundled, nrio_file_id &found)
-{
-    nrio_file_id actual{};
-    if (!nrio_file_identify(path, limit, &actual)) return false;
-    if (!same(actual, bundled)) {
-        const bool archived =
-            (actual.bytes == 0x140000 && (actual.crc == 0x1dc78c29 || actual.crc == 0xeb9a248c)) ||
-            (actual.bytes == 0x100000 && (actual.crc == 0xb20bc417 || actual.crc == 0x721c4854));
-        if (!archived || !stock(path)) return false;
-    }
-    found = actual;
-    return true;
-}
-
 // No changes during review. Only accept a backup matching the complete
 // supported stock build. The resource signature alone does not cover boot code.
 inline const char *reviewRestore(RestorePlan &plan)
@@ -84,11 +68,16 @@ inline const char *reviewRestore(RestorePlan &plan)
         return "Cannot check XMENU.BAK.";
     if (!cart && !sd)
         return "No stock XMENU.BAK found.";
+    if (!cart && present(stockFolder) != 0)
+        return "Multiple SD backups.\nRestore this cart's XMENU.BAK\nto DSYSTEM before retrying.";
     plan.from = cart ? backup : sdBackup;
+    char alternate[48];
     nrio_file_id sourceId{};
     if (!identifyStock(plan.from, bundled, sourceId) ||
         (plan.finishOnly && !same(sourceId, plan.stockId)) ||
-        (cart && sd && !nrio_file_matches(sdBackup, sourceId)))
+        (cart && !nrio_file_matches(sdBackup, sourceId) &&
+         (sd || present(stockFolder) != 0) &&
+         !nrio_file_matches(stockPath(sourceId, alternate), sourceId)))
         return "Stock backup mismatch.\nKeep both copies.";
     plan.stockId = sourceId;
 

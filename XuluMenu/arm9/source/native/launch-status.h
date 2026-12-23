@@ -1,6 +1,18 @@
 #pragma once
 #include <stdio.h>
+#include <stdbool.h>
 #include "launch-spinner.h"
+
+#if defined(ARM9) && defined(XULU_MENU)
+#ifdef __cplusplus
+extern "C"
+#endif
+bool xulu_verbose_launch(void);
+#define XULU_VERBOSE xulu_verbose_launch()
+#else
+// Preserve the separate recovery build and host diagnostic output.
+#define XULU_VERBOSE 1
+#endif
 
 // Keep the status at the left margin and leave errors and prompts below it.
 #ifdef ARM9

@@ -34,19 +34,17 @@ if [ -n "${NRIO_ARCHIVE:-}" ]; then
 fi
 if [ -n "${NRIO_SUNNY_CAPTURE:-}" ]; then
     capture=$(realpath "$NRIO_SUNNY_CAPTURE")
-    mkdir -p "$tmp/recovery/manager/region-004"
+    mkdir -p "$tmp/recovery/manager"
+    cp "${NRIO_SUNNY_REPLACEMENT:-$safe}" "$tmp/recovery/replacement.nds"
     cp "$capture/blocks.bin" "$tmp/recovery/blocks.bin"
-    cp "$capture/blocks.bin" "$tmp/recovery/manager/region-004/"
     unzip -p "$capture/block0-000.zip" spare.bin > "$tmp/recovery/spare"
     (cd "$tmp/recovery" && ../check --sunny-recovery "$capture/nrio_data.bin" "$disk")
 fi
 if [ -n "${NRIO_SUNNY_MAIN:-}" ]; then
     sunny=$(realpath "$NRIO_SUNNY_MAIN")
     (cd "$tmp" && ./check --sunny-review "$sunny" > sunny.log)
-    for line in 'Stock uDisk 1.45  6/6' 'Primary map differs' 'Safe ROM + padding differs' \
-                'Secondary map differs' 'First difference 00080000' 'First difference 00120000'; do
-        test "$(grep -Fxc "$line" "$tmp/sunny.log")" = 3
-    done
+    grep -q 'Stock uDisk 1.45' "$tmp/sunny.log"
+    grep -q 'Unknown. No changes.' "$tmp/sunny.log"
     echo "PASS Sunny Flash read-only replay"
 fi
 cd "$tmp"

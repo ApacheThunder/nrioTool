@@ -36,6 +36,23 @@ int __wrap_fsync(int fd)
     if (fail_sync) { --fail_sync; errno=EIO; return -1; }
     return __real_fsync(fd);
 }
+static bool fail_cleanup, fail_restore;
+int __real_rename(const char *, const char *);
+int __real_unlink(const char *);
+int __wrap_rename(const char *from,const char *to)
+{
+    if (fail_restore && !strcmp(to,dst)) { errno=EIO; return -1; }
+    return __real_rename(from,to);
+}
+int __wrap_unlink(const char *path)
+{
+    struct stat st;
+    if (fail_cleanup && strstr(path,".BAK") && !stat(path,&st) && st.st_size) {
+        errno=EIO;
+        return -1;
+    }
+    return __real_unlink(path);
+}
 static void damage(void)
 {
     glob_t g;
@@ -90,5 +107,21 @@ int main(void)
     cancel_verify=false; writes=0;
     assert(paste()==NRIO_FILE_OK && !writes && nrio_transfer.resumed==SIZE);
     check();
+    f=fopen("cart:/NRIO0000.BAK","wb");
+    assert(f && fputs("unrelated",f)>=0 && !fclose(f));
+    fail_cleanup=true;
+    assert(paste()==NRIO_FILE_OLD_KEPT && !strcmp(nrio_transfer.backup_name,"NRIO0001.BAK"));
+    fail_cleanup=false;
+    fail_restore=true;
+    assert(paste()==NRIO_FILE_RESTORE_FAILED && !strcmp(nrio_transfer.backup_name,"NRIO0002.BAK"));
+    assert(access(dst,F_OK)!=0 && access(src,F_OK)==0);
+    for (int i=1;i<=2;++i) {
+        f=fopen(i==1?"cart:/NRIO0001.BAK":"cart:/NRIO0002.BAK","rb");
+        assert(f && fread(buffer,1,SIZE,f)==SIZE && !memcmp(buffer,source,SIZE) && !fclose(f));
+    }
+    fail_restore=false;
+    assert(paste()==NRIO_FILE_OK && !nrio_transfer.backup_name[0]);
+    check();
+    puts("PASS exact retained filenames after cleanup and rollback failures");
     puts("PASS short writes, read/write/sync retries, repair, bounded failure, resume and replace");
 }

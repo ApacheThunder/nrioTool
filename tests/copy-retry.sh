@@ -13,7 +13,7 @@ cc -std=gnu11 -Wall -Wextra -Werror -O2 -Iarm9/source tests/transfer-eta.c -o "$
 "$t/eta"
 compile tests/save-export.c -o "$t/export"
 compile tests/folder-copy.c "$d/folder-copy.c" "$t/stub.c" -o "$t/folder"
-compile tests/copy-retry.c "$t/stub.c" -Wl,--wrap=read,--wrap=write,--wrap=fsync -o "$t/retry"
+compile tests/copy-retry.c "$t/stub.c" -Wl,--wrap=read,--wrap=write,--wrap=fsync,--wrap=rename,--wrap=unlink -o "$t/retry"
 mkdir "$t/a" "$t/b" "$t/c"
 "$t/export" "$t/a"
 "$t/folder" "$t/b"

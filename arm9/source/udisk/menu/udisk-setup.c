@@ -426,17 +426,6 @@ const char *nrioTool_prepare_xmenu_via_udisk(uint32_t *cluster, uint32_t *staged
 
     const char *error = NULL;
     struct stat st;
-    const char *const autoruns[] = {"cart:/autorun1.nds", "cart:/autorun2.nds", "cart:/autorun3.nds"};
-    for (unsigned i = 0; i < sizeof(autoruns) / sizeof(autoruns[0]); ++i) {
-        if (!stat(autoruns[i], &st)) {
-            error = "An autorun file takes priority.\nMove it to boot xmenu.dat.";
-            break;
-        }
-        if (errno != ENOENT) {
-            error = "Could not check cart autoruns.";
-            break;
-        }
-    }
     if (!error && (stat("cart:/xmenu.dat", &st) || !S_ISREG(st.st_mode)))
         error = "Need cart:/xmenu.dat.";
     if (!error && (st.st_size < SECTOR_SIZE || st.st_size > 0x200000))
@@ -445,6 +434,19 @@ const char *nrioTool_prepare_xmenu_via_udisk(uint32_t *cluster, uint32_t *staged
     if (!error && *staged) {
         nrioTool_unmount_setup_cart();
         return NULL;
+    }
+    // A direct RAM launch above never enters the stock autorun dispatcher.
+    const char *const autoruns[] = {"cart:/autorun1.nds", "cart:/autorun2.nds", "cart:/autorun3.nds"};
+    struct stat override;
+    for (unsigned i = 0; !error && i < sizeof(autoruns) / sizeof(autoruns[0]); ++i) {
+        if (!stat(autoruns[i], &override)) {
+            error = "An autorun file takes priority.\nMove it to boot xmenu.dat.";
+            break;
+        }
+        if (errno != ENOENT) {
+            error = "Could not check cart autoruns.";
+            break;
+        }
     }
     struct xmenu_compare_workspace *work = NULL;
     if (!error) {

@@ -36,6 +36,16 @@ typedef enum {
 	RUN_NDS_PATCH_DLDI_FAILED,
 } eRunNdsRetCode;
 
+static inline const char *xulu_loader_error(int code)
+{
+    switch (code) {
+        case RUN_NDS_STAT_FAILED: return "Cannot open the target file.\nCheck the filename and path.";
+        case RUN_NDS_GETCWD_FAILED: return "Cannot open the current folder.";
+        case RUN_NDS_PATCH_DLDI_FAILED: return "Storage driver patch failed.\nCheck homebrew compatibility.";
+        default: return "The loader could not start.\nCheck the homebrew file.";
+    }
+}
+
 #define LOAD_DEFAULT_NDS 0
 
 bool patchStagedHomebrew(u8 *image, u32 size, u32 target);

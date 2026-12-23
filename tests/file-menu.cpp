@@ -123,6 +123,22 @@ int main(int argc,char **argv) {
         assert(!reviewRestore(plan) && plan.finishOnly);
         assert(!strcmp(finishRestore(plan),"Stock XMenu restored. Verified."));
         assert(readFile(live)==archived && !present(restoreOld));
+        if (archived!=original) {
+            fresh("shared-sd"); put(live,archived); put(sdBackup,original);
+            run("XuluMenu installed and verified.");
+            char named[48];
+            assert(!reviewRestore(plan));
+            assert(readFile(stockPath(plan.stockId,named))==archived && readFile(sdBackup)==original);
+            put(named,"damaged");
+            assert(restoreStock(plan) && readFile(live)==menu);
+            put(named,archived);
+            assert(!reviewRestore(plan) && !restoreStock(plan));
+            assert(readFile(live)==archived && readFile(sdBackup)==original);
+            assert(!strcmp(finishRestore(plan),"Stock XMenu restored. Verified."));
+            run("XuluMenu installed and verified.");
+            assert(!unlink(backup) && reviewRestore(plan));
+            puts("PASS shared SD, verified separate backups, damaged alternate and missing cart backup");
+        }
         puts("PASS archive install, backup conflict, damage, rollback and restore");
         return 0;
     }
@@ -301,20 +317,20 @@ int main(int argc,char **argv) {
     fresh("no-backups");put(live,menu);repeat();
     assert(!present(backup) && !present(sdBackup));
     fresh("update-no-backup");string other=menu;other.back()^=1;put(live,other);
-    run("Update needs stock XMENU.BAK.");
+    run("Missing stock menu backup.\nRestore this cart's original\nXMENU.BAK to cart:/DSYSTEM/\nthen retry. Menu unchanged.");
     assert(!present(backup) && !present(sdBackup) && readFile(live)==other);
     fresh("mixed");string hybrid=original;hybrid.replace(0,16,menu,0,16);put(live,hybrid);
-    run("Unknown xmenu.dat kept.");assert(!present(backup) && !present(sdBackup));
+    run("Unrecognized menu on cart.\nxmenu.dat was kept.\nCheck Utility Menu > XuluMenu\n> Status before replacing it.");assert(!present(backup) && !present(sdBackup));
     fresh("backup-is-xulu");put(live,other);put(backup,menu);
-    run("Invalid XMENU.BAK kept.");assert(readFile(backup)==menu && !present(sdBackup));
+    run("Cart backup failed validation.\nKeep DSYSTEM/XMENU.BAK.\nCheck the original stock copy\nbefore retrying.");assert(readFile(backup)==menu && !present(sdBackup));
     puts("PASS repeat install blocked before writes and XuluMenu excluded as stock");
     fresh("empty");run("XuluMenu installed and verified.");assert(readFile(backup)==original);
-    fresh("unknown");put(live,"something else");run("Unknown xmenu.dat kept.");
+    fresh("unknown");put(live,"something else");run("Unrecognized menu on cart.\nxmenu.dat was kept.\nCheck Utility Menu > XuluMenu\n> Status before replacing it.");
     assert(!present(backup) && readFile(live)=="something else");
-    fresh("bad");put(live,original);put(backup,"bad");run("Invalid XMENU.BAK kept.");
+    fresh("bad");put(live,original);put(backup,"bad");run("Cart backup failed validation.\nKeep DSYSTEM/XMENU.BAK.\nCheck the original stock copy\nbefore retrying.");
     assert(readFile(live)==original && readFile(backup)=="bad");
-    fresh("conflict");put(live,original);put(backup,original+"x");run("Different XMENU.BAK kept.");
-    fresh("sd-conflict");put(live,original);put(sdBackup,"other");run("Check SD nrioFiles/XMENU.BAK.");
+    fresh("conflict");put(live,original);put(backup,original+"x");run("Cart backup and menu differ.\nBoth files were kept.\nCheck the stock menu version.");
+    fresh("sd-conflict");put(live,original);put(sdBackup,"other");run("SD backup does not match.\nKeep the existing file.\nMove nrioFiles/XMENU.BAK\nto a safe folder and retry.\nCart menu unchanged.");
     assert(readFile(sdBackup)=="other" && readFile(live)==original);
     fresh("override");put(testBoot,"other");put(live,original);run("Menu installed. Override kept.");
     assert(readFile(testBoot)=="other");
@@ -360,7 +376,7 @@ int main(int argc,char **argv) {
     assert(readFile(live)==original && readFile(staged)=="not ours");
     fresh("interrupted");put(previous,original);put(staged,menu);put(backup,original);
     run("XuluMenu installed and verified.");assert(readFile(previous)==original && readFile(live)==menu);
-    fresh("corrupt-source");put(source,prior);put(live,original);run("Bundled menu check failed.");
+    fresh("corrupt-source");put(source,prior);put(live,original);run("Cannot verify bundled menu.\nCopy nrioTool.nds to the SD\nroot again and relaunch.");
     assert(readFile(live)==original && !present(backup));
     puts("PASS file menu installs, upgrades, backups, override handling, interruptions and rollback");
     RestorePlan plan{};

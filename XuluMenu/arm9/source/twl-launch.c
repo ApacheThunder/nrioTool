@@ -113,9 +113,7 @@ static bool initialize_slot1(uint32_t *board)
             mount_error = "Slot-1 board IDs differ.";
             return false;
         }
-        static char message[48];
-        snprintf(message, sizeof(message), "ARM7 Slot-1 init failed (%08lX).", (unsigned long)status);
-        mount_error = message;
+        mount_error = "Cannot initialize the cart.\nPower off and reseat it.";
         return false;
     }
     mount_error = "ARM7 Slot-1 init timed out.";
@@ -196,7 +194,7 @@ static enum xulu_stage_result prepare_twl_save(const char *path, unsigned save_t
     const enum xulu_stage_result saved = xulu_prepare_retail_save(absolute, save_type, enhanced, overlay);
     save_writes_enabled = false;
 #ifndef XULU_STANDALONE_TWL
-    if (saved == XULU_STAGE_ERROR) {
+    if (saved == XULU_STAGE_ERROR && XULU_VERBOSE) {
         if (slot1_init == XULU_SLOT1_INIT_SKIPPED) puts("Stock Slot-1 setup skipped.");
         if (slot1_init == XULU_SLOT1_INIT_OK)
             puts(slot1_header_from_nand ? "Stock setup sent via NAND header." : "Stock Slot-1 setup sent.");
@@ -287,7 +285,7 @@ static bool read_twl_stage(const char *path, struct xulu_twl_staging *stage,
 
 // Stage the DS pair while the menu owns the filesystem. Never load the
 // optional DSi segments on this path.
-void xulu_launch_twl_homebrew(const char *path)
+enum xulu_twl_result xulu_launch_twl_homebrew(const char *path)
 {
     XULU_STEP("Loading homebrew...");
     struct xulu_twl_staging *stage = (struct xulu_twl_staging *)XULU_TWL_STAGE_BASE;
@@ -295,55 +293,57 @@ void xulu_launch_twl_homebrew(const char *path)
     struct xulu_twl_layout_mailbox arm7;
     if (!read_twl_arm7(&arm7) || !arm7.dsi_mode || !(arm7.scfg_ext & BIT(15))) {
         puts("ARM7 DSi RAM is unavailable.");
-        return;
+        return XULU_TWL_FAILED;
     }
     if (!read_twl_header(path, stage)) {
         puts("Cannot read homebrew header.");
-        return;
+        return XULU_TWL_FAILED;
     }
     if (stage->header[0x12]==3) {
         puts("DSi-only header.\nUse a DS-compatible .nds build.");
-        return;
+        return XULU_TWL_FAILED;
     }
     if (!xulu_ds_homebrew_layout(stage, images)) {
         puts("Invalid DS homebrew layout.");
-        return;
+        return XULU_TWL_FAILED;
     }
     char cwd[PATH_MAX];
-    if (!getcwd(cwd, sizeof(cwd))) { puts("Cannot resolve folder."); return; }
+    if (!getcwd(cwd, sizeof(cwd))) { puts("Cannot resolve folder."); return XULU_TWL_FAILED; }
     int n = snprintf((char *)stage->raw_sample, sizeof(stage->raw_sample), "%s%s%s",
                      cwd, cwd[0] && cwd[strlen(cwd)-1] == '/' ? "" : "/", path);
     if (n <= 0 || (size_t)n >= sizeof(stage->raw_sample)) {
         puts("Homebrew path too long.");
-        return;
+        return XULU_TWL_FAILED;
     }
     stage->sample_offset = (uint32_t)n + 1; // bytes in argv[0], including NUL
     FILE *file = fopen(path, "rb");
-    if (!file) { puts("Cannot open homebrew."); return; }
+    if (!file) { puts("Cannot open homebrew."); return XULU_TWL_FAILED; }
     bool ok = true;
     for (unsigned i = 0; ok && i < 2; ++i) {
         const struct xulu_twl_segment *img = &images[i];
         ok = !fseek(file, img->offset, SEEK_SET) &&
              fread((void *)img->staging, 1, img->length, file) == img->length;
     }
-    if (fclose(file) || !ok) { puts("Cannot read homebrew."); return; }
+    if (fclose(file) || !ok) { puts("Cannot read homebrew."); return XULU_TWL_FAILED; }
     if (!patchStagedHomebrew((u8 *)images[0].staging, images[0].length, images[0].target)) {
         puts("Homebrew DLDI patch failed.");
-        return;
+        return XULU_TWL_FAILED;
     }
     for (unsigned i = 0; i < 2; ++i)
         stage->hashes[i] = xulu_twl_checksum((const u8 *)images[i].staging, images[i].length);
 #ifndef XULU_BRIDGE
     save_writes_enabled = true;
-    const bool ready = xulu_homebrew_save((const char *)stage->raw_sample, stage->size);
+    const enum xulu_stage_result ready = xulu_homebrew_save((const char *)stage->raw_sample, stage->size);
     save_writes_enabled = false;
-    if (!ready) return;
+    if (ready == XULU_STAGE_CANCELLED) return XULU_TWL_CANCELLED;
+    if (ready != XULU_STAGE_READY) return XULU_TWL_FAILED;
 #endif
     stage->magic = XULU_DS_HOMEBREW_MAGIC;
     // runNativeTwlRetail flushes the entire cache before releasing ARM7.
     XULU_STEP("Starting homebrew...");
     runNativeTwlRetail(XULU_DS_HOMEBREW_SLOT, stage->size,
                        xulu_twl_checksum(stage->header, 0x160), false);
+    return XULU_TWL_FAILED;
 }
 
 enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
@@ -372,7 +372,7 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
     if (preview) enhanced=true;
 #else
     if (preview && enhanced && !bw_supported(path,stage->header+12,stage->header[30],stage->size)) {
-        puts("Unknown DSi layout. Use DS.");
+        puts("This version needs DS mode.\nPress X and choose DS.");
         return XULU_TWL_FAILED;
     }
 #endif
@@ -449,7 +449,7 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
 
     uint32_t slot;
     if (!xulu_select_twl_rom_map(path, stage->size, save_type, enhanced, overlay, &slot)) {
-        puts("Could not prepare game map.");
+        if (XULU_VERBOSE) puts("Could not prepare game map.");
         return XULU_TWL_FAILED;
     }
     stage->magic = XULU_TWL_NATIVE_MAGIC;

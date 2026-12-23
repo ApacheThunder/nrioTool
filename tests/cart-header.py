@@ -46,8 +46,8 @@ for flags in [1,0]:
     assert cpu.reg_read(UC_ARM_REG_PC)==end
     return cpu.reg_read(UC_ARM_REG_R0)
  before=run(a['cdcIsAvailable'])
- cpu.reg_write(UC_ARM_REG_R0,1);cpu.reg_write(UC_ARM_REG_R1,0)
- assert run(s['_Z8CardInitbb'])==0
+ cpu.reg_write(UC_ARM_REG_R0,0)
+ assert run(s['_Z8CardInitb'])==0
  after=run(a['cdcIsAvailable'])
  assert before==flags and after==before
  assert len(calls)==1 and calls[0]%32==0

@@ -339,7 +339,8 @@ static const char *gameWarning(uint32_t bytes,bool only,bool nand,bool enhanced,
 
 // Advisory checks before leaving the picker. The loader still validates
 // the selected file independently and never uses these values as a map.
-bool browserLaunchReview(const char *name) {
+bool browserLaunchReview(const char *name, bool *dsOnce) {
+    if (dsOnce) *dsOnce=false;
     const Banner &b=view->entries[view->active];
     if (!b.nand && b.unit!=2 && b.unit!=3 && view->fileBytes<=XULU_ROM_MAX_BYTES) return true;
     auto kind=xuluNdsKind(name);
@@ -371,15 +372,21 @@ bool browserLaunchReview(const char *name) {
                                     nativeBW(name,b,view->fileBytes),name);
     if (!warning) return true;
     bool canTry=b.nand && kind!=XULU_NDS_TWL_ONLY && view->fileBytes<=XULU_ROM_MAX_BYTES;
-    drawMenu("Launch check",canTry?"B  Back    A  Launch anyway":"A / B  Back",nullptr);
+    // Only offer a one-shot fallback if the DS checks independently pass.
+    const bool allowDS=dsOnce && enhanced && !gameWarning(view->fileBytes,false,b.nand,false,0);
+    drawMenu("Launch check",allowDS?"A  DS mode once    B  Back":canTry?"B  Back    A  Launch anyway":"A / B  Back",nullptr);
     option(0,name,nullptr,false);
     option(2,warning,nullptr,true);
-    if (canTry) option(4,"Progress may be lost.",nullptr,false);
+    if (allowDS) {
+        option(4,"Uses the separate DS save.",nullptr,false);
+        option(5,"Launch setting stays DSi.",nullptr,false);
+    } else if (canTry) option(4,"Progress may be lost.",nullptr,false);
     else if (kind==XULU_NDS_TWL_ONLY) option(4,"Choose an NDS or DSi-E game.",nullptr,false);
     else if (view->fileBytes>XULU_ROM_MAX_BYTES) option(4,"Choose a smaller ROM.",nullptr,false);
     else option(4,"Press X and select DS mode.",nullptr,false);
     int key;
     do {key=input();} while (!(key&(KEY_A|KEY_B)));
+    if (allowDS && key==KEY_A) { *dsOnce=true; return true; }
     return canTry && key==KEY_A;
 }
 

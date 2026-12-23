@@ -1110,7 +1110,13 @@ enum xulu_stage_result xulu_stage_launch_save(const char *rom, const struct xulu
         printf("Could not verify %s.\n", phase);
         size_t blank = 0;
         while (blank < XULU_STOCK_SRAM_BYTES && second[blank] == 0xff) ++blank;
+#ifndef XULU_BRIDGE
+        if (blank == XULU_STOCK_SRAM_BYTES) puts("Save memory reads as empty.");
+        if (!XULU_VERBOSE) puts("Keep the save files intact.\nCheck save status in nrioTool.");
+        else
+#else
         if (blank == XULU_STOCK_SRAM_BYTES) puts("Entire readback is FF.");
+#endif
         for (unsigned i = 0; i < XULU_STOCK_SRAM_BYTES; ++i) {
             if (first[i] == second[i]) continue;
             printf("+%05X  %02X / %02X\n", i, first[i], second[i]);

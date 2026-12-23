@@ -14,6 +14,9 @@ namespace browser {
 Preferences prefs;
 Shelf favorites={},recent={},forcedDS={},verboseGames={};
 bool verboseLaunch=false;
+#ifndef XULU_BRIDGE
+extern "C" bool xulu_verbose_launch(void) { return verboseLaunch; }
+#endif
 extern "C" void xulu_report_slot(uint32_t slot,uint32_t entries,bool reused) {
     if (!verboseLaunch) return;
     printf("B7 %08lX %s\n%lu map entries\n",(unsigned long)slot,
@@ -94,7 +97,12 @@ static char failure[40];
 const char *stateError() { return failure; }
 
 static bool failed(const char *step,int code) {
-    snprintf(failure,sizeof(failure),"%s failed (%d)",step,code?code:EIO);
+    const char *notice=code==ENOSPC ? "Cart full. Free some space." :
+        code==EROFS ? "Cart is read only." :
+        !strcmp(step,"Restore backup") ? "Keep DSYSTEM backup files." :
+        !strcmp(step,"Old backup") ? "Cannot rotate DSYSTEM backup." :
+        code==EISDIR ? "Check DSYSTEM file names." : "Cannot save. Check DSYSTEM.";
+    strcpy(failure,notice);
     return false;
 }
 

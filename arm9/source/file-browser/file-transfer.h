@@ -17,6 +17,7 @@ struct nrio_transfer_info {
     uint64_t offset, resumed, resume_bytes;
     unsigned retries;
     bool retained;
+    char backup_name[13]; // Exact 8.3 name when the old destination survives.
 };
 extern struct nrio_transfer_info nrio_transfer;
 extern unsigned nrio_indexed_chunks;

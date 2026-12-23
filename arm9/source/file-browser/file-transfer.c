@@ -226,12 +226,18 @@ enum nrio_file_result nrio_file_transfer(const char *source, const char *dest,
         int closed = close(oldfd);
         int removed = unlink(backup);
         if (closed || removed || rename(dest, backup)) goto done;
+        const char *base = strrchr(backup, '/');
+        base = base ? base+1 : backup;
         if (rename(temp, dest)) {
-            if (rename(backup, dest)) result = NRIO_FILE_RESTORE_FAILED;
+            if (rename(backup, dest)) {
+                memcpy(nrio_transfer.backup_name,base,sizeof nrio_transfer.backup_name);
+                result = NRIO_FILE_RESTORE_FAILED;
+            }
             goto done;
         }
         temporary = false;
         if (unlink(backup)) {
+            memcpy(nrio_transfer.backup_name,base,sizeof nrio_transfer.backup_name);
             result = NRIO_FILE_OLD_KEPT;
             goto done;
         }

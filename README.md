@@ -6,6 +6,22 @@ working cart filesystem over USB with a Slot-2 writer.
 
 [Download nrioTool 2.0](https://github.com/ApacheThunder/nrioTool/releases/tag/2.0) and choose `nrioTool.zip`.
 
+## First setup on DSi
+
+With the bundled build, put `nrioTool.nds` at the root of the SD card.
+Open the first three Main Menu actions in order.
+
+1. **Check Cart** inspects the cart. Return with B after checking the report.
+2. **Install XuluMenu** backs up the stock menu and installs or updates `xmenu.dat`.
+3. **Install XuluDisk** checks for pending saves, verifies the firmware and
+   makes a backup before asking for write confirmation. Keep power connected
+   until verification finishes.
+
+Stop if a step reports a failure. For a pending save, follow the prompt to
+boot the cart menu, let saving finish, then reopen nrioTool and select
+**Install XuluDisk** again. The separate read-only review remains available
+in **Utility Menu → XuluDisk Manager**.
+
 ## List of Known Carts
 
 <p align="center">
@@ -124,7 +140,7 @@ existing backups.
 
 ## Features
 
-* **Main Menu** opens **Utility Menu**, **Dump Cart Data**, or **File Browser**, in that order. The dump menu groups the ROM, banner, SRL, and raw NAND exports available for the cart. Use **D-pad Up/Down** and **A**, or tap a menu item to highlight it and tap the highlighted row to open it. Use **D-pad Left/Right** to page through long menus. **B** goes back.
+* **Main Menu** also offers **Utility Menu**, **Dump Cart Data** and **File Browser**. The dump menu groups the ROM, banner, SRL, and raw NAND exports available for the cart. Use **D-pad Up/Down** and **A**, or tap a menu item to highlight it and tap the highlighted row to open it. Use **D-pad Left/Right** to page through long menus. **B** goes back.
 * **Utility Menu → Recovery → Recover unbootable cart** runs a raw NAND check and can restore block 0 from DSi SD. [Recovery guide](docs/recover-a-bricked-cart.md#recover-an-unbootable-cart-from-dsi-sd)
 * **Utility Menu** opens **Check Cart** and **XuluDisk Manager** directly. A detected Slot-2 writer adds **Mount USB drive**. The available groups depend on the console, cart and storage.
   * **XuluMenu** contains the bundled browser, settings, version checks and file installation or restoration.
@@ -134,7 +150,12 @@ existing backups.
   * **More tools** contains GodMode9Nrio, the update file builder and DLDI operations.
 * **Convert direct-boot cart** installs safe mode and stock uDisk for recognized layouts. Apache Thunder reported four successful hardware conversions. Use **Preview cart conversion** first. [Conversion and recovery guide](docs/safe-mode.md#convert-a-direct-boot-cart)
 * **File Browser** switches between available volumes and supports whole-folder copy, batch file copy and cut, paste previews, filename conflict choices, rename, confirmed folder deletion, and a touch keyboard. Tap a drive tab to switch, or use **L/R**. Tap a row to select it and tap the selected row to open it. **Y** or **Exit** leaves from any folder. Physical controls and the selected name are on the top screen. Long selected names scroll in place. A long folder path scrolls when the selected name fits. Tap **Paste** after copying or cutting, or use **X → Paste here**. The keyboard has touch **Shift**, **Sym**, **Space**, and **Del**, plus **L/R** to move the filename cursor and **START** to save. GodMode9Nrio remains available.
-* **DLDI Menu** is available in DSi mode. It keeps the FAT-image dump and can dump or restore logical FAT sector 0 without mounting the cart filesystem. Restore requires an exact 512-byte FAT boot sector or FAT MBR, saves the existing sector, and verifies the write after restarting the driver. Just looking at the menu no longer forces a reboot.
+* **DLDI Menu** is available in DSi mode. It keeps the FAT-image dump and can dump or restore logical FAT sector 0 without mounting the cart filesystem. Restore requires an exact 512-byte FAT boot sector or FAT MBR, saves the existing sector, and verifies the write after restarting the driver. **Dump FAT image** reads the logical sector count from the cart driver and saves
+  `sd:/nrioFiles/nrio_fatimage_dump.bin`. The cart stays read-only during the
+  dump. Press **B** to cancel. The tool writes a new `.part` file, checks the
+  final size after closing, then renames it. Move any previous dump or
+  leftover partial before trying again. Return to the other tools without
+  rebooting. This logical image excludes hidden firmware and spare bytes.
 
 **Build Update File** converts a raw firmware image at `nrioFiles/update.bin`
 to `nrioFiles/update_converted.bin`, with the three ECC bytes the stock
@@ -171,8 +192,10 @@ save files and pending save records untouched.
 - The installer verifies the embedded menu and stock 4 Mbit resources.
   It keeps the original as `DSYSTEM/XMENU.BAK` on the cart and
   `nrioFiles/XMENU.BAK` on the SD. If no original exists on the cart, it
-  uses the bundled stock resource file. Conflicting backups and unknown
-  root menus stop installation.
+  uses the bundled stock resource file. If the SD already holds another
+  verified stock release, nrioTool keeps it and saves this cart's verified
+  release in `nrioFiles/MENUS/<CRC32>.BAK`. Unrecognized root menus and
+  conflicting cart backups stop installation.
 - The installer rechecks both stock backups before replacing `xmenu.dat`
   and again before removing `XULU.OLD`. If a backup fails the last check,
   the installer keeps any previous menu and leaves settings and overrides
@@ -208,16 +231,21 @@ tool still accepts an external firmware image for advanced maintenance.
 
 **Main Menu → Boot XMenu/XuluMenu** opens the cart’s `xmenu.dat` from nrioTool in DSi
 mode. Launch nrioTool from DSi SD with the N-Card inserted. Both paths
-initialize Slot-1 and stop if a numbered autorun takes priority.
+initialize Slot-1.
 
 * **XuluMenu** loads the installed file directly from a read-only mount.
   nrioTool checks the four executable sections, size and CRC32, verifies
   a second read, then hands the image to ARM7 in DSi RAM. The bundled
   file-menu build and versions 3d606f6, HB-save, DB+288 and Power are
   supported. A damaged or unrecognized XUFM image stops the launch.
-  This path does not use or rebuild the stock ROM map.
-* **Stock XMenu** still requires the existing ROM map. The map check
+  This path skips the stock ROM map and autorun dispatcher. Numbered
+  autorun files remain in place and still affect normal cart boot.
+* **Stock XMenu** still requires the existing ROM map and stops if a
+  numbered autorun takes priority. The map check
   supports FAT12, FAT16 and FAT32 with clusters of at least 16 KiB.
+  If a FAT16 formatter rounded each table down by less than one sector,
+  the read-only map check can use links inside both tables when the two
+  copies agree. Links beyond the available entries still fail.
   If it fails, see **Utility Menu → Diagnostics → Advanced diagnostics
   → Compare XMenu map**. Back out if uDisk shows a format prompt.
 
@@ -253,13 +281,23 @@ cannot be read. [Recovery bundle instructions](docs/diagnose-and-back-up.md#expo
 
 ## Dump SRLs
 
-The Main Menu probes Slot-1 with the read-only NAND backend. **Dump Cart Data** lists the SRL dumps available for the detected layout. **Dump main SRL** saves the original 22-sector main area as `stage1.bin`. **Dump Safe Mode SRL**, **Dump bootleg SRL**, and **Dump uDisk SRL** follow their NAND block tables into `safe-original.nds`, `bootleg.nds`, or `udisk.nds`. The table reader recognizes a primary table redirected to uDisk and skips tables marked `QAFE`. Mapped dumps use 16 KiB blocks and retain the last block's padding. A credible ROM size limits the dump. Otherwise, the reader uses the valid prefix of the block table.
+The Main Menu probes Slot-1 with the read-only NAND backend. **Dump Cart Data** lists the SRL dumps available for the detected layout. **Dump main SRL** saves the original 22-sector main area as `stage1.bin`. **Dump Safe Mode SRL**, **Dump bootleg SRL**, and **Dump uDisk SRL** follow their NAND block tables into `safe-original.nds`, `bootleg.nds`, or `udisk.nds`. The table reader recognizes a primary table redirected to uDisk and skips tables marked `QAFE`. Mapped dumps use 16 KiB blocks and retain the last block's padding. A credible ROM size limits the dump. For these bounded images, the dumper follows table order even if the physical chunks are reordered. Duplicate and out-of-range addresses stop the dump. Otherwise, the reader uses the valid prefix of the block table.
 
 **Dump banner** saves the first 2 KiB banner at NAND offset `0x2000` as `banner.bin`. It appends `0x40` zero bytes to produce a standard `0x840`-byte v1 banner that **Install custom banner** also accepts.
 
 The SRL and banner dumps save to the current storage's `nrioFiles` directory. They publish the finished file after a successful read and close. Press **B** during a dump to cancel. Safe-mode dumps get numbered filenames when a previous dump exists. Move other existing outputs before repeating a dump.
 
-The two raw NAND options under **Dump Cart Data** read the main area, not spare data. **Quick NAND sample (3300)** is the original 3,300-sector sample and replaces `nrioFiles/nrio_data.bin`. **Full NAND dump to DSi SD** reads the main area of every physical sector for a recognized NAND chip and saves `sd:/nrioFiles/nrio-full.bin`. Full dump checks SD free space and won’t overwrite an existing dump. Cancelling with **B** or hitting an I/O error can leave a partial file (`nrio-full.part` for the full dump).
+**Dump Cart Data** reads the main NAND area without spare bytes.
+**Quick NAND sample (3300)** saves 3,300 sectors to `nrioFiles/nrio_data.bin`.
+**Full NAND dump to DSi SD** saves the main area of every sector on a
+recognized chip to `sd:/nrioFiles/nrio-full.bin`. A single image must fit
+below the FAT file size limit of 4 GiB.
+
+Quick samples, full dumps and uDisk map dumps show the chosen filename
+before you press **A**. If an earlier dump or its `.part` file exists,
+nrioTool tries numbered names such as `nrio_data-001.bin`. Use the exact
+name shown on the completion screen when sharing a sample. Press **B**
+to cancel. Incomplete files keep their `.part` extension.
 
 ## Mount the N-Card over USB
 

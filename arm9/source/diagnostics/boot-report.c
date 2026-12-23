@@ -515,7 +515,7 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
     struct nrio_fat_check map;
     line(files, "Driver: NRIO C (read only)");
     enum menu_file menu = NOT_CHECKED, autorun = NOT_CHECKED;
-    bool dsystem = false, dsystem_missing = false;
+    bool dsystem = false, dsystem_missing = false, bundled_menu = false;
     const char *autorun_name = NULL;
     consoleClear();
     puts("Check Cart\n\nChecking FAT read only...");
@@ -535,7 +535,11 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
         menu = check_menu("cart:/xmenu.dat");
         const char *kind = file_state(menu);
         if (menu != MISSING && menu != READ_ERROR) {
-            if (nrio_match_xulu_wrapper("cart:/xmenu.dat", nrio_legacy_xulu, NULL)) { kind = "XuluMenu"; menu = VALID_HEADER; }
+            struct nrio_xulu_manifest manifest;
+            bundled_menu = nrio_asset_expand(NRIO_ASSET_XULU_MANIFEST, &manifest, sizeof manifest) &&
+                           nrio_file_matches("cart:/xmenu.dat", (struct nrio_file_id){manifest.menu_bytes, manifest.menu_crc});
+            if (bundled_menu) { kind = "Bundled XuluMenu"; menu = VALID_HEADER; }
+            else if (nrio_match_xulu_wrapper("cart:/xmenu.dat", nrio_legacy_xulu, NULL)) { kind = "XuluMenu"; menu = VALID_HEADER; }
             else if (matches_asset("cart:/xmenu.dat", NRIO_ASSET_XMENU)) { kind = "stock XMenu"; menu = VALID_HEADER; }
         }
         line(files, "xmenu.dat: %s", kind);
@@ -603,11 +607,12 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
     else {
         line(summary, "FAT mounted read only.");
         if (menu != VALID_HEADER) line(summary, "xmenu.dat: %s", file_state(menu));
+        else if (bundled_menu) line(summary, "XuluMenu matches this build.");
         else line(summary, "xmenu.dat header looks OK.");
-        if (autorun_name) line(summary, "%s takes priority.", autorun_name);
+        if (autorun_name) line(summary, "Autorun file: %s", autorun_name);
         if (dsystem_missing) line(summary, "DSYSTEM is missing.");
         else if (!dsystem) line(summary, "Check the DSYSTEM folder.");
-        if (menu == MISSING) line(summary, "See uDisk setup for menu files.");
+        if (menu == MISSING) line(summary, "Menu file setup needed.");
     }
     line(summary, "");
     const enum nrio_recovery_followup suggested = nrio_check_cart_next((struct nrio_check_cart_findings){
@@ -628,7 +633,7 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
         default: break;
     }
     if (next) *next = suggested;
-    line(summary, "A boot test is still needed.");
+    if (fat == MOUNTED && menu == VALID_HEADER) line(summary, "Boot has not been tested.");
 
     if (early == ERASED) {
         line(help, "Block 0 needs boot data.");
@@ -652,7 +657,11 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
         line(help, "See FAT page for map details.");
         line(help, "Save a raw dump before repair.");
         line(help, "Don't format to test a mount.");
-    } else if (menu == MISSING || menu == UNKNOWN_HEADER) {
+    } else if (menu == UNKNOWN_HEADER) {
+        line(help, "Unrecognized xmenu.dat.");
+        line(help, "Keep a copy before replacing.");
+        line(help, "No format needed.");
+    } else if (menu == MISSING) {
         line(help, "FAT works. Check menu files.");
         line(help, "Open uDisk setup to copy");
         line(help, "working XMenu files.");

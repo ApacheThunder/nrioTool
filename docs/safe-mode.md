@@ -26,6 +26,27 @@ firmware and menu files before applying the same patch again.
 3. Review the plan before confirming with **L + R + A**. On a direct-boot cart, the tool can install missing safe mode if it can verify a suitable area and boot route. **Secondary firmware is kept** means the existing secondary route is retained. If it warns that there is no secondary route, normal boot may not work until you set up uDisk. Cancel if you don’t have a plan for that.
 4. Wait for the verification screen, rerun Check Cart, then test normal boot through to uDisk or XuluMenu.
 
+### Header checksum after an ARM7 patch
+
+The compact header CRC covers bytes `0x000–0x15D`. It includes the banner
+offset and excludes the banner artwork. If a known ARM7 relocation keeps
+the old checksum, nrioTool verifies the relocation stub and handoff, then
+reconstructs the three original ARM7 fields in memory. Only if the
+original header matches the stored CRC does it recalculate the two CRC
+bytes for installation. It checks the resulting ROM layout and records
+the correction in `ADVANCED.TXT`. The SD file stays unchanged. An
+unexplained mismatch still stops replacement.
+
+Apache Thunder reported a successful safe-mode replacement on his
+8 Gbit Sunny Flash using the updated installer. The supplied ROM had
+a valid custom banner and a stale header CRC after ARM7 relocation.
+This result covers that cart and replacement combination.
+
+For the host replay, set `NRIO_SUNNY_REPLACEMENT` to the external
+replacement file alongside the Sunny Flash capture variables. Keep the
+normal reference ROM as the first argument to the test script. This keeps
+the replacement separate from the simulated installed firmware.
+
 A successful write does not make a newer ROM compatible with older
 hardware. Apache Thunder verified reinstalling safe mode and booting
 through to uDisk/XuluMenu on an FPGA DS Linker with the ROM that matched
@@ -128,21 +149,34 @@ another page is unstable or the layout is not recognized.
   general rule that this range can be erased on every cart.
 - Replacement diagnostics go to `nrioFiles/ADVANCED.TXT`. Staged writes keep `region-NNN/blocks.bin` and `region-NNN/SESSION.TXT` with the original main and spare bytes. Keep those if verification fails. The region extractor can verify the snapshot and export its individual blocks. [Region extractor](https://github.com/nextcode4u/DLDI-REA-Decomp/blob/main/n-card/nrioTool/unpack_region.py)
 
-### Sunny Flash boot review
+### Compact safe-mode ROMs, including Sunny Flash
 
-On the captured 8 Gbit Sunny Flash, the primary ROM has a full ARM7
-program and the secondary map continues past the six uDisk allocations.
-The standard DSi safe-mode patch and managed map checks do not apply.
+Use **Utility Menu → Recovery → Advanced NAND tools → Install/replace safe mode**.
+Put a compatible compact ROM at `nrioFiles/safe-replacement.nds` on independent
+storage. **B** cancels at the write prompt. Keep the backup even after a
+successful verification.
 
-Use **Utility Menu → XuluDisk Manager → Review / verify (read only)**.
-The diagnostic fallback compares the primary map sector, padded safe ROM and secondary
-map with the capture, then checks each 128 KiB allocation against stock
-uDisk 1.45. Each sector is read twice. A difference identifies the start
-of an allocation, not a failing page. Even 6/6 does not verify spare bytes
-or establish that the cart boots. Keep the original backup after a failed
-write. Safe-mode replacement remains blocked. For the single recognized
-interrupted uDisk image see [Sunny Flash recovery](update-and-format.md#interrupted-sunny-flash-installation-experimental).
-That path retains the existing safe-mode program and both maps.
+The tool checks the live maps without requiring a brand, a particular ARM7
+stub or stock uDisk. All active primary chunks must be unique and within
+`0x20000–0x3FFFF`. The secondary firmware must have a readable compact
+header and a separate map. The replacement must fit the existing primary
+chunks and cannot overwrite unrelated padding. The installer rechecks
+the maps and secondary header after confirmation. It preserves their bytes.
+
+On the archived Sunny Flash the primary uses six 16 KiB chunks (96 KiB).
+The safe ROM shares the first erase block with the primary map. An interruption
+during that write can leave the cart unable to boot. Verification tests
+the stored bytes only. A ROM for another revision may fail to start uDisk.
+Keep power connected. Do not restore stock uDisk just to change safe mode.
+
+Host tests cover the captured primary with stock uDisk and XuluDisk 0.5.1,
+plus a simulated 64-page cart with a different ID and reordered primary
+chunks. They do not establish compatibility with every ROM or physical cart.
+
+For an independent firmware check use **Utility Menu → XuluDisk Manager →
+Review / verify (read only)**. See [Sunny Flash recovery](update-and-format.md#interrupted-sunny-flash-installation-experimental)
+for the recognized interrupted installation. This operation preserves both
+maps and the existing safe-mode program.
 
 For host replay, set `NRIO_SUNNY_MAIN` to the locally extracted main-area
 dump when running `tests/xuludisk-recovery.sh`. Set `NRIO_SUNNY_CAPTURE`
