@@ -1,4 +1,5 @@
 #include "udisk/runtime.h"
+#include "udisk/menu/format-check.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -23,6 +24,18 @@ static void check_volume(uint32_t sectors, unsigned bits)
     uint32_t start;
     memset(prefix, 0xa5, sizeof(prefix));
     assert(udisk_format_aligned_32k(&io, sectors, work, &start));
+    uint8_t stock[512];
+    assert(udisk_build_volume_boot_sector(sectors, stock));
+    assert(nrio_cluster_kib(stock)==64 && nrio_cluster_kib(prefix)==32);
+    assert(nrio_format_matches(prefix,sectors,true));
+    assert(nrio_format_matches(stock,sectors,false));
+    assert(!nrio_format_matches(stock,sectors,true));
+    assert(!nrio_format_matches(prefix,sectors,false));
+    assert(!nrio_format_matches(prefix,sectors-1,true));
+    stock[13]=64;
+    assert(!nrio_format_matches(stock,sectors,true));
+    stock[510]=0;
+    assert(!nrio_cluster_kib(stock));
     assert(prefix[13] == 64 && start % 32 == 0);
     assert(udisk_aligned_32k_fat_bits(sectors, start) == bits);
     assert(!memcmp(prefix + 54, bits == 16 ? "FAT16   " : "FAT12   ", 8));

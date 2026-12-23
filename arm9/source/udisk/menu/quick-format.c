@@ -7,6 +7,8 @@
 #include "recovery/region-recovery.h"
 #include "dump-cart/srl-dump.h"
 #include "udisk-setup.h"
+#include "cart/cart-dldi.h"
+#include "format-check.h"
 #include "udisk-upgrade-check.h"
 #include "udisk/format-native.h"
 #include "udisk/runtime.h"
@@ -140,6 +142,31 @@ static bool format_plan(const struct nrio_raw_info *info,
     return true;
 }
 
+// Drop raw access and rebuild the translation map just as the next
+// application would. Never retry a destructive operation on a mismatch.
+static bool verify_format(bool aligned32, uint32_t sectors, FILE *log)
+{
+    static uint8_t boot[512] __attribute__((aligned(4)));
+    nrio_recovery_shutdown();
+    const DISC_INTERFACE *io = nrioTool_open_cart_sectors(false);
+    bool read = io && io->readSectors(0, 1, boot);
+    if (io) nrioTool_close_cart_sectors();
+    unsigned actual = read ? nrio_cluster_kib(boot) : 0;
+    bool ok = read && nrio_format_matches(boot, sectors, aligned32);
+    if (log) fprintf(log, "FAT readback %s, requested %u KiB, observed %u KiB (0 = unavailable)\n",
+                     ok ? "verified" : "failed", aligned32 ? 32u : 64u, actual);
+    if (!ok) {
+        puts("Format wrote data.");
+        puts(!read ? "Cannot reread FAT boot sector." : "FAT boot sector mismatch.");
+        printf("Requested %u KiB clusters.\n", aligned32 ? 32u : 64u);
+        if (actual) printf("Cart reports %u KiB.\n", actual);
+        puts("Run Check Cart before setup.\nDo not format again.");
+    } else {
+        printf("Verified %u KiB clusters.\n", actual);
+    }
+    return ok;
+}
+
 static bool run_format(const char *root, bool full, bool aligned32)
 {
     struct nrio_raw_info info;
@@ -157,7 +184,8 @@ static bool run_format(const char *root, bool full, bool aligned32)
     }
 
     consoleClear();
-    puts(aligned32 ? "Format 32 KiB (experimental)" : full ? "Full Format N-Card" : "Quick Format N-Card");
+    const char *title = aligned32 ? "Quick Format 32 KiB" : full ? "Full Format 64 KiB" : "Quick Format 64 KiB";
+    puts(title);
     puts("\nThis erases all cart files.\n"
          "Back up anything you need.\n"
          "Boot firmware is not updated.");
@@ -165,7 +193,7 @@ static bool run_format(const char *root, bool full, bool aligned32)
     if (full) puts("\nTests every usable block.\nThis can take a long time.\nKeep the console powered.");
     if (aligned32) puts("\nFAT12/16 picked by capacity.\nStock uDisk boot untested.");
     puts("\nL+R+A Format   B Back");
-    if (!nrio_udisk_confirm(aligned32 ? "Experimental format" : full ? "Full format" : "Quick format",
+    if (!nrio_udisk_confirm(title,
                             "!Erase all N-Card files?\nBack up important files first.\n"
                             "Boot firmware is kept.\nKeep power connected.\nHold L and R, then press A.",
                             "L + R + A   Format")) {
@@ -196,7 +224,7 @@ static bool run_format(const char *root, bool full, bool aligned32)
     uint32_t data_lba = 0;
     consoleClear();
     WorkspaceAt(8, 40);
-    puts(full ? "Full Format in progress" : "Quick Format in progress");
+    puts(title);
     WorkspaceAt(8, 136);
     puts("Do not turn off the console.");
     ok = aligned32 ? udisk_native_aligned_32k_format(&io, info.sectors, plan.pages, &result, &data_lba)
@@ -205,15 +233,17 @@ static bool run_format(const char *root, bool full, bool aligned32)
     MenuProgressCancel();
     consoleClear();
     const unsigned fat_bits = aligned32 && ok ? udisk_aligned_32k_fat_bits(result.sectors, data_lba) : 0;
+    bool written = ok;
+    if (written) ok = verify_format(aligned32, result.sectors, log);
     if (ok) {
         printf("FAT sectors %lu\nSkipped blocks %lu\n", (unsigned long)result.sectors,
                (unsigned long)result.bad_blocks);
         if (full) printf("Tested blocks %lu\nNew failures %lu\n",
             (unsigned long)result.tested_blocks,
             (unsigned long)(result.bad_blocks - result.known_bad_blocks));
-        if (aligned32) printf("FAT%u, 32 KiB clusters\nData LBA %lX\n", fat_bits, (unsigned long)data_lba);
+        if (aligned32) printf("FAT%u, data LBA %lX\n", fat_bits, (unsigned long)data_lba);
         puts("Set up stock XMenu next.");
-    } else {
+    } else if (!written) {
         consoleClear();
         printf("Format stopped.\n%s\nPage %08lX\n", stages[result.stage], (unsigned long)result.page);
         if (result.stage == UDISK_FORMAT_CHECK) puts("No NAND changes made.");
@@ -227,6 +257,10 @@ static bool run_format(const char *root, bool full, bool aligned32)
                           (unsigned long)result.tested_blocks, (unsigned long)result.known_bad_blocks,
                           (unsigned long)result.bitmap_address);
         fclose(log);
+    }
+    if (written) {
+        nrio_udisk_wait_back();
+        return ok;
     }
 done:
     nrio_recovery_shutdown();

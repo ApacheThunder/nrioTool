@@ -70,7 +70,8 @@ int main(int argc,char **argv) {
     for (unsigned i=0;i<sizeof art;++i) assert(colors[frame[i]]==pal[art[i]]);
     for (unsigned bank=0;bank<16;bank++) assert(colors[bank*16+15]==0);
     for (const char *label:{"Install XuluMenu (file)","Review / verify (read only)",
-                            "Force restore boot region","Format 32 KiB (experimental)"})
+                            "Force restore boot region","Quick Format 32 KiB (test)",
+                            "Review Quick Format 64 KiB","Quick Format 64 KiB","Full Format 64 KiB"})
         assert(ui::measure(label)<=209);
     puts("PASS 0-24 items, focus bounds, touch gaps, paging, labels and console palette");
 }

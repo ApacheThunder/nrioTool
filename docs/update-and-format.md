@@ -339,16 +339,21 @@ firmware. They do not fix an erased block 0. Copy readable files off the
 cart first if you want to keep them.
 
 1. Launch with mounted internal SD in DSi mode. An installed DSi System Menu title works with mounted SD even without a launcher path. On DS or DS Lite, use separate writable Slot-2 DLDI storage. Formatting from a DS-mode Slot-1 launch is blocked.
-2. Open **uDisk setup**. Choose **Quick Format N-Card** to rebuild FAT and skip known bad blocks or blocks it cannot erase. Choose **Full Format N-Card** if you also want to write-test usable data blocks and record new failures. Full Format takes longer. For diagnosis without erasing files, run the [read-only NAND health scan](diagnose-and-back-up.md#check-nand-health) instead.
+2. Open **uDisk setup**. Choose **Quick Format 64 KiB** to rebuild FAT and skip known bad blocks or blocks it cannot erase. Choose **Full Format 64 KiB** if you also want to write-test usable data blocks and record new failures. Full Format takes longer. For diagnosis without erasing files, run the [read-only NAND health scan](diagnose-and-back-up.md#check-nand-health) instead.
 3. Read the prompt. Hold **L + R** and press **A** only if you’re ready to erase the files, and leave the console powered until it finishes. If it refuses the layout, keep the Check Cart report. Do not treat format refusal as proof that the cart cannot mount.
-4. Run **Set up stock XMenu** after formatting, then boot the cart normally. If setup or boot fails, save a fresh Check Cart report and `nrioFiles/UDISK-FORMAT.TXT` if present.
+4. Wait for **Verified 32 KiB clusters** or **Verified 64 KiB clusters**.
+   After the physical writes, nrioTool opens the cart driver read-only and
+   compares logical sector zero with the requested FAT boot sector. A read
+   error or mismatch stops automatic menu setup. Check the cart and keep
+   `nrioFiles/UDISK-FORMAT.TXT` if present. Do not repeat the format.
+5. Run **Set up stock XMenu** after successful verification, then boot the cart normally. If setup or boot fails, save a fresh Check Cart report and `nrioFiles/UDISK-FORMAT.TXT` if present.
 
 Quick Format has been tested on physical carts. Full Format has host
 regression coverage and still needs hardware verification.
 
 ### Experimental 32 KiB format
 
-**Format 32 KiB (experimental)** is a separate Quick Format option
+**Quick Format 32 KiB (test)** is a separate Quick Format option
 in **uDisk setup**. It uses 32 KiB clusters and aligns the filesystem
 data to 16 KiB boundaries for the cart’s ROM mapping. It also checks
 for a supported direct-boot layout where XuluMenu occupies the

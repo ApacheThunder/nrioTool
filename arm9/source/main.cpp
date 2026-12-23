@@ -1017,7 +1017,7 @@ static void RunGuidedSetup(const char *root, nrio_recovery_followup step) {
 					return;
 				}
 				const MenuItem items[] = {
-					{MenuAction::QuickFormat, "Review Quick Format"},
+					{MenuAction::QuickFormat, "Review Quick Format 64 KiB"},
 					{MenuAction::Back, "Exit without formatting"},
 				};
 				if (PickAction("No FAT map found", items) == MenuAction::QuickFormat &&
@@ -1075,9 +1075,9 @@ static void RunDiskManager(const char *root) {
 static void RunUdiskSetupMenu(const char *backupRoot) {
 	const bool canFormat = CanFormatCart();
 	const MenuItem items[] = {
-		{MenuAction::QuickFormat, "Quick Format N-Card", canFormat},
-		{MenuAction::FullFormat, "Full Format N-Card", canFormat},
-		{MenuAction::Format32kTest, "Format 32 KiB (experimental)", canFormat},
+		{MenuAction::QuickFormat, "Quick Format 64 KiB", canFormat},
+		{MenuAction::FullFormat, "Full Format 64 KiB", canFormat},
+		{MenuAction::Format32kTest, "Quick Format 32 KiB (test)", canFormat},
 		{MenuAction::FormatHelp, "Format unavailable", !canFormat},
 		{MenuAction::InstallUdisk, "Install stock uDisk 1.45"},
 		{MenuAction::RepairUdisk, "Repair stock uDisk", backupRoot != nullptr},
