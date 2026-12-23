@@ -45,11 +45,11 @@ struct nrio_udisk_archive {
 
 /* Pinned SD release. Firmware checks cover six complete allocations. */
 #define NRIO_XULUDISK_BYTES 0xa2640u
-#define NRIO_XULUDISK_CRC 0xcc197be6u
-#define NRIO_XULUDISK_LABEL "XuluDisk 0.5.1"
-#define NRIO_XULUDISK_NAME NRIO_XULUDISK_LABEL " (4b4ef64b)"
-#define NRIO_XULUDISK_PREVIOUS_CRC 0x43b78eaeu
-#define NRIO_XULUDISK_PREVIOUS_NAME "XuluDisk 0.5 (702f5955)"
+#define NRIO_XULUDISK_CRC 0xa1a0e327u
+#define NRIO_XULUDISK_LABEL "XuluDisk 0.5.2"
+#define NRIO_XULUDISK_NAME NRIO_XULUDISK_LABEL " (035e6b58)"
+#define NRIO_XULUDISK_PREVIOUS_CRC 0xcc197be6u
+#define NRIO_XULUDISK_PREVIOUS_NAME "XuluDisk 0.5.1 (4b4ef64b)"
 
 /* Diagnostic fingerprint only. Never use it to authorize a write. */
 const struct nrio_udisk_archive *nrio_identify_archived_udisk(

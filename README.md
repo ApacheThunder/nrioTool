@@ -39,7 +39,7 @@ operation supports its hardware or current boot layout.
 
 ## Standalone XuluDisk Manager build
 
-To include the verified XuluDisk 0.5.1 firmware in a clean build, set
+To include the verified XuluDisk 0.5.2 firmware in a clean build, set
 `NRIO_XULUDISK_FILE` to the absolute path of the matching `XuluDisk.nds`
 before running make. The packager verifies the SHA-256 and stops on a
 different image. Clean the build when changing this setting. No cart
@@ -303,9 +303,23 @@ to cancel. Incomplete files keep their `.part` extension.
 
 Use a DS or DS Lite with the N-Card in Slot-1 and an N-Card USB writer in Slot-2. With the USB-enabled build of nrioTool and a detected USB writer, hold **X** at startup or select **Mount USB drive** in the DS Utility Menu. Connect the writer to your computer. The cart's existing FAT volume appears as a removable drive, ready for copying ROMs and other files in either direction.
 
-Eject the drive on the computer before pressing **START** on the DS to leave USB mode. The app requires a readable FAT volume and keeps raw NAND and recovery controls separate. Apache Thunder confirmed USB mounting and copying a file off the cart on hardware. USB writes have been tested in emulation.
+Eject on the computer before disconnecting the writer. The integrated
+app exits after ejection. START is available while disconnected. Cancel
+any format or repair prompts. The new shared build has been tested with
+simulated hardware. Physical USB tests of earlier builds do not establish
+that this version works with every adapter.
 
-The standard build includes the checked-in `data/usb_mount.bin` payload. The companion build instructions show how to regenerate it from the pinned `nrio-usb-disk` source. [USB mount build instructions](https://github.com/nextcode4u/DLDI-REA-Decomp/tree/main/n-card/recovery/nrioTool#build) · [Pinned USB app source](https://github.com/ApacheThunder/nrio-usb-disk/tree/b9b781bf5deec5096cbc517432878430ac0e58c6) · [Slot-2 detection adapted from Asie’s code](https://github.com/ApacheThunder/R4iSDHC_Bootstrap/blob/main/arm9/include/common/nrio_detect.c) · [USB payload notices](USB-MOUNT-LICENSES.txt)
+The standard build embeds `data/usb_mount.bin`, the same 73,280-byte
+N-Card image used by XuluDisk 0.5.2. It uses the integrated NRIO driver
+and checks the FAT extent, the last sector and the driver's capacity
+before exposing the volume. The pinned USB SHA-256 is
+`57a2798a477be8631dd6dc4dbb2147891d6c71ef968bb1e856932ffc09937975`.
+Use the updated [nrio-usb-disk](https://github.com/ApacheThunder/nrio-usb-disk)
+source with the integrated driver changes, run `make nrio`, then
+`python3 tools/sync-usb.py /path/to/XuluMenu /path/to/nrioTool` there.
+From a built nrioTool tree, run `python3 tests/usb-handoff.py` with
+Unicorn installed to test RAM staging and the adapter checks.
+[USB payload notices](USB-MOUNT-LICENSES.txt)
 
 ## Build
 
@@ -321,7 +335,7 @@ in the devkitPro MSYS2 shell, or `dkp-pacman -S nds-zlib` on Linux).
 An HTTP 403 from the package server is separate from the Python asset
 packer error. [devkitPro portlibs](https://github.com/devkitPro/pacman-packages)
 
-The Makefile builds `nrioTool.nds` and embeds the starter bundle. nrioTool’s private `cart:/` filesystem mount uses a directly linked ARM9 NRIO driver in ITCM and DTCM. Both XuluMenu images include an NRIO DLDI. The ROM loaders reserve 16 KiB for DLDI. The bundled USB app is unchanged. The build generates `data/nrio_bundle.bin` from `assets/starter.zip` and the sizes and CRCs of both XuluMenu builds. The launch images live in NitroFS. You don’t need to supply `data/udisk_145.bin`. Menu setup does not depend on a NitroFS FAT image. Keep the external `nrioFiles` directory for optional inputs, logs and backups. [In-app driver notes](arm9/nrio-driver/README.md) · [Integration notes and host tests](https://github.com/nextcode4u/DLDI-REA-Decomp/tree/main/n-card/recovery/nrioTool)
+The Makefile builds `nrioTool.nds` and embeds the starter bundle. nrioTool’s private `cart:/` filesystem mount uses a directly linked ARM9 NRIO driver in ITCM and DTCM. Both XuluMenu images include an NRIO DLDI. The ROM loaders reserve 16 KiB for DLDI. The USB app includes its own linked NRIO driver. The build generates `data/nrio_bundle.bin` from `assets/starter.zip` and the sizes and CRCs of both XuluMenu builds. The launch images live in NitroFS. You don’t need to supply `data/udisk_145.bin`. Menu setup does not depend on a NitroFS FAT image. Keep the external `nrioFiles` directory for optional inputs, logs and backups. [In-app driver notes](arm9/nrio-driver/README.md) · [Integration notes and host tests](https://github.com/nextcode4u/DLDI-REA-Decomp/tree/main/n-card/recovery/nrioTool)
 
 ## Developer note
 
@@ -444,7 +458,7 @@ after programming.
 For a managed six-allocation uDisk session, add
 `--previous-udisk /path/to/previous/XuluDisk.nds` to compare with a
 trusted copy of the firmware that was on the cart **before** the update.
-For an upgrade from v0.5 to v0.5.1, supply v0.5. The tool checks the
+For an upgrade from v0.5.1 to v0.5.2, supply v0.5.1. The tool checks the
 secondary map, reconstructs the payload in memory by physical address,
 and compares all 768 KiB including the erased tail. It reports the first
 mismatch without extracting or writing an image. Use the basic check

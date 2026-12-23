@@ -36,9 +36,9 @@ int main(int argc,char **argv) {
     for (auto line: {"nrio_fatimage_dump.bin","8388606 of 8388607 sectors",
                      "Check free space and any","sd:/nrioFiles/GM9Nrio.nds","safe-original-999.nds"})
         assert(ui::measure(line)<=228);
-    page("Review passed","Sunny Flash recovery\nTarget\tXuluDisk 0.5.1\nSource\tBuilt in\n"
+    page("Review passed","Sunny Flash recovery\nTarget\tXuluDisk 0.5.2\nSource\tBuilt in\n"
          "Blocks checked\t3\nInterrupted uDisk found\n#Next, return and select\nInstall / update XuluDisk","A / B   Back");
-    page("Sunny Flash recovery","!Repair interrupted uDisk?\nXuluDisk 0.5.1 / 3 blocks\nBackup of incomplete firmware\n"
+    page("Sunny Flash recovery","!Repair interrupted uDisk?\nXuluDisk 0.5.2 / 3 blocks\nBackup of incomplete firmware\n"
          "sd:/nrioFiles/region-999\nNo stock restore from this copy.\nKeep power connected.\nHold L and R, then press A.",
          "L + R + A   Write","B   Cancel");
     page("Install XuluMenu","Install or update xmenu.dat.\nKeep stock menu backups on\nthe cart and SD card.\n"
@@ -47,12 +47,12 @@ int main(int argc,char **argv) {
          "then run Check Cart.\nNo firmware changes.","A / B   Back");
     page("Write stopped","!Update incomplete\nVerified blocks\t2 / 3\nDo not retry or format.\n"
          "#Keep this backup folder\nsd:/nrioFiles/region-999\nKeep any older backups too.","A / B   Back");
-    page("Write complete","XuluDisk 0.5.1 verified.\nSafe mode kept.\n#Keep your backup folder\n"
+    page("Write complete","XuluDisk 0.5.2 verified.\nSafe mode kept.\n#Keep your backup folder\n"
          "sd:/nrioFiles/region-999\nPower off. Hold L + R when\nstarting the N-Card to check\nrecovery.","A / B   Back");
     for (const char *line: {"Install / update XuluDisk","No stock restore from this copy.",
                             "Keep any older backups too.","sd:/nrioFiles/region-999",
                             "starting the N-Card to check","Backup of incomplete firmware",
-                            "XuluDisk 0.5.1 / 3 blocks","Keep stock menu backups on"})
+                            "XuluDisk 0.5.2 / 3 blocks","Keep stock menu backups on"})
         assert(ui::measure(line)<=228);
     page("Restore stock XMenu","#Stock source\ncart:/DSYSTEM/XMENU.BAK\nStock CRC32\tD766D235\n"
          "XuluMenu CRC32\tC8806839\n#SD rollback file\nsd:/nrioFiles/C8806839.XUL","Read-only review");
