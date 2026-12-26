@@ -92,50 +92,52 @@ done:
 
 // Bound the amount of work performed on one VBlank. Reject a whole
 // selection if a line would require an unsupported operation.
-static bool supported(const struct ar_line *p,unsigned n,unsigned *cost) {
-    if (!n || n>AR_LINES) return false;
+static const char *problem(const struct ar_line *p,unsigned n,unsigned *cost) {
+    if (!n || n>AR_LINES) return "Code exceeds 128 lines";
     unsigned repeat=1,depth=0,loop_depth=0;
     bool looping=false;
     for (unsigned i=0;i<n;i++) {
         uint32_t op=p[i].op, v=p[i].value, t=op>>28, d=op>>24, a=op&0xfffffff;
         *cost+=repeat;
-        if ((t<=2 || t==11 || t>=14) && a>=0x02380000) return false;
+        if ((t<=2 || t==11 || t>=14) && a>=0x02380000) return "Address outside game RAM";
         if (t>=3 && t<=10) {
             if (a && !(a>=0x02000000 && a<0x02380000) &&
-                !(t>=7 && (a==0x04000130 || a==0x04000136 || a==0x027fffa8))) return false;
+                !(t>=7 && (a==0x04000130 || a==0x04000136 || a==0x027fffa8))) return "Unsupported condition address";
             ++depth;
-        } else if (t==11 && v) return false;
+        } else if (t==11 && v) return "Unsupported pointer command";
         else if (t==12) {
-            if (a || v>=256 || looping) return false;
+            if (a) return "Unsupported C-type command";
+            if (v>=256 || looping) return "Nested or excessive loop";
             looping=true;
             repeat=v+1;
             loop_depth=depth;
         } else if (t==13) {
-            if ((op&0xffffff) || d>0xdc || (d<=0xd2 && v)) return false;
+            if ((op&0xffffff) || d>0xdc || (d<=0xd2 && v)) return "Unsupported register command";
             if (d==0xd0 && depth) --depth;
             if (d==0xd1 || d==0xd2) {
-                if (looping && depth!=loop_depth) return false;
+                if (looping && depth!=loop_depth) return "Unbalanced loop conditions";
                 looping=false;
                 repeat=1;
                 if (d==0xd2) depth=0;
             }
         } else if (t>=14) {
-            if (!v || v>512) return false;
+            if (!v || v>512) return "Invalid block size";
             *cost+=repeat*v;
             if (t==14) {
-                if ((v+7)/8>n-i-1) return false;
+                if ((v+7)/8>n-i-1) return "Incomplete block data";
                 i+=(v+7)/8;
             }
         }
-        if (*cost>1024) return false;
+        if (*cost>1024) return "Too much work per frame";
     }
-    return !looping;
+    return looping?"Missing end of loop":NULL;
 }
 static void finish(struct ar_catalog *c) {
     struct ar_item *item=&c->item[c->count-1];
     item->length=c->used-item->start;
     unsigned cost=0;
-    item->supported=supported(c->pool+item->start,item->length,&cost);
+    item->reason=problem(c->pool+item->start,item->length,&cost);
+    item->supported=!item->reason;
 }
 static void label(char *dst,size_t cap,const char *src) {
     while (*src && cap>1) {
@@ -151,7 +153,7 @@ static bool record(const uint8_t *b,unsigned n,struct ar_catalog *c) {
     if (!end) return false;
     unsigned pos=(end-b+4)&~3u;
     if (pos+36>n) return false;
-    unsigned entries=word(b+pos)&0xfffffff, left=0, exclusive=0;
+    unsigned entries=word(b+pos)&0xfffffff, left=0, exclusive=0, folder_id=0;
     pos+=36;
     const char *folder="";
     while (entries--) {
@@ -170,7 +172,7 @@ static bool record(const uint8_t *b,unsigned n,struct ar_catalog *c) {
         pos=(end-b+4)&~3u;
         if (group) {
             if (left || size>entries) return false;
-            folder=name; left=size;
+            folder=name; left=size; folder_id=c->count+1;
             exclusive=(flags>>24)==0x11?c->count+1:0;
             continue;
         }
@@ -185,6 +187,7 @@ static bool record(const uint8_t *b,unsigned n,struct ar_catalog *c) {
             if (left) {
                 label(it->group,sizeof it->group,folder);
                 it->exclusive=exclusive;
+                it->folder=folder_id;
             }
             it->start=c->used;
             memcpy(c->pool+c->used,b+pos,words*4);
@@ -280,7 +283,7 @@ static const char *compile(const struct ar_catalog *c,struct ar_list *list) {
         const struct ar_item *it=&c->item[i];
         if (!it->enabled) continue;
         if (it->length+1+list->count>AR_LINES) return "Over 128 lines. Disable codes.";
-        if (!supported(c->pool+it->start,it->length,&cost) || ++cost>1024)
+        if (problem(c->pool+it->start,it->length,&cost) || ++cost>1024)
             return "Too much work per frame";
         memcpy(list->line+list->count,c->pool+it->start,it->length*sizeof(struct ar_line));
         list->count+=it->length;

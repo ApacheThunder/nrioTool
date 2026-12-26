@@ -9,7 +9,11 @@ Action Replay support is experimental. **Back up your save before turning on a c
 3. Highlight a game, press **X** for Game Info, then **Y** for Action Replay. Check the DS or DSi heading. XuluMenu matches the game code and header checksum to find the correct revision.
 4. Use Up/Down to move and Left/Right to page. Press **A** to toggle a code and **Start** to remember your selections. **B** cancels changes. **Select** clears the list. Press **Start** to save that change.
 
-Unsupported codes appear as **N/A**. In a single-choice folder, selecting another item clears the previous one. The counter includes one reset line per selected item.
+**X** opens the folder list. Choose a database folder, all codes, available codes, enabled codes or ungrouped codes. Opening a folder clears the search. In a filtered view, **B** returns to the full list before leaving the picker. Changes stay in memory until you press **Start**.
+
+**Y** opens a D-pad keyboard. Use **A** to type, **B** to erase, **Select** to clear, **X** to cancel and **Start** to search. The underscore key enters a space. Search checks names, folders and notes across the whole title, ignoring ASCII case. Pressing **Select** in the code list clears selections across the entire title, including hidden rows.
+
+Unsupported codes appear as **N/A**. Highlight one to see why, or choose **X → Available codes** to hide them. In a single-choice folder, selecting another item clears the previous one. The counter includes one reset line per selected item.
 
 ## Where selections are stored
 

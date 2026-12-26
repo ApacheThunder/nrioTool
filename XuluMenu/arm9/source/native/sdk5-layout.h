@@ -1,21 +1,30 @@
 #pragma once
 #include <stdint.h>
+#include "../../../common/twl-native-boot.h"
 #include <stdbool.h>
 
 // WRAM-relative offsets. A release byte in the SDK version word may
 // differ even when the complete startup, heap and save code is identical.
 struct sdk5_layout {
     uint32_t length, normalized, read, heap, dispatch, wram;
+    bool descriptor_r4;
+    uint8_t startup_shift;
 };
 
 static inline const struct sdk5_layout *sdk5_layout_for(const uint8_t *arm,uint32_t length)
 {
     static const struct sdk5_layout layouts[]={
-        {0x28f84,0xcf1479a4,0xee40,0x5e88,0xf4dc,0x11414},
-        {0x2909c,0x52b1f379,0xeea4,0x5ee4,0xf540,0x1152c},
-        {0x2909c,0x34d7b1f7,0xeea4,0x5ee4,0xf540,0x1152c},
-        {0x2914c,0xa5f76744,0xeef4,0x5ee4,0xf5d0,0x115dc},
-        {0x29164,0x7a56e5db,0xeef4,0x5ee4,0xf5d0,0x115dc},
+        {0x28f84,0xcf1479a4,0xee40,0x5e88,0xf4dc,0x11414,false,0},
+        {0x2909c,0x52b1f379,0xeea4,0x5ee4,0xf540,0x1152c,false,0},
+        {0x2909c,0x34d7b1f7,0xeea4,0x5ee4,0xf540,0x1152c,false,0},
+        {0x2914c,0xa5f76744,0xeef4,0x5ee4,0xf5d0,0x115dc,false,0},
+        {0x29164,0x7a56e5db,0xeef4,0x5ee4,0xf5d0,0x115dc,false,0},
+        {0x28f84,0xd9ba6a18,0xee40,0x5e88,0xf4dc,0x11414,false,0},
+        // Earlier dispatcher uses [r4] and its last three targets move by 8.
+        {0x2a318,0xc7b43f45,0xf554,0x6130,0xfc20,0x11cd0,true,0},
+        {0x2a2ec,0x38fe53b9,0xf538,0x6144,0xfc04,0x11cb4,true,0},
+        // Extended startup moves both relocation tables and the IRQ literal.
+        {0x2af18,0x729dbc16,0xf658,0x63a0,0xfcf4,0x11fb4,false,0x2c},
     };
     uint32_t hash=2166136261u;
     bool computed=false;
@@ -24,7 +33,7 @@ static inline const struct sdk5_layout *sdk5_layout_for(const uint8_t *arm,uint3
         if (length!=p->length) continue;
         if (!computed) {
             for (unsigned k=0;k<length;k++)
-                hash=(hash^(k==0x5ec?0:arm[k]))*16777619u;
+                hash=(hash^((!p->startup_shift && k==0x5ec)?0:arm[k]))*16777619u;
             computed=true;
         }
         if (hash==p->normalized) return p;
@@ -39,6 +48,28 @@ static const struct sdk5_call sdk5_calls[]={
 static inline uint32_t sdk5_call_word(const struct sdk5_layout *p,unsigned i,bool patched)
 {
     const struct sdk5_call *c=sdk5_calls+i;
-    uint32_t delta=p->read+(patched?c->entry:c->target)-(p->dispatch+c->site)-8;
+    uint32_t target=c->target+(p->descriptor_r4 && i>=4 ? 8 : 0);
+    uint32_t delta=p->read+(patched?c->entry:target)-(p->dispatch+c->site)-8;
     return 0xeb000000u|((delta>>2)&0xffffff);
+}
+
+// The SDK5 startup loads two 16-byte records from ARM7i. Check the
+// actual destinations, initialized lengths and zero ranges before the
+// first save write. The loader advances the destination before zeroing.
+static inline bool sdk5_heap_space(const struct sdk5_layout *layout, const uint8_t *arm,const struct xulu_twl_segment *extra, uint32_t limit)
+{
+    arm+=layout->startup_shift;
+    uint32_t begin=xulu_twl_word(arm+0x5bc), end=xulu_twl_word(arm+0x5c0);
+    uint32_t src=xulu_twl_word(arm+0x5c4);
+    if (begin<extra->target || end<begin || end-begin!=32 ||
+        end-extra->target>extra->length || src<extra->target || src>begin) return false;
+    const uint8_t *p=(const uint8_t *)(uintptr_t)extra->staging+(begin-extra->target);
+    for (unsigned i=0;i<2;++i,p+=16) {
+        uint32_t dest=xulu_twl_word(p), n=xulu_twl_word(p+4), zero=xulu_twl_word(p+12);
+        const uint32_t low=i?0x02f88000:0x03000000, high=i?limit:0x03040000;
+        if (dest<low || dest>=high || !n || n>begin-src ||
+            n>high-dest || zero>high-dest-n) return false;
+        src+=n;
+    }
+    return src==begin;
 }

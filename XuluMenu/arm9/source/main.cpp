@@ -156,11 +156,26 @@ int FileBrowser() {
 #endif
 			if (kind == XULU_NDS_HOMEBREW) {
 				if (xulu_launch_twl_homebrew(filename.c_str(), dsOnce || browser::forceDS(filename.c_str())) == XULU_TWL_CANCELLED) continue;
-			} else if (xulu_launch_twl(filename.c_str(), kind == XULU_NDS_TWL_ONLY ||
-                                     (kind == XULU_NDS_TWL_ENHANCED &&
-                                     !dsOnce && !browser::forceDS(filename.c_str())))
-			         == XULU_TWL_CANCELLED)
-				continue;
+            } else {
+                const bool enhanced=kind==XULU_NDS_TWL_ONLY ||
+                    (kind==XULU_NDS_TWL_ENHANCED && !dsOnce && !browser::forceDS(filename.c_str()));
+                auto result=xulu_launch_twl(filename.c_str(),enhanced);
+                if (result==XULU_TWL_OFFER_DS && kind==XULU_NDS_TWL_ENHANCED && enhanced) {
+                    puts("DS mode uses the DS save.\nLaunch setting stays DSi.\n\nA  Try DS once    B  Back");
+                    const unsigned keys=KEY_A|KEY_B;
+                    do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & keys);
+                    unsigned answer;
+                    do { swiWaitForVBlank(); scanKeys(); answer=keysDown()&keys; } while (!answer);
+                    if (answer!=KEY_A) continue;
+#ifdef XULU_MENU
+                    ar_native=0;
+                    ar_selected.count=0;
+                    if (!chooseCodes(filename.c_str())) continue;
+#endif
+                    result=xulu_launch_twl(filename.c_str(),false);
+                }
+                if (result==XULU_TWL_CANCELLED) continue;
+            }
 			waitForBack();
 			continue;
 		}

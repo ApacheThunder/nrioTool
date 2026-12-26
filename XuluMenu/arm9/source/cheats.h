@@ -9,6 +9,8 @@ struct ar_item {
     char title[64], group[48], note[80];
     uint16_t start, length, exclusive;
     bool enabled, supported;
+    uint16_t folder;
+    const char *reason;
 };
 struct ar_catalog {
     unsigned count, used;

@@ -308,12 +308,12 @@ static void option(int row,const char *label,const char *value,bool current,int 
     ui::label(view->lower,10,y+!value,value?109:235,label,current?white:ice);
     if (value) ui::label(view->lower,119,y,125,value,current?gold:ice,ui::Right);
 }
-static int input() {
+static int input(int extra=0) {
     present(Frame::all<<Frame::strips);
     for (;;) {
         present(refreshHeader() | view->tickNotice()); scanKeys();
         int k=keysDownRepeat()&(KEY_UP|KEY_DOWN|KEY_LEFT|KEY_RIGHT);
-        k|=keysDown()&(KEY_B|KEY_A|KEY_START|KEY_SELECT|KEY_Y);
+        k|=keysDown()&(KEY_B|KEY_A|KEY_START|KEY_SELECT|KEY_Y|extra);
         if (k) return k;
     }
 }

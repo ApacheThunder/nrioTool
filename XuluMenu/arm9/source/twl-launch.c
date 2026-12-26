@@ -18,6 +18,7 @@
 #include "../../common/twl-native-boot.h"
 #include "native/launch.h"
 #include "native/rom-map.h"
+#include "native/sdk5-layout.h"
 #include "native/save-files.h"
 #include "native/save-type.h"
 #ifdef XULU_IRAI_PREVIEW
@@ -421,6 +422,18 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
         return XULU_TWL_FAILED;
     }
     if (enhanced) {
+        // A malformed ARM7i relocation list can send the SDK startup loop
+        // outside RAM, even for games using ordinary EEPROM. Only apply
+        // these record bounds to identified SDK layouts, after staging.
+        const uint8_t *arm=(const uint8_t *)images[1].staging;
+        const struct sdk5_layout *layout=sdk5_layout_for(arm,images[1].length);
+        if (layout && !sdk5_heap_space(layout,arm,&images[3],0x02ffc000)) {
+            puts("Invalid DSi memory layout.");
+            if (header[18]==2 && !header[0x96] && !header[0x97] &&
+                xulu_twl_layout(stage,images,false)) return XULU_TWL_OFFER_DS;
+            puts("Check your game backup.");
+            return XULU_TWL_FAILED;
+        }
         const u32 arm9[] = {REG_MBK6, REG_MBK7, REG_MBK8};
         for (unsigned i = 0; i < 3; ++i) {
             if (arm9[i] != read_le32(header + 0x194 + 4 * i) ||

@@ -394,15 +394,16 @@ install:
 static bool patch_sdk5_ds(uint8_t *arm,const struct sdk5_layout *layout,const uint8_t *shim)
 {
     unsigned n=layout->length;
-    if (get32(arm+0x5d4)!=ARM7_BASE+n-32 || get32(arm+0x5d8)!=ARM7_BASE+n ||
-        get32(arm+0x5dc)!=ARM7_BASE+0x644 || get32(arm+n-32)!=WRAM ||
+    const uint8_t *meta=arm+layout->startup_shift;
+    if (get32(meta+0x5d4)!=ARM7_BASE+n-32 || get32(meta+0x5d8)!=ARM7_BASE+n ||
+        get32(meta+0x5dc)!=ARM7_BASE+0x644u+layout->startup_shift || get32(arm+n-32)!=WRAM ||
         get32(arm+n-28)!=layout->wram || get32(shim+0x188)!=0x320122ffu)
         return false;
-    uint8_t *w=arm+0x644;
+    uint8_t *w=arm+0x644+layout->startup_shift;
     for (unsigned i=0;i<sizeof sdk5_calls/sizeof sdk5_calls[0];++i)
         if (get32(w+layout->dispatch+sdk5_calls[i].site)!=sdk5_call_word(layout,i,false))
             return false;
-    // SDK5 holds the descriptor pointer in [r5]. Range erases use
+    // The standard SDK5 dispatcher uses [r5], earlier variants use [r4]. Range erases use
     // separate 64 KiB and 4 KiB alignment checks. See tests/sdk5-direct.py.
     static const uint32_t adapter[] = {
         0xe5953000u,0xea00000du,0xe5953000u,0xea00002fu,
@@ -423,6 +424,11 @@ static bool patch_sdk5_ds(uint8_t *arm,const struct sdk5_layout *layout,const ui
     set32(dst+0xa0,WORKER);
     set32(dst+0xa4,0x2000);
     memcpy(dst+SHIM_SIZE,adapter,sizeof(adapter));
+    if (layout->descriptor_r4) {
+        set32(dst+0x1f4,0xe5943000u);
+        set32(dst+0x1fc,0xe5943000u);
+        set32(dst+0x220,0xe5943000u);
+    }
     memcpy(dst+0x234,verify,sizeof(verify));
     // Limit verification chunks to the 192 bytes before the status code.
     set32(dst+0x254,0xe35600c0u);

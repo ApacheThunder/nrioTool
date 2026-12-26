@@ -9,31 +9,11 @@
 #include <string.h>
 #include "irai-preview.inc"
 
-// The SDK5 startup loads two 16-byte records from ARM7i. Check the
-// actual destinations, initialized lengths and zero ranges before the
-// first save write. The loader advances the destination before zeroing.
-static bool native_heap_space(const uint8_t *arm,const struct xulu_twl_segment *extra)
-{
-    uint32_t begin=xulu_twl_word(arm+0x5bc), end=xulu_twl_word(arm+0x5c0);
-    uint32_t src=xulu_twl_word(arm+0x5c4);
-    if (begin<extra->target || end<begin || end-begin!=32 ||
-        end-extra->target>extra->length || src<extra->target || src>begin) return false;
-    const uint8_t *p=(const uint8_t *)extra->staging+(begin-extra->target);
-    for (unsigned i=0;i<2;++i,p+=16) {
-        uint32_t dest=xulu_twl_word(p), n=xulu_twl_word(p+4), zero=xulu_twl_word(p+12);
-        const uint32_t low=i?0x02f88000:0x03000000, high=i?0x02fd3d00:0x03040000;
-        if (dest<low || dest>=high || !n || n>begin-src ||
-            n>high-dest || zero>high-dest-n) return false;
-        src+=n;
-    }
-    return src==begin;
-}
-
 // Select the adapter by executable layout and validate the stock shim.
 static bool irai_stage(struct xulu_twl_staging *s, const struct xulu_twl_segment *arm,
                        const uint8_t *overlay, int active)
 {
-    enum { WRAM_SOURCE = 0x644, STUB = 0x320, DENY = 0x1f4 };
+    enum { STUB = 0x320, DENY = 0x1f4 };
     _Static_assert(STUB + sizeof(preview_stub) <= 0x3f8, "status overlap");
     uint32_t used=xulu_twl_word(s->header+0x210);
     if (s->header[0x96] || s->header[0x97] || s->size>0x10000000 ||
@@ -48,23 +28,33 @@ static bool irai_stage(struct xulu_twl_staging *s, const struct xulu_twl_segment
         memcmp(s->header,overlay,512)) return false;
     uint8_t *image=(uint8_t *)arm->staging;
     const struct sdk5_layout *layout=sdk5_layout_for(image,arm->length);
-    if (!layout || !native_heap_space(image,&images[3])) return false;
+    if (!layout) return false;
+    // The larger static ARM7i section would overwrite the normal worker.
+    // Keep AR at its linked address and place this worker above that page.
+    const unsigned WRAM_SOURCE=0x644u+layout->startup_shift;
+    const bool high=layout->descriptor_r4 || layout->startup_shift;
+    const uint32_t worker=high?0x02fd8000:0x02fd4000;
+    const uint32_t flag=worker-0x300;
+    uint32_t low=flag, limit=worker+8192;
+    if (arm->length < WRAM_SOURCE+layout->wram || layout->read+0x400>layout->wram ||
+        layout->dispatch+0x7c>layout->wram || layout->heap+4>layout->wram) return false;
     const unsigned READ=layout->read, heap=layout->heap;
-    uint32_t limit=0x02fd6000;
 #ifdef XULU_MENU
     const bool codes=ar_native && ar_selected.count;
     if (codes) {
-        if (ar_selected.count>AR_LINES || ar_selected.site!=0x178 ||
-            xulu_twl_word(image+0x174)!=0x0380fffc ||
-            xulu_twl_word(image+0x178)!=ar_selected.original ||
+        if (ar_selected.count>AR_LINES || ar_selected.site!=0x178u+layout->startup_shift ||
+            xulu_twl_word(image+0x174+layout->startup_shift)!=0x0380fffc ||
+            xulu_twl_word(image+0x178+layout->startup_shift)!=ar_selected.original ||
             ar_selected.original<0x037f8000 || ar_selected.original>=0x03810000)
             return false;
-        limit=AR_TWL_BASE+0x1000;
+        if (high) low=AR_TWL_BASE;
+        else limit=AR_TWL_BASE+0x1000;
     }
 #endif
+    if (!sdk5_heap_space(layout,image,&images[3],low)) return false;
     // The fetched worker, scratch buffer and flag cannot overlap a staged image.
     for (unsigned i=0;i<4;i++)
-        if (images[i].target<limit && images[i].target+images[i].length>0x02fd3d00) return false;
+        if (images[i].target<limit && images[i].target+images[i].length>low) return false;
     uint8_t *w=image+WRAM_SOURCE;
     uint8_t *dst=w+READ;
     const unsigned start=BANK_CHUNK+arm->offset%BANK_CHUNK;
@@ -108,12 +98,12 @@ static bool irai_stage(struct xulu_twl_staging *s, const struct xulu_twl_segment
         *(uint32_t *)(w+at)=0xeb000000u | ((delta>>2)&0xffffff);
     }
 #endif
-    memcpy(dst+STUB,preview_stub,sizeof(preview_stub));
+    memcpy(dst+STUB,high?preview_high:preview_stub,sizeof(preview_stub));
     uint32_t *words=(uint32_t *)dst;
 #ifdef XULU_MENU
     if (codes) {
         _Static_assert(sizeof(twl_reserve)==IRAI_FIX, "Preserve the save worker adapter");
-        memcpy(dst+STUB,twl_reserve,sizeof(twl_reserve));
+        memcpy(dst+STUB,high?twl_high:twl_reserve,sizeof(twl_reserve));
         words[(STUB+0x34)/4]=0x037f8000+heap+4;
     } else
 #endif
@@ -121,10 +111,10 @@ static bool irai_stage(struct xulu_twl_staging *s, const struct xulu_twl_segment
     words[(STUB+IRAI_READ_RETURN)/4]=0x037f8000+READ+0x8f;
 #ifdef XULU_IRAI_WRITE
     words[0x248/4]=0xe59f8070;
-    words[0x2c0/4]=0x02fd3f00;
+    words[0x2c0/4]=worker-0x100;
 #endif
-    words[0xa0/4]=0x02fd4000;
-    words[0xa8/4]=0x02fd3d00;
+    words[0xa0/4]=worker;
+    words[0xa8/4]=flag;
     words[0x1dc/4]=0x02fffe40;
     words[(STUB+IRAI_EXPECTED)/4]=xulu_twl_checksum(overlay+512,8192);
     words[(STUB+IRAI_ACTIVE)/4]=active<0?2:(unsigned)active;
