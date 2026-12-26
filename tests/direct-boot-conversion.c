@@ -537,7 +537,8 @@ static int check_disk_manager(const char *safe, const char *disk, const char *pa
             size_t bytes=fread(main_dump,1,sizeof stock,old);
             assert(feof(old) && !ferror(old) && !fclose(old));
             uint32_t crc=nrio_update_crc32(UINT32_MAX,main_dump,sizeof stock)^UINT32_MAX;
-            assert((bytes==0xa4a40 && crc==NRIO_XULUDISK_PREVIOUS_CRC) ||
+            assert((bytes==0xa5040 && crc==NRIO_XULUDISK_PREVIOUS_CRC) ||
+                   (bytes==0xa4a40 && (crc==0xf1d2e5fb || crc==0xd291c7d4)) ||
                    (bytes==0xa2840 && crc==0x41c2b72b) ||
                    (bytes==0xa2640 && (crc==0x5d012065 || crc==0x740225e4 || crc==0xa1a0e327 || crc==0xcc197be6)) ||
                    (bytes==0xa2440 && crc==0x43b78eae) ||
@@ -884,7 +885,7 @@ static int sunny_recovery_replay(const char *sample, const char *disk)
     assert(backup_ready && !damage_file[0] && !erases);
     copy_image(disk,candidate);
     // The SD starts without any stock backup. Only the firmware is bundled.
-    const char *built_in="nitro:/XuluDisk-061.nds";
+    const char *built_in="nitro:/XuluDisk-063.nds";
     assert(!mkdir("nitro:",0700));
     copy_image(disk,built_in);
     assert(!truncate(candidate,512));

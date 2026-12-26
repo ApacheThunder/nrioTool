@@ -44,7 +44,8 @@ static inline bool bw_supported(const char *name, const uint8_t *code, unsigned 
     const char *leaf=strrchr(name,'/');
     leaf=leaf?leaf+1:name;
     size_t len=strlen(leaf);
-    return !revision && bw_title(code) && len>4 && len-4+sizeof(BW_NOTE_SUFFIX)<=BW_NAME_BYTES &&
+    (void)revision;
+    return bw_title(code) && len>4 && len-4+sizeof(BW_NOTE_SUFFIX)<=BW_NAME_BYTES &&
            !strcasecmp(leaf+len-4,".nds") &&
-           (bytes==0x10000000 || bytes==0x0c460000);
+           bytes>=0x40000 && bytes<=0x10000000;
 }

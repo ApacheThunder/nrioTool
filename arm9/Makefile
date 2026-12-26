@@ -136,17 +136,18 @@ snapshot-menu.o rom-dump-ui.o file-browser.o name-editor.o sd-recovery.o \
 udisk-setup.o: CFLAGS += $(UI_FRAME_FLAGS)
 
 # Always rebuild the three setup objects across inspection / writer switches.
-# Normal builds can move a recoverable registered bank to an erased spare.
-# First-time provisioning is a separate developer build. BANK_REPLACE=0
-# keeps the inspection-only variant available.
+# Keep the single-purpose builds for hardware qualification. Normal
+# builds choose one reviewed operation from the actual registration.
 .PHONY: bank-mode
 bank-menu.o bank-files.o bank-setup.o: bank-mode
 ifeq ($(BANK_WRITE),1)
-# Provisioning only. Never link both writers.
-else ifneq ($(BANK_REPLACE),0)
+# Provisioning only.
+else ifeq ($(BANK_REPLACE),0)
+bank-menu.o bank-files.o bank-setup.o: CFLAGS += -DNRIO_BANK_INSPECT_ONLY
+else ifeq ($(BANK_REPLACE),1)
 bank-menu.o bank-files.o bank-setup.o: CFLAGS += -DNRIO_BANK_REPLACE
 else
-bank-menu.o bank-files.o bank-setup.o: CFLAGS += -DNRIO_BANK_INSPECT_ONLY
+bank-menu.o bank-files.o bank-setup.o: CFLAGS += -DNRIO_BANK_REPLACE -DNRIO_BANK_SETUP
 endif
 
 # Reuse the menu's journal, bank ECC and overlay checks on the guarded cart mount.

@@ -31,6 +31,7 @@
 
 #ifndef XULU_BRIDGE
 #include "args.h"
+#include "cheats.h"
 #include "file_browse.h"
 #include "iconTitle.h"
 #include "menu-audio.h"
@@ -72,6 +73,20 @@ void InitGUI(bool messageOnly=false) {
 }
 
 #ifndef XULU_BRIDGE
+#ifdef XULU_MENU
+static bool chooseCodes(const char *file) {
+    const char *err=ar_prepare(file);
+    if (!err) return true;
+    puts(err);
+    puts("A  Play without codes\nB  Back");
+    for (;;) {
+        swiWaitForVBlank();
+        scanKeys();
+        if (keysDown()&KEY_B) return false;
+        if (keysDown()&KEY_A) return true;
+    }
+}
+#endif
 static void waitForBack() {
     puts("\nA or B Back");
     const unsigned keys=KEY_A|KEY_B;
@@ -125,16 +140,24 @@ int FileBrowser() {
 	while(1) {
 		bool dsOnce=false;
 		string filename = browseForFile(extensionList, selected, &dsOnce);
+#ifdef XULU_MENU
+        ar_selected.count=0;
+#endif
 		if (dsiMode) {
 			XULU_STEP("Loading...");
 			swiWaitForVBlank();
 			const XuluNdsKind kind = xuluNdsKind(filename.c_str());
-			if (kind == XULU_NDS_TWL_ONLY)
-				puts("DSi-exclusive games are unsupported.");
-			else if (kind == XULU_NDS_HOMEBREW) {
-				if (xulu_launch_twl_homebrew(filename.c_str()) == XULU_TWL_CANCELLED) continue;
-			} else if (xulu_launch_twl(filename.c_str(), kind == XULU_NDS_TWL_ENHANCED &&
-                                     !dsOnce && !browser::forceDS(filename.c_str()))
+#ifdef XULU_MENU
+            if (kind==XULU_NDS_RETAIL || (kind==XULU_NDS_TWL_ENHANCED &&
+                    (dsOnce || browser::forceDS(filename.c_str())))) {
+                if (!chooseCodes(filename.c_str())) continue;
+            }
+#endif
+			if (kind == XULU_NDS_HOMEBREW) {
+				if (xulu_launch_twl_homebrew(filename.c_str(), dsOnce || browser::forceDS(filename.c_str())) == XULU_TWL_CANCELLED) continue;
+			} else if (xulu_launch_twl(filename.c_str(), kind == XULU_NDS_TWL_ONLY ||
+                                     (kind == XULU_NDS_TWL_ENHANCED &&
+                                     !dsOnce && !browser::forceDS(filename.c_str())))
 			         == XULU_TWL_CANCELLED)
 				continue;
 			waitForBack();
@@ -152,6 +175,9 @@ int FileBrowser() {
 		if (kind == XULU_NDS_RETAIL || kind == XULU_NDS_TWL_ENHANCED) {
 			XULU_STEP("Loading...");
 			swiWaitForVBlank();
+#ifdef XULU_MENU
+            if (!chooseCodes(argarray[0].c_str())) continue;
+#endif
 			xulu_launch_native_game(argarray[0].c_str());
 		} else if (kind != XULU_NDS_TWL_ONLY || ConfirmTwlFallback()) {
 			XULU_STEP("Loading...");

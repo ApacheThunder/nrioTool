@@ -20,10 +20,10 @@ six padded allocations. On matching installations it stops after checking
 the live image. Otherwise it checks the candidate and simulates the block plan.
 A review creates no backup and makes no changes to NAND.
 
-The manager targets XuluDisk v0.6.1, SHA-256 prefix `ba1cd599742f`.
+The manager targets XuluDisk v0.6.3, SHA-256 prefix `cc2e50b2d88c`.
 The review screen shows the selected source. The same source is reopened
 and verified after confirmation. A mismatch stops the install.
-The previous v0.6 build `00aa2a77ebe5`, v0.5.5 build `cc1e3ba849dc`, v0.5.4 build `ad830c8b4195`, v0.5.3 build `c0555480eeae`, v0.5.2 build `035e6b582fe3`, v0.5.1 build `4b4ef64b65fb`, v0.5 build `702f59554020`, v0.4.1 build `5b38b2cee6d2` and v0.4 build `e935e9752c88` are supported upgrade sources.
+The previous v0.6.2 build `38eff86923e5`, v0.6.1 build `ba1cd599742f`, v0.6 build `00aa2a77ebe5`, v0.5.5 build `cc1e3ba849dc`, v0.5.4 build `ad830c8b4195`, v0.5.3 build `c0555480eeae`, v0.5.2 build `035e6b582fe3`, v0.5.1 build `4b4ef64b65fb`, v0.5 build `702f59554020`, v0.4.1 build `5b38b2cee6d2` and v0.4 build `e935e9752c88` are supported upgrade sources.
 An older manager can still report that v0.4 is already installed because
 it compares against its own target before reading the SD candidate.
 It requires a recognized safe-mode route, the supported six-allocation
@@ -254,7 +254,7 @@ a first step if only menu files are missing. It restores the bundled
 still needs physical-cart verification.
 
 **Experimental rollback.** The nrioTool stock installer can recognize
-XuluDisk v0.6.1 (`ba1cd599742f`), v0.6 (`00aa2a77ebe5`), v0.5.5 (`cc1e3ba849dc`), v0.5.4 (`ad830c8b4195`), v0.5.3 (`c0555480eeae`), v0.5.2 (`035e6b582fe3`), v0.5.1 (`4b4ef64b65fb`), v0.5 (`702f59554020`), v0.4.1 (`5b38b2cee6d2`), v0.4 (`e935e9752c88`, `6a9f7d797d57` and `1fbff4c00e8f`) and two v0.3 builds (`755b432b2978` and
+XuluDisk v0.6.3 (`cc2e50b2d88c`), v0.6.2 (`38eff86923e5`), v0.6.1 (`ba1cd599742f`), v0.6 (`00aa2a77ebe5`), v0.5.5 (`cc1e3ba849dc`), v0.5.4 (`ad830c8b4195`), v0.5.3 (`c0555480eeae`), v0.5.2 (`035e6b582fe3`), v0.5.1 (`4b4ef64b65fb`), v0.5 (`702f59554020`), v0.4.1 (`5b38b2cee6d2`), v0.4 (`e935e9752c88`, `6a9f7d797d57` and `1fbff4c00e8f`) and two v0.3 builds (`755b432b2978` and
 `8d9c0fa251fc`) by their fingerprints on a verified secondary map. The
 identifiers shown here are SHA-256 prefixes. **Install stock uDisk 1.45** requires separate
 backup storage, a recognized safe-mode route and a match for all six
@@ -369,3 +369,10 @@ FAT16 automatically when they meet that threshold.
 Apache Thunder reported a successful hardware test. Compatibility
 across cart revisions and with stock uDisk is not established, so use
 standard Quick Format if you do not need 32 KiB clusters.
+
+### Check Cart and lab builds
+
+Check Cart recognizes the historical XuluDisk lab image with SHA-256 prefix
+`76d7c34a` by two sample sectors. This only affects diagnostics. It does
+not qualify the image for installation or authorize a NAND write. Use the
+verified release image from the installer for real carts.

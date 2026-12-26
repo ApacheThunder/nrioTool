@@ -275,6 +275,11 @@ bool irai_preview_prepare(const char *path, struct xulu_twl_staging *stage,
     const bool was_arm7 = (REG_EXMEMCNT & ARM7_OWNS_CARD) != 0;
     sysSetCardOwner(BUS_OWNER_ARM9);
     int active=-1;
+    if (!sdk5_layout_for((const uint8_t *)arm->staging,arm->length)) {
+        sysSetCardOwner(was_arm7 ? BUS_OWNER_ARM7 : BUS_OWNER_ARM9);
+        puts("Unsupported ARM7 save layout.");
+        return false;
+    }
     uint8_t *image=malloc(BANK_BYTES);
     bool ok=image && irai_preview_storage(path,&bus,image,&active);
 #ifdef XULU_IRAI_WRITE

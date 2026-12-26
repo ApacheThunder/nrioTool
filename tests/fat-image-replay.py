@@ -53,7 +53,16 @@ def replay(case,mode=None):
             assert b&0xa00==0xa00 and text(a).endswith(b'.part')
             if raw and case=='exists': assert text(a)==b'sd:/nrioFiles/nrio_data-002.part'
         elif name=='fdopen': val=stop+128
-        elif name=='keysDown': val=2 if case=='cancel' and reads else 0
+        elif name=='keysDown':
+            val=2 if (case=='cancel' and reads) or (case=='verify cancel' and 'fopen' in events) else 0
+        elif name=='fopen':
+            assert text(a).endswith(b'.part') and text(b)==b'rb'
+            val=0 if case=='reopen' else stop+128
+        elif name=='fread':
+            assert b==512 and d==(32 if events.count('fread')==1 else 3)
+            val=d-int(case=='short read')
+        elif name=='crc32':
+            val=a+d+int(case=='corrupt' and 'fopen' in events)
         elif name in ('guarded_read','nrio_recovery_read'):
             assert start<=a and a+b<=start+sectors
             reads.append((a,b))
@@ -61,7 +70,7 @@ def replay(case,mode=None):
         elif name=='fwrite':
             assert b==512 and d==reads[-1][1]
             val=d-int(case=='write')
-        elif name=='fclose': val=int(case=='close')
+        elif name=='fclose': val=int(case=='close' or (case=='verify close' and 'fopen' in events))
         elif name=='stat': c.mem_write(b+24,struct.pack('<Q',512*(sectors-1 if case=='short' else sectors)))
         elif name=='rename':
             assert text(a).endswith(b'.part') and text(b)==text(a)[:-5]+b'.bin'
@@ -82,7 +91,7 @@ def replay(case,mode=None):
     for name in ('nrio_srl_open','nrio_recovery_shutdown','nrio_recovery_read','access','__errno','nrio_slot1_allowed','nrio_slot1_changed','OperationPage',
                  'nrioTool_open_cart_sectors','nrioTool_close_cart_sectors','WorkspaceEnd','statvfs',
                  '_ZL14CartMenuAcceptv','open','fdopen','scanKeys','keysDown','guarded_read',
-                 'fwrite','fclose','stat','rename','unlink','_ZL11MessagePagePKcS0_b','snprintf'):
+                 'fwrite','fclose','fopen','fread','crc32','stat','rename','unlink','_ZL11MessagePagePKcS0_b','snprintf'):
         addr=symbols[name]
         cpu.hook_add(UC_HOOK_CODE,hook,name,begin=addr,end=addr)
     cpu.reg_write(UC_ARM_REG_SP,stop-128)
@@ -101,11 +110,12 @@ def replay(case,mode=None):
     assert events.count('nrioTool_close_cart_sectors')==int(case!='exists')
     assert ('rename' in events)==(case in ('ok','rename')),(case,events)
     assert (b'FAT backup complete' in titles)==(case=='ok'),(case,titles)
-    if case=='ok': assert reads==[(0,32),(32,3)]
+    if case=='ok':
+        assert reads==[(0,32),(32,3)] and events.count('fread')==2 and events.count('crc32')==4
     if case in ('space','exists','back'): assert 'open' not in events
     if case in ('read','write','cancel','close','removed'): assert 'unlink' in events
     if case in ('cancel','removed'): assert len(reads)==1
-for case in ('ok','back','space','exists','read','write','cancel','close','removed','short','rename'):
+for case in ('ok','back','space','exists','read','write','cancel','close','removed','short','rename','verify cancel','short read','reopen','verify close','corrupt','collision'):
     replay(case)
 print('PASS linked FAT backup, exact final chunk, read-only driver, cancellation and SD faults')
 

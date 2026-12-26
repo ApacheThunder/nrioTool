@@ -392,7 +392,9 @@ static bool sunny_review(const struct nrio_raw_info *info, struct nrio_boot_rom 
         {"XuluDisk 0.5.1", {0x425fad1e, 0xd531fe99, 0x754abdc4, 0xb7e21bca, 0xb26a14a9, 0x4a48f1d3}},
         {"XuluDisk 0.5.2", {0x43d5519d, 0xf232b915, 0x754abdc4, 0xb7e21bca, 0x3031c388, 0x4a48f1d3}},
         {"XuluDisk 0.5.3", {0x010f66d3, 0x80bc09f0, 0x90a528ff, 0xf8702c97, 0xfbf19a77, 0x4a48f1d3}},
-        {NRIO_XULUDISK_LABEL, {0x5cf6712d, 0x13bc8b05, 0x15be938e, 0xd6896826, 0xa2fe8888, 0x2029151f}},
+        {NRIO_XULUDISK_LABEL, {0x1bd46462, 0xf03aae36, 0x50fbfb1f, 0xaa82490b, 0x7f188abd, 0x54af9c33}},
+        {"XuluDisk 0.6.2", {0x63e73909, 0x0f545e14, 0xa4ca1a3c, 0x5ac3b7d3, 0x28ff5d22, 0x18c2588c}},
+        {"XuluDisk 0.6.1", {0x5cf6712d, 0x13bc8b05, 0x15be938e, 0xd6896826, 0xa2fe8888, 0x2029151f}},
         {"XuluDisk 0.6", {0x257a393b, 0x53d7741b, 0xca143c84, 0x696f18ba, 0x88e04796, 0xa8ea1151}},
         {"XuluDisk 0.5.5", {0xb505a89a, 0xd624f48e, 0xf6dc3f2d, 0x06513bce, 0xb20c654f, 0x4a48f1d3}},
         {"XuluDisk 0.5.4", {0x6607283b, 0x0cfd3f5d, 0xa6942580, 0x698020c9, 0xdc0be21f, 0x561cffbe}},
@@ -518,7 +520,7 @@ static bool disk_route_matches(const struct nrio_raw_info *info, uint32_t expect
     return rom.address == UDISK_PAYLOAD_NAND_OFFSET && rom.kind == expected;
 }
 
-#define DISK_EMBEDDED "nitro:/XuluDisk-061.nds"
+#define DISK_EMBEDDED "nitro:/XuluDisk-063.nds"
 struct hidden_payload {
     bool embedded;
     const struct verified_source *disk_route;
@@ -1970,6 +1972,8 @@ static const char *xuludisk_release(uint32_t crc)
     switch (crc) {
     case NRIO_XULUDISK_CRC: return NRIO_XULUDISK_NAME;
     case NRIO_XULUDISK_PREVIOUS_CRC: return NRIO_XULUDISK_PREVIOUS_NAME;
+    case 0xf1d2e5fb: return "XuluDisk 0.6.1 (ba1cd599)";
+    case 0xd291c7d4: return "XuluDisk 0.6 (00aa2a77)";
     case 0x5d012065: return "XuluDisk 0.5.5 (cc1e3ba8)";
     case 0x41c2b72b: return "XuluDisk 0.5.4 (ad830c8b)";
     case 0x740225e4: return "XuluDisk 0.5.3 (c0555480)";

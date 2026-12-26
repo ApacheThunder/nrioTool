@@ -139,6 +139,8 @@ inline constexpr MenuBuild builds[] = {
     {{974336,0xDCED8E53},"Quiet boot"},
     {{974336,0x52CA5FC9},"Trimmed ROM"},
     {{974848,0xC0A3C3A3},"Shared pad"},
+    {{1008640,0x3784ECAD},"AR codes"},
+    {{1012224,0xAC7869EF},"DSi banks"},
 };
 inline const MenuBuild *lookupBuild(nrio_file_id id) {
     for (const auto &build:builds) if (same(id,build.id)) return &build;

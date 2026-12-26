@@ -49,6 +49,9 @@ Helpful information:
 #include "sdmmc.h"
 #include "nds/card.h"
 #include "retail_boot.h"
+#ifdef XULU_AR_LOADER
+#include "../../common/ar.h"
+#endif
 #include "dsi-nds-peripherals.h"
 #include "../../common/twl-native-boot.h"
 #include "../../arm9/nrio-driver/card/nand_ecc.h"
@@ -512,25 +515,45 @@ static void install_ds_header(u32 *header, u32 entry)
     }
 }
 
-static unsigned load_ds_homebrew(void)
+#ifndef XULU_AR_LOADER
+static void install_twl_header(const struct xulu_twl_staging *stage, u32 entry)
+{
+    copyLoop((u32 *)TWL_HEAD, (const u32 *)stage->header, sizeof(stage->header));
+    copyLoop((u32 *)NDS_HEAD, (const u32 *)stage->header, XULU_BOOT_HEADER_BYTES);
+    copyLoop((u32 *)0x02fffa80, (const u32 *)stage->header, 0x160);
+    *(vu32 *)(TWL_HEAD + 0x60) = XULU_B7_TIMING;
+    *(vu32 *)(NDS_HEAD + 0x60) = XULU_B7_TIMING;
+    *(vu32 *)(0x02fffa80 + 0x60) = XULU_B7_TIMING;
+    *(vu32 *)(NDS_HEAD + 0x24) = 0;
+    *(vu32 *)0x02fff800 = *(vu32 *)0x02fff804 = 0xfc2;
+    *(vu32 *)0x02fffc00 = *(vu32 *)0x02fffc04 = 0xfc2;
+    *(vu16 *)0x02fff808 = *(vu16 *)0x02fffc08 = stage->header[0x15e] | stage->header[0x15f] << 8;
+    *(vu16 *)0x02fff80a = *(vu16 *)0x02fffc0a = stage->header[0x6c] | stage->header[0x6d] << 8;
+    *(vu16 *)0x02fff850 = *(vu16 *)0x02fffc10 = 0x5835;
+    *(vu16 *)0x02fffc40 = 1; // Boot indicator: Slot-1.
+    TEMP_ARM9_START_ADDRESS = entry;
+}
+
+static unsigned load_ds_homebrew(bool enhanced)
 {
     struct xulu_twl_staging *s = (struct xulu_twl_staging *)XULU_TWL_STAGE_BASE;
     struct xulu_twl_segment images[4];
     if (s->magic != XULU_DS_HOMEBREW_MAGIC || s->size != retailSize ||
-        xulu_twl_checksum(s->header, 0x160) != retailHeaderHash ||
-        !xulu_ds_homebrew_layout(s, images) ||
+        xulu_twl_checksum(s->header, enhanced ? sizeof(s->header) : 0x160) != retailHeaderHash ||
+        !(enhanced ? xulu_twl_homebrew_layout(s, images) : xulu_ds_homebrew_layout(s, images)) ||
         !s->sample_offset || s->sample_offset > sizeof(s->raw_sample) ||
         s->raw_sample[s->sample_offset-1]) return 0x12;
-    for (unsigned i = 0; i < 2; ++i) {
+    for (unsigned i = 0; i < (enhanced ? 4u : 2u); ++i) {
         const struct xulu_twl_segment *img = &images[i];
         if ((img->length & 3) ||
             xulu_twl_checksum((const u8 *)img->staging, img->length) != s->hashes[i])
             return 0x13;
         copyLoop((u32 *)img->target, (const u32 *)img->staging, img->length);
     }
-    install_ds_header((u32 *)s->header, images[0].entry);
+    if (enhanced) install_twl_header(s, images[0].entry);
+    else install_ds_header((u32 *)s->header, images[0].entry);
     // Reserved space above both executables, below the ARM9 transition stub.
-    char *cmd = (char *)0x023f4000;
+    char *cmd = (char *)(enhanced ? 0x02ff4000 : 0x023f4000);
     copyLoop((u32 *)cmd, (const u32 *)s->raw_sample, s->sample_offset);
     __system_argv->argvMagic = ARGV_MAGIC;
     __system_argv->commandLine = cmd;
@@ -538,6 +561,8 @@ static unsigned load_ds_homebrew(void)
     clear_words(XULU_TWL_STAGE_BASE, XULU_TWL_STAGE_END);
     return 0;
 }
+
+#endif
 
 static unsigned load_native_retail(void)
 {
@@ -563,6 +588,15 @@ static unsigned load_native_retail(void)
         if (!retail_read(images[i].source, (u8 *)images[i].destination, images[i].length))
             return 0x13;
 
+#ifdef XULU_AR_LOADER
+    const struct ar_list *list=(const struct ar_list *)(AR_STAGE+AR_OFFSET);
+    if (images[1].destination!=0x02380000 || list->site<4 || list->site>=512 ||
+        (list->site&3) || list->site+4>images[1].length) return 0x13;
+    u32 *literal=(u32 *)(images[1].destination+list->site);
+    if (literal[-1]!=0x0380fffc || *literal!=list->original) return 0x13;
+    copyLoop((u32 *)AR_BASE,(const u32 *)AR_STAGE,AR_OFFSET+sizeof(*list));
+    *literal=AR_BASE;
+#endif
     // In DS mode the libnds transfer region aliases the SDK's cached
     // cart header at 027ff000. Button state at +0x0c looks like a game
     // code. Release the cache so the game can populate it from NDS_HEAD.
@@ -572,6 +606,7 @@ static unsigned load_native_retail(void)
     return 0;
 }
 
+#ifndef XULU_AR_LOADER
 // Verify the prepared DSi stage and fetch a late ROM sector through the
 // selected B7 map on ARM7 before either CPU enters the game.
 static unsigned load_native_twl(void)
@@ -611,23 +646,11 @@ static unsigned load_native_twl(void)
             ((u8 *)image->target)[byte] = ((const u8 *)image->staging)[byte];
     }
 
-    copyLoop((u32 *)TWL_HEAD, (const u32 *)stage->header, sizeof(stage->header));
-    copyLoop((u32 *)NDS_HEAD, (const u32 *)stage->header, XULU_BOOT_HEADER_BYTES);
-    copyLoop((u32 *)0x02fffa80, (const u32 *)stage->header, 0x160);
-    *(vu32 *)(TWL_HEAD + 0x60) = XULU_B7_TIMING;
-    *(vu32 *)(NDS_HEAD + 0x60) = XULU_B7_TIMING;
-    *(vu32 *)(0x02fffa80 + 0x60) = XULU_B7_TIMING;
-    *(vu32 *)(NDS_HEAD + 0x24) = 0;
-    *(vu32 *)0x02fff800 = *(vu32 *)0x02fff804 = 0xfc2;
-    *(vu32 *)0x02fffc00 = *(vu32 *)0x02fffc04 = 0xfc2;
-    *(vu16 *)0x02fff808 = *(vu16 *)0x02fffc08 = stage->header[0x15e] | stage->header[0x15f] << 8;
-    *(vu16 *)0x02fff80a = *(vu16 *)0x02fffc0a = stage->header[0x6c] | stage->header[0x6d] << 8;
-    *(vu16 *)0x02fff850 = *(vu16 *)0x02fffc10 = 0x5835;
-    *(vu16 *)0x02fffc40 = 1; // Boot indicator: Slot-1.
-    TEMP_ARM9_START_ADDRESS = images[0].entry;
+    install_twl_header(stage, images[0].entry);
     clear_words(XULU_TWL_STAGE_BASE, XULU_TWL_STAGE_END);
     return 0;
 }
+#endif
 
 /*-------------------------------------------------------------------------
 startBinary_ARM7
@@ -735,8 +758,13 @@ int main (void) {
                 clear_words(XULU_TWL_STAGE_BASE, XULU_TWL_STAGE_END);
         }
         // XMenu hands ARM7 the selected NAND map for both DS binaries.
-        const unsigned error = !ds_from_dsi ? load_native_twl() :
-            retailSlot == XULU_DS_HOMEBREW_SLOT ? load_ds_homebrew() : load_native_retail();
+#ifdef XULU_AR_LOADER
+        // ARM9 selects this loader only for DS retail games with cheats.
+        const unsigned error = ds_from_dsi ? load_native_retail() : 0x12;
+#else
+        const unsigned error = retailSlot == XULU_DS_HOMEBREW_SLOT ? load_ds_homebrew(!ds_from_dsi) :
+            !ds_from_dsi ? load_native_twl() : load_native_retail();
+#endif
         if (!error) {
             if (ds_from_dsi) {
                 prepare_dsi_nds_peripherals();

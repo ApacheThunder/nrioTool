@@ -23,7 +23,7 @@ SPECS		:=  specs
 #---------------------------------------------------------------------------------
 ARCH	:=	-mthumb -mthumb-interwork
 
-CFLAGS	:=	-g -Wall -Os -DNO_SDMMC\
+CFLAGS	:=	-g -Wall -ffunction-sections -Os -DNO_SDMMC\
 			-mcpu=arm7tdmi -mtune=arm7tdmi -fomit-frame-pointer\
 			-ffast-math \
 			$(ARCH)
@@ -31,7 +31,7 @@ CFLAGS	:=	-g -Wall -Os -DNO_SDMMC\
 CFLAGS	+=	$(INCLUDE) $(EXTRA_CFLAGS) -DARM7
 
 ASFLAGS	:=	-g $(ARCH) $(EXTRA_CFLAGS) $(INCLUDE)
-LDFLAGS	=	-nostartfiles -T $(TOPDIR)/load.ld -Wl,-g $(ARCH) -Wl,-Map,$(TARGET).map
+LDFLAGS	=	-nostartfiles -T $(TOPDIR)/load.ld -Wl,-g,--gc-sections $(ARCH) -Wl,-Map,$(TARGET).map
 
 LIBS	:= 
 
@@ -108,6 +108,8 @@ $(LOADBIN)	:	$(LOADELF)
 $(LOADELF)	: $(OFILES)
 	@echo linking $(notdir $@)
 	@$(LD)  $(LDFLAGS) $(OFILES) $(LIBPATHS) $(LIBS) -o $@
+
+$(OFILES): $(TOPDIR)/Makefile
 
 arm9mpu_reset.o: mpu_reset.bin
 

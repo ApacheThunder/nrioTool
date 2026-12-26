@@ -1,6 +1,7 @@
 // Stock XMenu's selector-4 patch layout, with all offsets checked before use.
 // The two payloads are read from the user's own stock menu at launch time.
 #include "banked.h"
+#include "sdk5-layout.h"
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
@@ -389,30 +390,18 @@ install:
 
 
 #ifndef XULU_BANK_CHECK
-// This SDK5 build uses two 16-byte autoload records and direct SDK5 calls.
-// Keep command 2 (initialization) and both status handlers intact. This
-// overlay is for DS mode only, with the normal DS worker and ready flag.
-static bool patch_sdk5_ds(uint8_t *arm, unsigned n, const uint8_t *shim)
+// SDK5 DS and DSi modes share the same validated dispatcher.
+static bool patch_sdk5_ds(uint8_t *arm,const struct sdk5_layout *layout,const uint8_t *shim)
 {
-    enum { SOURCE = 0x644, START = 0xee40, STATUS = 0xf238 };
-    if (n != 0x28f84 ||
-        get32(arm + 0x5d4) != ARM7_BASE + 0x28f64 ||
-        get32(arm + 0x5d8) != ARM7_BASE + n ||
-        get32(arm + 0x5dc) != ARM7_BASE + SOURCE ||
-        get32(arm + 0x28f64) != WRAM || get32(arm + 0x28f68) != 0x11414 ||
-        get32(shim + 0x188) != 0x320122ffu)
+    unsigned n=layout->length;
+    if (get32(arm+0x5d4)!=ARM7_BASE+n-32 || get32(arm+0x5d8)!=ARM7_BASE+n ||
+        get32(arm+0x5dc)!=ARM7_BASE+0x644 || get32(arm+n-32)!=WRAM ||
+        get32(arm+n-28)!=layout->wram || get32(shim+0x188)!=0x320122ffu)
         return false;
-    uint8_t *w = arm + SOURCE;
-    static const struct { uint16_t site, target, entry; } calls[] = {
-        {0xf4dc,0xee40,0}, {0xf4f4,0xef64,0x1fc}, {0xf50c,0xeeac,0x1fc},
-        {0xf524,0xf01c,0x1f4}, {0xf538,0xf0a4,0x204},
-        {0xf54c,0xf140,0x20c}, {0xf554,0xf1dc,0x28}
-    };
-    for (unsigned i=0; i<sizeof(calls)/sizeof(*calls); ++i) {
-        unsigned at=calls[i].site;
-        uint32_t expected=0xeb000000u | (((calls[i].target-at-8u)>>2)&0xffffff);
-        if (get32(w+at)!=expected) return false;
-    }
+    uint8_t *w=arm+0x644;
+    for (unsigned i=0;i<sizeof sdk5_calls/sizeof sdk5_calls[0];++i)
+        if (get32(w+layout->dispatch+sdk5_calls[i].site)!=sdk5_call_word(layout,i,false))
+            return false;
     // SDK5 holds the descriptor pointer in [r5]. Range erases use
     // separate 64 KiB and 4 KiB alignment checks. See tests/sdk5-direct.py.
     static const uint32_t adapter[] = {
@@ -425,8 +414,8 @@ static bool patch_sdk5_ds(uint8_t *arm, unsigned n, const uint8_t *shim)
 #include "city-verify.inc"
     };
     _Static_assert(SHIM_SIZE + sizeof(adapter) == 0x234, "SDK5 adapter layout");
-    _Static_assert(START+0x234+sizeof(verify)+192 <= STATUS, "SDK5 scratch overlap");
-    uint8_t *dst=w+START;
+    _Static_assert(0x234+sizeof(verify)+192 <= 0x3f8, "SDK5 scratch overlap");
+    uint8_t *dst=w+layout->read;
     memcpy(dst,shim,SHIM_SIZE);
     set32(dst+0x188,0x46c01c0au);
     set32(dst+0x98,0x200);
@@ -438,11 +427,8 @@ static bool patch_sdk5_ds(uint8_t *arm, unsigned n, const uint8_t *shim)
     // Limit verification chunks to the 192 bytes before the status code.
     set32(dst+0x254,0xe35600c0u);
     set32(dst+0x258,0x83a090c0u);
-    for (unsigned i=0; i<sizeof(calls)/sizeof(*calls); ++i) {
-        unsigned at=calls[i].site;
-        unsigned delta=START+calls[i].entry-at-8u;
-        set32(w+at,0xeb000000u | ((delta>>2)&0xffffff));
-    }
+    for (unsigned i=0;i<sizeof sdk5_calls/sizeof sdk5_calls[0];++i)
+        set32(w+layout->dispatch+sdk5_calls[i].site,sdk5_call_word(layout,i,true));
     return true;
 }
 #endif
@@ -489,11 +475,10 @@ enum bank_patch_result bank_try_patch(uint8_t image[BANK_BYTES], const struct ba
                 set32(arm + i, 0x027fca48);
 #endif
 #ifndef XULU_BANK_CHECK
-        // The ARM7 file offset and game revision vary independently of
-        // the executable. Only match the exact tested binary, then check
-        // its autoload records and original dispatcher calls before editing.
-        if (image[18]==2 && n==0x28f84 && payload_crc(arm,n)==0x6960d3cbu) {
-            ok = patch_sdk5_ds(arm,n,resources+0x314);
+        const struct sdk5_layout *layout=(image[18]==2 || image[18]==3)
+            ? sdk5_layout_for(arm,n) : NULL;
+        if (layout) {
+            ok = patch_sdk5_ds(arm,layout,resources+0x314);
         } else
 #endif
         {

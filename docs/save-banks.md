@@ -16,8 +16,9 @@ XuluMenu installer, snapshot tool and firmware actions remain separate.
 - **Bank records conflict** or **Registered pair needs review.** Keep
   the database and existing backups. Never delete a registration to make
   the tool try another pair.
-- **Unregistered. Preview only.** Two erased regions qualified for review.
-  This does not mean they have passed physical programming tests.
+- **Two empty areas found.** No pair is registered and two erased regions
+  qualified for review. The physical programming tests have yet to run.
+  Back out with B unless this is an unregistered cart you intend to set up.
 - **No safe pair.** There is insufficient blank space or possible evidence
   of an existing save. No occupied area is reclaimed.
 
@@ -27,9 +28,10 @@ checked before any proposal for new space, including when a save is pending.
 
 ## Experimental setup path
 
-Provisioning is disabled by default. A developer build with `BANK_WRITE=1`
-adds a separate confirmation to this page on eligible unregistered carts.
-The feature has been simulated. Do not use a working cart for provisioning tests.
+The regular build offers first-time setup only on eligible unregistered
+carts with a mounted DSi SD. The scan is read-only. Setup is experimental
+and writes the two selected NAND regions after confirmation. Back up the
+cart first. Do not test on your only working cart.
 
 1. Install the menu files first. A matching stock XMENU.BAK or original
    stock xmenu.dat provides the qualification pattern. Missing SAVETYPE.SDB
@@ -38,9 +40,8 @@ The feature has been simulated. Do not use a working cart for provisioning tests
 2. The planner verifies a recognized 64- or 128-page erase geometry and the
    filesystem mapping table. It reads the reserved 4–6 MiB window twice
    and chooses the first two fully erased 256 KiB areas, including spare bytes.
-3. Review the proposed addresses. **B** cancels. Only the provisioning build
-   offers **X** to review, then both **L/R shoulder buttons + A** held for
-   three seconds to approve. Keep the console powered throughout the operation.
+3. Review the proposed addresses. **B** cancels. Press **X** to review,
+   release the buttons, then hold **L + R + A** for three seconds to approve. Keep the console powered throughout the operation.
 4. A new SD BANKnnn folder holds WINDOW.BIN (raw pages and spare), ORIGINAL.SDB
    or STARTER.SDB, and PLAN.BIN. The installer checks the backup and live
    contents again, then stages the registration as DSYSTEM/BANKNEW.TMP.
@@ -67,12 +68,11 @@ Run `sh tests/bank-setup.sh` for the disposable simulated cart tests.
 Set `BANK_ALL_FAULTS=1` to inject a failure at each individual erase and
 program operation on both simulated layouts.
 
-For the ARM9 control replay, build with `BANK_WRITE=1` in a disposable
-build directory and run `python3 tests/bank-setup-controls.py` there.
-It mocks all storage access and checks the confirmation, backup, writer
-scope and read-only remount. The normal `tests/xulu-settings-entry.py`
-replay checks that the standard build omits the provisioning writer and stays
-read-only even if an unregistered cart would qualify.
+Run `python3 tests/bank-setup-controls.py` in a regular ARM build directory
+to replay setup and migration controls, including missing SD, cancellation,
+backup failure, address limits and read-only remount. For separate developer
+builds, `BANK_WRITE=1` selects only provisioning, `BANK_REPLACE=1` selects
+only migration, and `BANK_REPLACE=0` excludes both writers.
 
 ### When a registered bank fails validation
 
@@ -96,7 +96,7 @@ no changes. A separate confirmation is required to move a bank.
 
 The regular nrioTool build includes migration under **Utility Menu →
 Saves → 4 Mbit save banks**. No separate download or firmware update
-is needed. It does not offer first-time provisioning. Automatic diagnostics
+is needed. A failed repair never authorizes new allocation. Automatic diagnostics
 remain read-only. Build with `BANK_REPLACE=0` to omit migration entirely.
 Never delete a registration or clear a pending save to force a replacement.
 

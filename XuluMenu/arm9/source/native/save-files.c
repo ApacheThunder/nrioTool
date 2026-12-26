@@ -134,6 +134,13 @@ static bool publish_file(const char *path, const uint8_t *data, size_t size, boo
     return !present || unlink(old) == 0;
 }
 
+#ifdef XULU_MENU
+bool xulu_store_ar(const char *path, const uint8_t *data, unsigned bytes)
+{
+    return publish_file(path,data,bytes,false) && matches_file(path,data,bytes,NULL);
+}
+#endif
+
 // Only create a new sidecar. Leave earlier files and interrupted transactions intact.
 bool xulu_create_fix(const char *name, const uint8_t *data, unsigned bytes)
 {
@@ -532,8 +539,8 @@ static bool finish_banked(struct save_context *c)
         uint8_t mapped[32];
         ok=ok && present && read_save_prefix(rom,title,sizeof(title)) &&
            read_save_prefix(BANK_OVERLAY,mapped,sizeof(mapped)) &&
-           !memcmp(title,mapped,sizeof(title)) && !title[30] && title[18]==2 &&
-           bw_named_save(data,title+12);
+           !memcmp(title,mapped,sizeof(title)) && (title[18]==2 || title[18]==3) &&
+           verified_overlay(&pair) && (!bw_title(title+12) || bw_named_save(data,title+12));
     }
     if (trial && !ok) {
         puts("DSi save incomplete. Kept.");
@@ -548,7 +555,7 @@ static bool finish_banked(struct save_context *c)
             matches_file(path,check,BANK_SAVE_BYTES,NULL);
         if (ok && memcmp(check,data,BANK_SAVE_BYTES)) {
 #ifdef XULU_IRAI_WRITE
-            if (trial && !bw_newer(check,data,title+12)) {
+            if (trial && bw_title(title+12) && !bw_newer(check,data,title+12)) {
                 puts("DSi save conflict. Kept.");
                 ok=false;
                 goto done;
@@ -661,9 +668,19 @@ bool irai_preview_storage(const char *path, const struct xulu_sram_bus *bus,
     bool present;
     if (!regular_or_missing(journal,&present) || present ||
         !regular_or_missing(JOURNAL_PATH ".xulu-old",&present) || present ||
-        !open_banks(&d,&pair) || !verified_overlay(&pair) ||
-        !read_bank_image(path,image) || !bw_title(image+12) ||
+        !regular_or_missing(JOURNAL_PATH ".xulu-new",&present) || present ||
+        !open_banks(&d,&pair) || !read_bank_image(path,image) ||
+        (image[18]!=2 && image[18]!=3) || image[0x96] || image[0x97] ||
         bank_try_patch(image,&pair)!=BANK_PATCH_READY) return false;
+#ifdef XULU_IRAI_WRITE
+    if (!bw_title(image+12)) {
+        // Never infer ownership from matching bank contents. Stage first,
+        // then restore the exact per-game file, even if another game ran.
+        *active=IRAI_RESTORE;
+        return true;
+    }
+#endif
+    if (!bw_title(image+12) || !verified_overlay(&pair)) return false;
     // Only the first 16 KiB will be mapped from SYSTEM.SDB.
     FILE *f=fopen(BANK_OVERLAY,"rb");
     if (!f) return false;
@@ -729,27 +746,46 @@ bool irai_restore_banks(const uint8_t *image, const char *path)
     bool found;
     if (!image || !regular_or_missing(journal,&found) || found ||
         !regular_or_missing(JOURNAL_PATH ".xulu-old",&found) || found ||
-        !bw_clean_target(names.dsi) ||
-        !open_banks(&d,&pair) || !verified_overlay(&pair) ||
-        !bw_title(image+12) ||
+        !regular_or_missing(JOURNAL_PATH ".xulu-new",&found) || found ||
+        !bw_clean_target(names.dsi) || !bw_clean_target(BANK_OVERLAY) ||
+        !open_banks(&d,&pair) || !regular_or_missing(BANK_OVERLAY,&found) ||
+        (found && !verified_overlay(&pair)) ||
         xulu_twl_word(image+0x204)!=pair.addr[0] ||
         xulu_twl_word(image+0x208)!=pair.addr[1] ||
         xulu_twl_word(image+0x20c)!=pair.pages) return false;
     uint8_t *save=malloc(BANK_SAVE_BYTES), *check=malloc(BANK_SAVE_BYTES);
-    // On first launch the verified DS file is the seed, even if another
-    // game currently owns the banks. Never fall back from an invalid DSi file.
+    const bool bw=bw_title(image+12)!=NULL;
     const char *source=names.dsi;
     bool ok=save && check && regular_or_missing(names.dsi,&found);
-    if (ok && !found) source=names.ds;
-    ok=ok && read_save_prefix(source,save,BANK_SAVE_BYTES) &&
-        matches_file(source,save,BANK_SAVE_BYTES,NULL) && bw_named_save(save,image+12) &&
-        read_save_prefix(names.ds,check,BANK_SAVE_BYTES) &&
-        matches_file(names.ds,check,BANK_SAVE_BYTES,NULL) && bw_named_save(check,image+12) &&
-        irai_same_trainer(check,save);
+    const bool create=ok && !found;
+    if (create) {
+        source=names.ds;
+        ok=bw_clean_target(names.ds) && regular_or_missing(source,&found);
+    }
+    if (ok && found) {
+        ok=read_save_prefix(source,save,BANK_SAVE_BYTES) &&
+           matches_file(source,save,BANK_SAVE_BYTES,NULL);
+        if (!ok) puts("Check 512 KiB save file.");
+    } else if (ok && !bw) {
+        memset(save,0xff,BANK_SAVE_BYTES);
+    } else ok=false;
+    if (ok && bw) {
+        ok=bw_named_save(save,image+12) &&
+            read_save_prefix(names.ds,check,BANK_SAVE_BYTES) &&
+            matches_file(names.ds,check,BANK_SAVE_BYTES,NULL) && bw_named_save(check,image+12) &&
+            irai_same_trainer(check,save);
+    }
     if (ok) {
         enum bank_state a=bank_read_save(&d,&pair,0,check);
         enum bank_state b=bank_read_save(&d,&pair,1,check+BANK_BYTES);
         ok=a!=BANK_INVALID && b!=BANK_INVALID && (a==BANK_DATA || b==BANK_DATA);
+    }
+    if (ok && create && !bw) {
+        // A missing DS file means a fresh save. Never fall back from a
+        // malformed DSi file or overwrite a target that appeared meanwhile.
+        ok=regular_or_missing(names.dsi,&found) && !found &&
+           publish_file(names.dsi,save,BANK_SAVE_BYTES,false);
+        source=names.dsi;
     }
     if (ok) ok=publish_file(BANK_OVERLAY,image,BANK_BYTES,false) &&
         matches_file(BANK_OVERLAY,image,BANK_BYTES,NULL) &&
@@ -770,7 +806,7 @@ bool irai_restore_banks(const uint8_t *image, const char *path)
 bool irai_trial_begin(const char *cwd, const char *path, const uint8_t *code)
 {
     struct bw_paths names;
-    if (!bw_paths_for(&names,path) || !bw_title(code)) return false;
+    if (!bw_paths_for(&names,path)) return false;
     char target[XULU_SAVE_PATH_BYTES+4],name[XULU_SAVE_PATH_BYTES];
     if (!cwd) return false;
     if (!strncasecmp(cwd,"fat:/",5)) cwd+=4;
@@ -784,6 +820,24 @@ bool irai_trial_begin(const char *cwd, const char *path, const uint8_t *code)
     bool found;
     if (!bytes || !bw_clean_target(names.dsi) ||
         !regular_or_missing(target,&found)) return false;
+    if (!bw_title(code)) {
+        struct bank_device device;
+        struct bank_pair pair;
+        uint8_t head[32], mapped[32];
+        uint8_t *snapshot=malloc(BANK_SAVE_BYTES);
+        // A new launch only publishes ownership after both halves match the
+        // disk file. An erased bank is never accepted here.
+        bool ok=found && snapshot && read_save_prefix(path,head,sizeof head) &&
+            !memcmp(head+12,code,4) && (head[18]==2 || head[18]==3) &&
+            read_save_prefix(BANK_OVERLAY,mapped,sizeof mapped) &&
+            !memcmp(mapped,head,sizeof head) && open_banks(&device,&pair) &&
+            verified_overlay(&pair) &&
+            bank_read_save(&device,&pair,0,snapshot)==BANK_DATA &&
+            bank_read_save(&device,&pair,1,snapshot+BANK_BYTES)==BANK_DATA &&
+            matches_file(target,snapshot,BANK_SAVE_BYTES,NULL);
+        free(snapshot);
+        return ok && create_record(record,bytes);
+    }
     uint8_t *ds=malloc(BANK_SAVE_BYTES), *twl=malloc(BANK_SAVE_BYTES);
     bool ok=ds && twl && read_save_prefix(names.ds,ds,BANK_SAVE_BYTES) &&
         matches_file(names.ds,ds,BANK_SAVE_BYTES,NULL) && bw_named_save(ds,code);

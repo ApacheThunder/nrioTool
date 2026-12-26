@@ -39,7 +39,7 @@ operation supports its hardware or current boot layout.
 
 ## Standalone XuluDisk Manager build
 
-To include the verified XuluDisk 0.6.1 firmware in a clean build, set
+To include the verified XuluDisk 0.6.3 firmware in a clean build, set
 `NRIO_XULUDISK_FILE` to the absolute path of the matching `XuluDisk.nds`
 before running make. The packager verifies the SHA-256 and stops on a
 different image. Clean the build when changing this setting. No cart
@@ -61,11 +61,19 @@ It checks the NAND, boot spare records, boot tables, and filesystem without writ
 | Fix safe mode for DSi, replace a safe-mode ROM, or undo a bypass | [Patch, replace, or bypass safe mode](docs/safe-mode.md) |
 | Update stock uDisk, install XuluMenu, or rebuild the filesystem | [Update, format, and set up a cart](docs/update-and-format.md) |
 
+## Action Replay codes
+
+The bundled XuluMenu supports an experimental DS-mode [cheat picker](XuluMenu/docs/cheats.md).
+Install the XuluMenu file, highlight a retail game, press X, then Y.
+No firmware change or game transfer is required. Supply your own matching
+`.cht` beside the game or `DSYSTEM/usrcheat.dat` on the N-Card.
+
 ## Check 4 Mbit save banks
 
 Use **Utility Menu → Saves → 4 Mbit save banks** to check registration and ECC
 without changing the cartridge. See [bank results and setup limits](docs/save-banks.md).
-If one registered bank has recoverable errors and a spare is available,
+If both banks are unregistered and the scan finds two verified blank areas,
+the page offers experimental first-time setup. If one registered bank has recoverable errors and a spare is available,
 the same screen offers **X → Review repair**. The repair is experimental
 and affects all 4 Mbit games. Back up your files first. Press **B** to
 leave without writing. Automatic diagnostics never start a migration.
@@ -96,6 +104,8 @@ file only, with no online lookup.
 | Quiet boot | DCED8E53 | Verbose boot preference |
 | Trimmed ROM | 52CA5FC9 | Bound final chunk repairs to the file length |
 | Shared pad | C0A3C3A3 | Map trimmed cartridge space to a shared verified FF block |
+| AR codes | 3784ECAD | Optional DS-mode Action Replay codes |
+| DSi banks | AC7869EF | Layout-based native 4 Mbit saves and per-game override |
 
 The labels identify exact menu images. A rebuild with a different checksum
 may show as unknown even if it includes the same features.
@@ -161,7 +171,8 @@ existing backups.
 * **DLDI Menu** is available in DSi mode. It keeps the FAT-image dump and can dump or restore logical FAT sector 0 without mounting the cart filesystem. Restore requires an exact 512-byte FAT boot sector or FAT MBR, saves the existing sector, and verifies the write after restarting the driver. **Dump FAT image** reads the logical sector count from the cart driver and saves
   `sd:/nrioFiles/nrio_fatimage_dump.bin`. The cart stays read-only during the
   dump. Press **B** to cancel. The tool writes a new `.part` file, checks the
-  final size after closing, then renames it. Move any previous dump or
+  final size after closing, then rereads the entire SD file and checks its
+  CRC32 against the source stream before renaming it. Move any previous dump or
   leftover partial before trying again. Return to the other tools without
   rebooting. This logical image excludes hidden firmware and spare bytes.
 
@@ -180,8 +191,9 @@ launcher in DSi mode. Run `sd:/nrioTool.nds` with an N-Card inserted,
 then press **A** on a DS or DSi-enhanced game. Holding **B** while starting
 nrioTool opens the same browser. Standard DS saves use `.SAV` and DSi-enhanced
 games use `.dsi.SAV`. Reopen the browser after playing to write back SRAM.
-Native DSi 4 Mbit support is limited to [verified Black and White profiles](XuluMenu/docs/browser-plus.md#native-dsi-banked-saves).
-Keep the matching DS save beside the game and select DSi mode with **X**.
+Native DSi 4 Mbit saves use [verified SDK5 layouts](XuluMenu/docs/browser-plus.md#native-dsi-banked-saves).
+For a known 512 KiB Flash title, use **X → Select** to review a per-game override.
+Black and White retain additional trainer checks. No firmware change is required.
 
 ### Install or update the file menu
 
@@ -318,7 +330,7 @@ simulated hardware. Physical USB tests of earlier builds do not establish
 that this version works with every adapter.
 
 The standard build embeds `data/usb_mount.bin`, the same 73,280-byte
-N-Card image used by XuluDisk 0.6.1. It uses the integrated NRIO driver
+N-Card image used by XuluDisk 0.6.3. It uses the integrated NRIO driver
 and checks the FAT extent, the last sector and the driver's capacity
 before exposing the volume. The pinned USB SHA-256 is
 `57a2798a477be8631dd6dc4dbb2147891d6c71ef968bb1e856932ffc09937975`.
@@ -466,7 +478,7 @@ after programming.
 For a managed six-allocation uDisk session, add
 `--previous-udisk /path/to/previous/XuluDisk.nds` to compare with a
 trusted copy of the firmware that was on the cart **before** the update.
-For an upgrade from v0.6 to v0.6.1, supply v0.6. The tool checks the
+For an upgrade from v0.6.2 to v0.6.3, supply v0.6.2. The tool checks the
 secondary map, reconstructs the payload in memory by physical address,
 and compares all 768 KiB including the erased tail. It reports the first
 mismatch without extracting or writing an image. Use the basic check

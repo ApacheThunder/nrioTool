@@ -203,7 +203,7 @@ bool bank_plan_empty(const struct bank_device *d, const uint8_t *image, struct b
     return p->blank >= 2 && bank_layout(d, &p->pair);
 }
 
-#if !defined(NRIO_BANK_INSPECT_ONLY) && !defined(NRIO_BANK_REPLACE)
+#if !defined(NRIO_BANK_INSPECT_ONLY) && (!defined(NRIO_BANK_REPLACE) || defined(NRIO_BANK_SETUP))
 static void seed(raw_page *p)
 {
     memset(p, 255, sizeof *p);

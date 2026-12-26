@@ -220,7 +220,7 @@ bool bank_backup(struct bank_job *j)
     return false;
 }
 
-#ifndef NRIO_BANK_REPLACE
+#if !defined(NRIO_BANK_REPLACE) || defined(NRIO_BANK_SETUP)
 // BANKOLD.BAK is expected only after moving an existing database.
 static bool preserved_database(const struct bank_job *j)
 {

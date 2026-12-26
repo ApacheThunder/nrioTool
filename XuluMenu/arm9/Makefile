@@ -16,7 +16,7 @@ include $(DEVKITARM)/ds_rules
 # all directories are relative to this makefile
 #---------------------------------------------------------------------------------
 BUILD		:= build
-SOURCES		:= source source/native
+SOURCES := source source/native libfat-mirror
 INCLUDES	:= include
 DATA		:= ../data
 GRAPHICS	:= gfx
@@ -93,6 +93,9 @@ BINFILES := load.bin udiskloader.bin recovery_udisk.bin recovery_stage2.bin reco
 else
 CFILES := $(filter-out nrio_detect.itcm.c,$(CFILES))
 BINFILES := menu_dsi.bin load.bin
+ifeq ($(ROLE),MENU)
+BINFILES += arengine.bin arload.bin
+endif
 endif
 
 #---------------------------------------------------------------------------------

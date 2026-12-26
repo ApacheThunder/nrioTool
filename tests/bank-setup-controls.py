@@ -9,11 +9,9 @@ from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_R1, UC_AR
 symbols = {f[2]: int(f[0], 16) for line in subprocess.check_output(
     ['arm-none-eabi-nm', 'arm9/nrioTool.elf'], text=True).splitlines()
     if len(f := line.split()) == 3}
-moving = 'bank_move_install' in symbols
-assert moving != ('bank_install' in symbols), 'Select exactly one experimental writer'
-install = 'bank_move_install' if moving else 'bank_install'
-backup = 'bank_move_backup' if moving else 'bank_backup'
-verify = 'bank_move_verify' if moving else 'bank_verify_install'
+migration = 'bank_move_install' in symbols
+setup = 'bank_install' in symbols
+assert migration or setup
 image = Path('nrioTool.nds').read_bytes()
 offset, _, base, size = struct.unpack_from('<4I', image, 32)
 stop = 0x023ff000
@@ -21,14 +19,18 @@ A, B, X = 1, 2, 1024
 confirm = 512 | 256 | A
 
 
-def replay(mode):
+def replay(mode,moving):
+    install = 'bank_move_install' if moving else 'bank_install'
+    backup = 'bank_move_backup' if moving else 'bank_backup'
+    verify = 'bank_move_verify' if moving else 'bank_verify_install'
+
     u = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     u.mem_map(base, 0x1000000)
     u.mem_write(base, image[offset:offset+size])
     start = symbols['__bss_start__']
     u.mem_write(start, bytes(symbols['__bss_end__']-start))
     u.mem_write(stop+16, b'Stopped by test\0')
-    if moving: u.mem_write(symbols["sdMounted"],bytes([mode!="no SD"]))
+    u.mem_write(symbols["sdMounted"],bytes([mode!="no SD"]))
     events, lines = [], []
     down = ([B] if mode in ('blocked','no SD','no spare') else [X | B if mode == 'back' else X, B])
     held = [confirm]*180
@@ -37,8 +39,7 @@ def replay(mode):
     elif mode == 'release':
         held[179:] = [0, confirm, B]
 
-    if moving:
-        held[:0] = [confirm, 0]  # a held chord cannot start the timer
+    held[:0] = [confirm, 0]  # a held chord cannot start the timer
 
     def hook(cpu, pc, length, name):
         arg = cpu.reg_read(UC_ARM_REG_R0)
@@ -64,6 +65,9 @@ def replay(mode):
                     if mode != 'blocked':
                         cpu.mem_write(job+81,b'issue\0')
                     result = stop+16
+            if not moving and name=='bank_inspect' and mode!='blocked':
+                job=cpu.reg_read(UC_ARM_REG_R1)
+                cpu.mem_write(job,struct.pack('<6I',0x400000,0x440000,128,0x1000000,0xf00000,2))
             if name == 'bank_inspect' and mode == 'blocked':
                 result = stop+16
             elif name == 'bank_move_plan' and mode == 'no spare':
@@ -85,7 +89,7 @@ def replay(mode):
     for name in ('SelectBotConsole','consoleClear','puts','iprintf','nrioUiWait','nrioUiScan',
                  'keysDown','keysHeld','nrio_slot1_allowed','nrioTool_check_cart_filesystem',
                  'nrioTool_mount_report_cart','nrioTool_mount_setup_cart','nrioTool_unmount_setup_cart',
-                 'bank_inspect','bank_job_free',backup,install,verify) + (('free','bank_move_plan') if moving else ()):
+                 'bank_inspect','bank_job_free',backup,install,verify) + (('free','bank_move_plan') if migration else ()):
         u.hook_add(UC_HOOK_CODE, hook, name, begin=symbols[name], end=symbols[name])
     u.reg_write(UC_ARM_REG_SP, stop-128)
     u.reg_write(UC_ARM_REG_LR, stop|1)
@@ -110,15 +114,14 @@ def replay(mode):
     assert any(line.startswith(success) for line in lines) == (mode == 'ok'), (mode, lines)
 
 
-for case in ('blocked','back','cancel','release','backup','mount','install','remount','recheck','ok'):
-    replay(case)
-print('PASS 10 linked ARM9 bank setup cases including cancellation, writer scope and read-only recheck')
+for moving in (False, True):
+    if not (migration if moving else setup): continue
+    for case in ('blocked','back','cancel','release','backup','mount','install','remount','recheck','ok','no SD'):
+        replay(case,moving)
+    if moving: replay('no spare',True)
+    print('PASS ARM9', 'migration' if moving else 'first-time setup', 'release, cancel, SD backup, writes, recheck')
 
-if moving:
-    replay('no SD')
-    replay('no spare')
-    print('PASS missing SD and unavailable spare never arm the writer')
-    assert 'bank_qualify_empty' not in symbols and 'bank_install' not in symbols
+if migration:
     u=Uc(UC_ARCH_ARM,UC_MODE_ARM)
     u.mem_map(base,0x1000000)
     u.mem_write(base,image[offset:offset+size])
@@ -150,6 +153,16 @@ if moving:
         for at in range(0x400000,0x600000,2048):
             assert allowed(at)==(0x480000<=at<0x4c0000),hex(at)
         assert not allowed(0x480001)
+        put('move_target',0)
+        assert not allowed(0x400000) and not allowed(0x480000)
+        if setup:
+            u.mem_write(stop+256+20,struct.pack('<I',2))
+            for at in range(0x400000,0x600000,2048):
+                assert allowed(at)==(at<0x440000 or 0x480000<=at<0x4c0000)
+            put('move_target',0x480000)
+            assert not allowed(0x480000)
+            u.mem_write(stop+256+20,bytes(4))
+        put('move_target',0x480000)
         put('nrio_bus_fault',1)
         assert not allowed(0x480000)
         put('nrio_bus_fault',0)

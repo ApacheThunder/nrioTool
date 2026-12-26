@@ -96,10 +96,18 @@ static inline uint32_t irai_image_tag(const uint8_t *p)
 static inline bool irai_note_valid(const struct irai_restore_note *note, const uint8_t *code)
 {
     const char prefix[]="fat:/DSYSTEM/BACKUPS/";
-    return note->magic==0x31524958 && !note->archive[143] &&
+    const char *rev=note->archive+sizeof(prefix)+3;
+    if (rev[0]!='-' || rev[1]<'0' || rev[1]>'9') return false;
+    unsigned value=0,n=1;
+    while (n<=3 && rev[n]>='0' && rev[n]<='9') {
+        value=value*10+(rev[n]-'0');
+        ++n;
+    }
+    return value<=255 && (n==2 || rev[1]!='0') &&
+           note->magic==0x31524958 && !note->archive[143] &&
            !strncmp(note->archive,prefix,sizeof(prefix)-1) &&
            !memcmp(note->archive+sizeof(prefix)-1,code,4) &&
-           !memcmp(note->archive+sizeof(prefix)+3,"-0-DSI-",7) &&
+           !memcmp(rev+n,"-DSI-",5) &&
            !strstr(note->archive,"..") && !strchr(note->archive+4,':') &&
            !strchr(note->archive,'\\');
 }

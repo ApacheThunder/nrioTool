@@ -13,7 +13,7 @@ A valid header alone cannot establish a version or a successful boot.
 | Startup | A dormant probe printed register values and waited for a key. | Removed the probe display and unused header copies. Initialization failures point to Check Cart. |
 | Cart menu | Numbered autoruns prevented even a direct XuluMenu launch. | Direct launch reads the verified cart file into RAM. Stock XMenu still checks autoruns because stock uDisk can run them instead. |
 | FAT16 | The stock map comparison relied on one exact ExpressCard and MK5 volume size. | nrioTool accepts two mirrored FAT16 tables rounded down by less than one sector. It checks each used sector against its mirror and limits links to addressable clusters. |
-| Backup | The old image command estimated sector count from mounted filesystem blocks, added 16 sectors and ignored write errors. | Dump FAT image uses the read-only driver capacity. It checks free space and each write, closes the partial file, checks its size and publishes it only on completion. This is a size check, not a full readback. |
+| Backup | The old image command estimated sector count from mounted filesystem blocks, added 16 sectors and ignored write errors. | Dump FAT image uses the read-only driver capacity. It checks free space and each write, closes the partial file, checks its size and compares the full SD readback CRC32 against the source stream before publication. |
 | Controls | FAT image mode forced a reboot before other sector operations. | The cart driver closes on return. B backs out of the menu normally. |
 | Tools | A dead save-tester launcher, an interrupt-driven console progress display and duplicate startup probes remained. | Removed those paths. SRAM battery check remains under Saves. Update conversion, image backup, SRL dumps, tool extraction and common errors use the shared panels. |
 
@@ -54,7 +54,7 @@ backups elsewhere before starting. No firmware installation is needed.
   its length after close. The tool checks the destination again before
   renaming. The length check cannot detect a same-size data error.
 - The linked dump replay exercises 34 NAND cases across quick, full and
-  map modes in addition to 11 FAT image cases. It checks stale filenames,
+  map modes in addition to 17 FAT image cases. It checks stale filenames,
   cancellation, removal, read and write failures, close errors, incorrect
   output lengths and a destination appearing before publication.
 - ROM dumps with a bounded length follow the supplied logical chunk order.

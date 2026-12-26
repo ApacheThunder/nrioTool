@@ -80,6 +80,7 @@ arm9/xulu-bridge.elf: bootloader udiskloader $(RECOVERY_BIN)
 	$(MAKE) -C arm9 TARGET=xulu-bridge BUILD=build-bridge ROLE=BRIDGE
 
 clean:
+	@rm -rf bootloader/build-ar data/arload.bin data/arengine.bin data/arengine.elf
 	rm -f xmenu.dat udisk-bridge.nds
 	$(MAKE) -C arm9 TARGET=xulu-menu BUILD=build-menu clean
 	$(MAKE) -C arm9 TARGET=xulu-bridge BUILD=build-bridge clean
@@ -91,3 +92,5 @@ clean:
 	$(MAKE) -C udiskloader clean
 	rm -rf data
 	rm -f $(TARGET).nds xulumenu.dsi
+
+include cheats/build.mk

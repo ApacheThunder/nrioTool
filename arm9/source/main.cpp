@@ -4,6 +4,7 @@
 #include <nds/fifocommon.h>
 #include <nds/fifomessages.h>
 #include <stdio.h>
+#include <zlib.h>
 #include <stdlib.h>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -1358,7 +1359,7 @@ static __attribute__((noinline)) void DoImageDump() {
         MessagePage("Cannot create backup","Check SD write access and\nthe nrioFiles folder.");
         return;
     }
-    struct Session { const DISC_INTERFACE *disc; FILE *file; u32 total; } job{disc,file,sectors};
+    struct Session { const DISC_INTERFACE *disc; FILE *file; u32 total, crc; } job{disc,file,sectors,0};
     const nrio_dump_ops ops{
         [](u32 done,void *ctx) {
             scanKeys();
@@ -1376,7 +1377,10 @@ static __attribute__((noinline)) void DoImageDump() {
             return static_cast<Session *>(ctx)->disc->readSectors(lba,count,data);
         },
         [](const void *data,u32 count,void *ctx) {
-            return nrio_slot1_allowed() && fwrite(data,512,count,static_cast<Session *>(ctx)->file)==count;
+            auto *s=static_cast<Session *>(ctx);
+            if (!nrio_slot1_allowed()) return false;
+            s->crc=crc32(s->crc,static_cast<const Bytef *>(data),512*count);
+            return fwrite(data,512,count,s->file)==count;
         }, &job
     };
     alignas(4) static u8 buffer[32*512];
@@ -1393,11 +1397,36 @@ static __attribute__((noinline)) void DoImageDump() {
         return;
     }
     struct stat st;
-    if (stat(part,&st) || (u32)st.st_size!=bytes || access(path,F_OK)==0 || errno!=ENOENT || rename(part,path)) {
+    FILE *verify=(!stat(part,&st) && (u64)st.st_size==bytes) ? fopen(part,"rb") : nullptr;
+    u32 crc=0, checked=0;
+    bool cancelled=false;
+    if (verify) {
+        while (checked<sectors) {
+            scanKeys();
+            cancelled=(keysDown()&KEY_B)!=0;
+            if (cancelled || !nrio_slot1_allowed()) break;
+            if (!(checked%2048)) {
+                snprintf(body,sizeof body,"Read back\t%lu%%\n%lu of %lu sectors",
+                         (unsigned long)(checked*100/sectors),(unsigned long)checked,(unsigned long)sectors);
+                OperationPage(false,"Verifying SD backup",body,"B  Cancel",nullptr);
+            }
+            const u32 chunk=sectors-checked<32?sectors-checked:32;
+            if (fread(buffer,512,chunk,verify)!=chunk) break;
+            crc=crc32(crc,buffer,chunk*512);
+            checked+=chunk;
+        }
+        closed=fclose(verify)==0;
+    }
+    if (cancelled || !nrio_slot1_allowed() || !closed || checked!=sectors || crc!=job.crc) {
+        MessagePage(cancelled?"Verification cancelled":"SD verification failed",
+                    "Backup not verified.\nKeep the original cart.\nCheck the SD .part file.");
+        return;
+    }
+    if (access(path,F_OK)==0 || errno!=ENOENT || rename(part,path)) {
         MessagePage("Cannot finish backup","Check the SD card and keep\nnrio_fatimage_dump.part");
         return;
     }
-    MessagePage("FAT backup complete","Saved in sd:/nrioFiles\nnrio_fatimage_dump.bin");
+    MessagePage("FAT backup complete","Size and CRC32 verified.\nSaved in sd:/nrioFiles\nnrio_fatimage_dump.bin");
 }
 
 static void RunDldiMenu() {

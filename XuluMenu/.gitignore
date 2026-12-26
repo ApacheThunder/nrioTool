@@ -63,3 +63,4 @@ __pycache__/
 /arm9/build-bridge/
 /arm7/build-twl/
 /arm9/build-twl/
+/bootloader/build-ar/

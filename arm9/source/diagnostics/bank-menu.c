@@ -40,8 +40,8 @@ static void describe(const struct bank_job *job)
 #ifndef NRIO_BANK_INSPECT_ONLY
 // Raw writes are bounded again at the device, including after card removal.
 static const struct bank_plan *armed;
-#ifdef NRIO_BANK_REPLACE
 extern volatile bool sdMounted;
+#ifdef NRIO_BANK_REPLACE
 static uint32_t move_target;
 #endif
 static bool allowed(uint32_t at)
@@ -50,7 +50,9 @@ static bool allowed(uint32_t at)
         !nrioTool_mounted_cart_sectors() || at % BANK_PAGE)
         return false;
 #ifdef NRIO_BANK_REPLACE
-    if (!move_target || at - move_target >= BANK_BYTES) return false;
+    if (move_target) {
+        if (armed->blank || at - move_target >= BANK_BYTES) return false;
+    } else if (armed->blank < 2 || armed->blank > 8) return false;
 #endif
     struct bank_device d = reader();
     return bank_geometry_ok(&d) && bank_layout(&d, &armed->pair) && d.table == armed->table &&
@@ -161,7 +163,8 @@ static const char *offer_move(struct bank_job *j, const struct bank_move *m)
     j->review[0]=0;
     return "New bank verified.\nOld bank and backup kept.\nRetry the game in XuluMenu.";
 }
-#else
+#endif
+#if !defined(NRIO_BANK_REPLACE) || defined(NRIO_BANK_SETUP)
 static const char *offer(struct bank_job *j)
 {
     consoleClear();
@@ -178,8 +181,18 @@ static const char *offer(struct bank_job *j)
     } while (!k);
     if (k & KEY_B)
         return "Cancelled. No changes.";
-    puts("\nErase and test both banks.\nRegister in SAVETYPE.SDB.\nSD backup required.\nKeep power "
-         "connected.\nHold L + R shoulders + A\nfor 3 seconds. B cancels.");
+    consoleClear();
+    puts("First 4 Mbit bank setup\nExperimental NAND write.");
+    describe(j);
+    puts("Test and register both banks.\nBackup to SD before writes.\nKeep power connected.\n"
+         "Release all buttons first.\nHold L + R + A for 3 seconds.\nB cancels.");
+    do {
+        if (!nrio_slot1_allowed()) return "Card changed.";
+        swiWaitForVBlank();
+        scanKeys();
+        k=keysHeld();
+        if (k & KEY_B) return "Cancelled. No changes.";
+    } while (k & (KEY_X | KEY_L | KEY_R | KEY_A));
     if (!confirm())
         return "Cancelled. No changes.";
     consoleClear();
@@ -238,20 +251,27 @@ void nrio_bank_menu(void)
         if (requested && !msg && nrio_slot1_allowed()) {
             read_only=false;
             msg=offer_move(&job,&move);
-        } else if (!msg) msg="Unregistered. Preview only.";
+        }
         free(move.overlay);
         free(move.updated);
 #else
         nrioTool_unmount_setup_cart();
+#endif
+        // Only a successful empty-window plan can enter first-time setup.
+        // A failed repair must never fall through to allocation.
         if (!msg && nrio_slot1_allowed()) {
-#ifdef NRIO_BANK_INSPECT_ONLY
-            msg = "Unregistered. Preview only.";
+#if defined(NRIO_BANK_INSPECT_ONLY) || (defined(NRIO_BANK_REPLACE) && !defined(NRIO_BANK_SETUP))
+            msg="Unregistered. Preview only.";
 #else
-            read_only = false;
-            msg = offer(&job);
+            if (!sdMounted) msg="Setup needs a DSi SD backup.";
+            else if (job.review[0] || job.plan.blank<2 || job.plan.blank>8)
+                msg="Check bank registration.";
+            else {
+                read_only=false;
+                msg=offer(&job);
+            }
 #endif
         }
-#endif
     }
     nrio_browser_ecc = old_ecc;
     nrio_reads = previous;

@@ -179,6 +179,8 @@ const char *stageCartXuluMenu(u32 bytes, u32 *staged)
                        (bytes == 974336 && crc == 0xdced8e53) ||
                        (bytes == 974336 && crc == 0x52ca5fc9) ||
                        (bytes == 974848 && crc == 0xc0a3c3a3) ||
+                       (bytes == 1008640 && crc == 0x3784ecad) ||
+                       (bytes == 1012224 && crc == 0xac7869ef) ||
                        (nrio_asset_expand(NRIO_ASSET_XULU_MANIFEST, &m, sizeof m) &&
                         bytes == m.menu_bytes && crc == m.menu_crc);
     if (!known) return "Unrecognized XuluMenu build.";

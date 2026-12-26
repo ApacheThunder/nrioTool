@@ -29,6 +29,11 @@
 #include <stdio.h>
 
 #include "load_bin.h"
+#ifdef XULU_MENU
+#include "arload_bin.h"
+#include "arengine_bin.h"
+#include "../../common/ar.h"
+#endif
 #ifdef XULU_BRIDGE
 #include "udiskloader_bin.h"
 #include <zlib.h>
@@ -170,7 +175,14 @@ static bool patchDriver(data_t *binData, u32 binSize, bool clearBSS, u32 target)
 
 	memOffset = readAddr (pAH, DO_text_start);
 	if (memOffset == 0)memOffset = readAddr (pAH, DO_startup) - DO_code;
-	if (target && (u32)memOffset != target + patchOffset) return false;
+	if (target && (u32)memOffset != target + patchOffset) {
+        // Some homebrew copies the DLDI reservation into ARM7 WRAM at startup.
+        // Relocate for the runtime address, still writing only the staged image.
+        if ((u32)memOffset != 0x0380b000 || pAH[DO_allocatedSpace] != 14 ||
+            (u32)readAddr(pAH, DO_data_end) != 0x0380f000 ||
+            (u32)readAddr(pAH, DO_startup) != 0x0380b080 ||
+            (u32)readAddr(pAH, DO_ioType) != DEVICE_TYPE_DLDI) return false;
+    }
 	ddmemOffset = readAddr (pDH, DO_text_start);
 	relocationOffset = memOffset - ddmemOffset;
 
@@ -302,6 +314,13 @@ int runSRLbinary(int srlType)
 static void stage_native_loader(uint32_t slot, uint32_t size, uint32_t headerHash, unsigned mode)
 {
     VRAM_D_CR = VRAM_ENABLE | VRAM_D_LCD;
+#ifdef XULU_MENU
+    if (ar_selected.count && slot!=XULU_DS_HOMEBREW_SLOT && mode!=XULU_NATIVE_DSI) {
+        vramcpy(LCDC_BANK_D,arload_bin,arload_bin_size);
+        vramcpy(LCDC_BANK_D+0xc000,arengine_bin,arengine_bin_size);
+        vramcpy(LCDC_BANK_D+0xc000+AR_OFFSET/2,&ar_selected,sizeof ar_selected);
+    } else
+#endif
     vramcpy(LCDC_BANK_D, load_bin, load_bin_size);
     writeAddr((data_t *)LCDC_BANK_D, DSIMODE_OFFSET, mode);
     writeAddr((data_t *)LCDC_BANK_D, 36, slot);

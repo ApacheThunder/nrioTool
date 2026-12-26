@@ -155,8 +155,12 @@ const struct nrio_udisk_archive *nrio_identify_archived_udisk(
         /* XuluDisk builds. Each unwrapped image CRC
            covers all six allocations, including erased trailing bytes.
            Only the stock installer checks this CRC and the full map. */
-        {{NRIO_XULUDISK_NAME, NRIO_XULUDISK_BYTES, false, {NRIO_XULUDISK_CRC}}, 0x2556fdd7, 0x8bf8edf3},
-        {{NRIO_XULUDISK_PREVIOUS_NAME, 0xa4a40, false, {NRIO_XULUDISK_PREVIOUS_CRC}}, 0x7375a77b, 0x11463a1e},
+        {{NRIO_XULUDISK_NAME, NRIO_XULUDISK_BYTES, false, {NRIO_XULUDISK_CRC}}, 0x7268c06e, 0xa3503aa5},
+        /* Historical emulator fixture. Diagnostic match only, no approved image CRC. */
+        {{"XuluDisk lab (76d7c34a)", 0xa3c40, false, {0}}, 0xf177df98, 0x8aa39a42},
+        {{NRIO_XULUDISK_PREVIOUS_NAME, 0xa5040, false, {NRIO_XULUDISK_PREVIOUS_CRC}}, 0x59187936, 0x7eda98c3},
+        {{"XuluDisk 0.6.1 (ba1cd599)", 0xa4a40, false, {0xf1d2e5fb}}, 0x2556fdd7, 0x8bf8edf3},
+        {{"XuluDisk 0.6 (00aa2a77)", 0xa4a40, false, {0xd291c7d4}}, 0x7375a77b, 0x11463a1e},
         {{"XuluDisk 0.5.5 (cc1e3ba8)", 0xa2640, false, {0x5d012065}}, 0x02717e88, 0x0170d49a},
         {{"XuluDisk 0.5.4 (ad830c8b)", 0xa2840, false, {0x41c2b72b}}, 0xf5c5032c, 0x16760d72},
         {{"XuluDisk 0.5.3 (c0555480)", 0xa2640, false, {0x740225e4}}, 0xf307a961, 0xc0585d39},

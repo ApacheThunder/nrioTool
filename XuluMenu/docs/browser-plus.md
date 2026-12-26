@@ -51,9 +51,13 @@ other games the checks verify file integrity, not in-game validity.
 Pending journals or unfinished save swaps block changes. The operation works
 on files only. It never writes directly to the SRAM or raw save banks.
 
+**Verbose boot** controls XuluDisk 0.5.3 startup messages. It defaults to
+off and does not suppress save errors. Hold X on startup for a single
+verbose boot.
+
 ### Game information and per-game settings
 
-Highlight a retail game and press **X**. The heading shows the game code,
+Highlight a retail game and press **X**. Press **Y** inside Game Info for [Action Replay codes](cheats.md) in DS mode. The heading shows the game code,
 revision and platform. The lower rows show the selected save type, file
 size, filename, number of 16 KiB chunks needed for the ROM and presence
 of FIX or FX2 files. The chunk count comes from file length. The actual
@@ -63,8 +67,10 @@ repair file has not yet been checked against NAND.
 Use **D-pad Up/Down** to pick a setting and **D-pad Left/Right** to
 change it. **Start** previews this file's defaults. **A** saves changes,
 and **B** cancels them. A DS-only game has a fixed launch mode.
-**Compact** shows the latest launch step. **Verbose** retains scrolling
-progress and reports the selected B7 slot and actual entry count.
+**Compact** shows the latest launch step, a percentage during full ROM
+checks and a short explanation if a step fails. **Verbose** keeps
+scrolling progress, repair counts, physical addresses on verification
+errors and the selected B7 slot and entry count.
 Verbose output is local to the screen. The separate launch log setting
 controls recording to disk. Up to 16 paths can use verbose mode.
 
@@ -74,6 +80,13 @@ restriction and native DSi 4 Mbit limitation are shown separately.
 No additional secure-area test is performed.
 
 ### Choose DS mode for one game
+
+If a DSi-enhanced game fails the browser's DSi save check but can use
+the DS path, the warning offers **A — DS mode once**. **B** goes back.
+The choice applies to that launch only and uses the separate DS save.
+It leaves the stored launch setting unchanged. Normal DS save checks
+still apply. The option is unavailable for DSi-only games, unsupported
+NAND saves and files over the map limit.
 
 In the DSi browser, highlight a compatible DSi-E retail game and press
 **X**. Use **D-pad Left/Right** to preview DS or DSi mode and the save
@@ -85,7 +98,7 @@ uses the DS path.
 DS mode uses `Game.SAV`. DSi mode uses `Game.dsi.SAV` beside the game
 and may initialize it from the DS save on first use. Later changes do
 not sync. Switching modes never renames or merges these files. Native
-DSi 4 Mbit saves require one of the profiles below. If the DS launch reports an
+DSi 4 Mbit saves require a compatible ARM7 save handler and memory layout. If the DS launch reports an
 unsupported save layout, press **B** to protect your progress.
 
 The browser stores up to 16 DS overrides by full path as `DSMode` rows
@@ -154,7 +167,7 @@ Press Left or Right to change a value, START to save, or B to cancel.
 This edits the N-Card copy and leaves theme selection to XuluMenu.
 AutoXMenu applies on the next boot of the updated DS uDisk replacement.
 Existing installations need the new DS binary to honor the switch.
-The standalone DSi browser and nrioTool's explicit Boot XMenu action
+The standalone DSi browser and nrioTool's explicit Boot XMenu/XuluMenu action
 remain independent of this option.
 
 Place each optional theme in its own folder under `DSYSTEM/THEMES/`.
@@ -204,9 +217,37 @@ reversals, a settings save and reboot, and a test save using backed-up data.
 
 ### Native DSi banked saves
 
-The launcher checks the exact header, ARM7 layout and save format. Keep
-the registered bank pair and the original XMenu backup on the same cart.
-Use the original 256 MiB file or the verified 196.375 MiB trim.
+Launch `xulumenu.dsi` in DSi mode. The N-Card's own DS boot still runs
+games in DS mode. Keep the registered pair and original
+`DSYSTEM/XMENU.BAK` on that cart. A firmware update is unnecessary.
+
+For games that use **4 Mbit Flash (512 KiB)**, the menu uses the save
+database or an empty `.4MB` marker beside the game. On compatible layouts,
+press **X** for Game Info, then **Select** and **A** to confirm the override.
+Use the same controls to remove it. The override applies to DS and DSi
+launches. It never rewrites the shared save database. A matching handler
+alone does not mean a game uses 4 Mbit Flash. Keep the default unless
+you know the save type and have backed up progress.
+
+- A valid existing `.dsi.SAV` takes priority. For other titles outside
+  the Black and White profiles, first launch copies an existing 512 KiB
+  `.SAV` once, or creates an erased 512 KiB image if both files are absent.
+  A malformed existing file stops setup. Reopen XuluMenu after saving.
+- Supported SDK5 layouts are matched by ARM7 contents, relocation records,
+  heap space and the seven save calls. No game-code list is required to
+  reach this adapter. The game still needs a complete DSi section and
+  a compatible memory-bank configuration. A DS-mode fallback is available
+  only for enhanced games that have a DS path.
+- DSi-only physical cartridges have an experimental path for this same
+  banked layout. A synthetic retail header passed the handoff replay.
+  No physical DSi-only game has been verified. DSiWare and cartridge NAND
+  saves, including Face Training, are outside this path.
+- Black and White keep the trainer and save-counter checks below. The
+  header no longer needs an exact release revision or one of two file
+  lengths. The game must still fit the 256 MiB map and retain the data
+  declared by its DSi header.
+
+#### Black and White save checks
 
 | Revision 0 game | Code | Evidence |
 | --- | --- | --- |
@@ -234,7 +275,7 @@ Keep the same basename for the ROM and its saves. Avoid a sibling named
    games or copying files.
 
 Use the **R shoulder button** in the browser to manage backups for the
-selected mode. Before restoring a DSi backup, the browser archives the
+selected mode. Before restoring a Black or White DSi backup, the browser archives the
 current save. A small `.xulu-restore` file links the chosen image to that
 archive until the next native launch. If a check fails, keep the save,
 journal and backup files and take a read-only snapshot before retrying.

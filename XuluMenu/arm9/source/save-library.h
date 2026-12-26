@@ -138,14 +138,15 @@ struct Library {
     bool banked, nativeBW;
     char restoreNote[280];
     bool init(const char *rom,const uint8_t *header,bool enhanced,unsigned selector) {
-        nativeBW=enhanced && selector==4;
-        if (nativeBW) {
+        nativeBW=enhanced && selector==4 && bw_title(header+12);
+        if (enhanced && selector==4) {
             struct stat st;
             if (stat(rom,&st) || !S_ISREG(st.st_mode) || st.st_size<0 || (uint64_t)st.st_size>0x10000000 ||
-                !bw_supported(rom,header+12,header[30],st.st_size)) return false;
+                (nativeBW && !bw_supported(rom,header+12,header[30],st.st_size))) return false;
         }
         if (!selector || selector>4 ||
-            (header[18]!=0 && header[18]!=2) || (enhanced && header[18]!=2)) return false;
+            (header[18]!=0 && header[18]!=2 && !(header[18]==3 && enhanced && selector==4)) ||
+            (enhanced && header[18]==0)) return false;
         for (int i=0;i<4;i++) {
             char c=header[12+i];
             if (!((c>='A'&&c<='Z')||(c>='0'&&c<='9'))) return false;
