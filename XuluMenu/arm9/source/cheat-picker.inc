@@ -7,14 +7,14 @@ static void cheatPicker(const char *name) {
         if (problem) {
             drawMenu(ar_native?"Action Replay   /   DSi":"Action Replay   /   DS mode","A / B   Back",nullptr);
             option(1,problem,nullptr,true);
-            option(3,ar_native?"Use a .dsi.cht file":"Use a .cht beside the game",nullptr,false);
-            option(4,ar_native?"Only use DSi mode codes.":"or DSYSTEM/usrcheat.dat",nullptr,false);
+            option(3,"Use an unpacked R4 database",nullptr,false);
+            option(4,"DSYSTEM/usercheat.dat",nullptr,false);
             option(6,"Back up saves before use.",nullptr,false);
             while (!(input()&(KEY_A|KEY_B))) {}
             break;
         }
         char header[48];
-        snprintf(header,sizeof header,"AR codes   %u/%u     %u/%u lines",index+1,c->count,ar_total(c),AR_LINES);
+        snprintf(header,sizeof header,"%s AR   %u/%u     %u/%u lines",ar_native?"DSi":"DS",index+1,c->count,ar_total(c),AR_LINES);
         drawMenu(header,"A Toggle   Start Save   B Back",nullptr);
         unsigned first=index/5*5;
         for (unsigned i=first;i<c->count && i<first+5;i++) {
@@ -26,8 +26,8 @@ static void cheatPicker(const char *name) {
                       it.enabled?gold:ice,ui::Right);
         }
         const auto &it=c->item[index];
-        ui::label(view->lower,9,116,238,ar_native?"DSi codes   /   Experimental":it.group[0]?it.group:"DS mode only   /   Experimental",ice);
-        ui::label(view->lower,9,134,238,!it.supported?"Unsupported code or size":it.note[0]?it.note:"Back up saves before use.",gold);
+        ui::label(view->lower,9,116,238,ar_native?"Use only DSi-compatible codes":it.group[0]?it.group:"Action Replay   /   DS mode",ar_native?gold:ice);
+        ui::label(view->lower,9,134,238,!it.supported?"Unsupported code or size":it.note[0]?it.note:ar_native && it.group[0]?it.group:"Back up saves before use.",gold);
         ui::label(view->lower,9,153,238,"Left/Right page   Select all off",ice);
         int k=input();
         if (k&KEY_B) break;

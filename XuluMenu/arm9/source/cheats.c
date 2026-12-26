@@ -144,51 +144,6 @@ static void label(char *dst,size_t cap,const char *src) {
     }
     *dst=0;
 }
-static bool hex8(char **p,uint32_t *v) {
-    *v=0;
-    for (int i=0;i<8;i++) {
-        unsigned ch=(unsigned char)*(*p)++;
-        unsigned x;
-        if (ch>='0' && ch<='9') x=ch-'0';
-        else if ((ch|32)>='a' && (ch|32)<='f') x=(ch|32)-'a'+10;
-        else return false;
-        *v=*v*16+x;
-    }
-    return true;
-}
-static bool text_codes(FILE *f,struct ar_catalog *c) {
-    char line[256];
-    bool first=true;
-    while (fgets(line,sizeof line,f)) {
-        if (!strchr(line,'\n') && !feof(f)) return false;
-        line[strcspn(line,"\r\n")]=0;
-        char *p=line;
-        if (first && !strncmp(p,"\xef\xbb\xbf",3)) p+=3;
-        first=false;
-        p+=strspn(p," \t");
-        if (!*p || *p=='#' || *p==';' || (*p=='/' && p[1]=='/')) continue;
-        if (*p=='[') {
-            char *end=strchr(++p,']');
-            if (!end || end==p || c->count==AR_ITEMS) return false;
-            *end=0;
-            if (c->count) finish(c);
-            struct ar_item *it=&c->item[c->count++];
-            label(it->title,sizeof it->title,p);
-            it->start=c->used;
-        } else {
-            if (!c->count || c->used==AR_POOL) return false;
-            struct ar_line *l=&c->pool[c->used++];
-            if (!hex8(&p,&l->op)) return false;
-            p+=strspn(p," \t");
-            if (!hex8(&p,&l->value)) return false;
-            p+=strspn(p," \t");
-            if (*p && *p!=';' && *p!='#' && !(*p=='/' && p[1]=='/')) return false;
-        }
-    }
-    if (c->count) finish(c);
-    return c->count && !ferror(f);
-}
-
 // R4 index uses the four-byte game code and the non-inverted running
 // CRC of the first 512 bytes. Read only the matching record.
 static bool record(const uint8_t *b,unsigned n,struct ar_catalog *c) {
@@ -256,7 +211,7 @@ static const char *database(FILE *f,struct identity id,struct ar_catalog *c) {
         uint32_t end=word(row+8);
         if (!end) end=length;
         if (end<=start || end>(uint32_t)length || fseek(f,start,SEEK_SET)) return bad;
-        if (end-start>524288) return "List too large. Use .cht";
+        if (end-start>524288) return "Game list exceeds 512 KiB";
         uint8_t *b=malloc(end-start);
         if (!b) return "Not enough memory";
         bool ok=fread(b,1,end-start,f)==end-start && record(b,end-start,c);
@@ -269,7 +224,9 @@ static uint32_t digest(const struct ar_catalog *cat) {
     uint32_t sum=crc32(0,(const uint8_t *)cat->pool,cat->used*sizeof(struct ar_line));
     for (unsigned i=0;i<cat->count;i++)
         sum=crc32(sum,(const uint8_t *)&cat->item[i],offsetof(struct ar_item,enabled));
-    return sum;
+    // Native mode formerly used manually authored lists. Do not auto-enable
+    // database codes from a previous text selection, even with identical labels.
+    return ar_native ? crc32(sum,(const uint8_t *)"DSi-R4",6) : sum;
 }
 static void cfg_path(char *path,struct identity id) {
     snprintf(path,64,"fat:/DSYSTEM/%s%08lX.CFG",ar_native?"AT":"AR",(unsigned long)id.crc);
@@ -291,22 +248,11 @@ const char *ar_catalog_open(const char *rom,struct ar_catalog *c) {
     memset(c,0,sizeof *c);
     struct identity id;
     if (!game_id(rom,&id)) return "Cannot read game header";
-    char path[512];
-    if (strlen(rom)+(ar_native?9:5)>=sizeof path) return "Path too long";
-    strcpy(path,rom);
-    char *ext=strrchr(path,'.');
-    if (!ext) return "Invalid game path";
-    strcpy(ext,ar_native?".dsi.cht":".cht");
-    FILE *f=fopen(path,"rb");
-    const char *error;
-    if (f) error=text_codes(f,c)?NULL:"Check .cht syntax or size";
-    else {
-        if (errno!=ENOENT) return "Cannot read .cht file";
-        if (ar_native) return "No .dsi.cht file found";
-        f=fopen("fat:/DSYSTEM/usrcheat.dat","rb");
-        if (!f) return errno==ENOENT?"No cheat files found":"Cannot read usrcheat.dat";
-        error=database(f,id,c);
-    }
+    // Shared read-only catalog. Only the per-title selection is writable.
+    FILE *f=fopen("fat:/DSYSTEM/usercheat.dat","rb");
+    if (!f && errno==ENOENT) f=fopen("fat:/DSYSTEM/usrcheat.dat","rb");
+    if (!f) return errno==ENOENT?"Cheat database missing":"Cannot read cheat database";
+    const char *error=database(f,id,c);
     if (fclose(f) || error) return error?error:"Cheat read failed";
     struct choices sel;
     if (saved(id,&sel) && sel.digest==digest(c))
