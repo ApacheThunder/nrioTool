@@ -1,4 +1,7 @@
 #include "twl-launch.h"
+#ifdef XULU_MENU
+#include "cheats.h"
+#endif
 #include "twl-modcrypt.h"
 
 #include <stdint.h>
@@ -376,6 +379,12 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
     unsigned native_type=enhanced?xulu_launch_selector(path,stage->header+12):0;
     const bool preview = enhanced && (pokemon || native_type==4);
 #ifdef XULU_IRAI_MENU
+#ifdef XULU_MENU
+    if (enhanced && ar_selected.count && (!ar_native || !preview || native_type!=4)) {
+        puts("DSi codes need 4 Mbit mode.\nClear codes or use DS mode.");
+        return XULU_TWL_FAILED;
+    }
+#endif
     if (stage->header[18]==3 && (!preview || !xulu_twl_only_cart(stage->header))) {
         puts("Unsupported DSi cart layout.");
         return XULU_TWL_FAILED;

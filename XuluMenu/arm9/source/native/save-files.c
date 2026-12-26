@@ -680,6 +680,25 @@ bool irai_preview_storage(const char *path, const struct xulu_sram_bus *bus,
         return true;
     }
 #endif
+#ifdef XULU_IRAI_WRITE
+    // A newly provisioned pair has ECC but no prior SYSTEM.SDB. A live
+    // SRAM window, nonblank bank or missing DSi save is not a fresh pair.
+    if (!regular_or_missing(BANK_OVERLAY,&present)) return false;
+    if (!present) {
+        uint8_t *tmp=malloc(BANK_SAVE_BYTES);
+        bool ready=tmp && bw_clean_target(BANK_OVERLAY) &&
+            read_save_prefix(names.dsi,tmp,BANK_SAVE_BYTES) &&
+            matches_file(names.dsi,tmp,BANK_SAVE_BYTES,NULL) && bw_named_save(tmp,image+12);
+        for (unsigned i=0;i<2 && ready;i++) {
+            ready=bank_read_save(&d,&pair,i,tmp)==BANK_DATA;
+            for (unsigned j=0;ready && j<BANK_BYTES;j++) ready=tmp[j]==0xff;
+        }
+        free(tmp);
+        if (!ready) { puts("Check DSi save and banks."); return false; }
+        *active=IRAI_RESTORE;
+        return true;
+    }
+#endif
     if (!bw_title(image+12) || !verified_overlay(&pair)) return false;
     // Only the first 16 KiB will be mapped from SYSTEM.SDB.
     FILE *f=fopen(BANK_OVERLAY,"rb");
@@ -753,6 +772,7 @@ bool irai_restore_banks(const uint8_t *image, const char *path)
         xulu_twl_word(image+0x204)!=pair.addr[0] ||
         xulu_twl_word(image+0x208)!=pair.addr[1] ||
         xulu_twl_word(image+0x20c)!=pair.pages) return false;
+    const bool had_overlay=found;
     uint8_t *save=malloc(BANK_SAVE_BYTES), *check=malloc(BANK_SAVE_BYTES);
     const bool bw=bw_title(image+12)!=NULL;
     const char *source=names.dsi;
@@ -779,6 +799,10 @@ bool irai_restore_banks(const uint8_t *image, const char *path)
         enum bank_state a=bank_read_save(&d,&pair,0,check);
         enum bank_state b=bank_read_save(&d,&pair,1,check+BANK_BYTES);
         ok=a!=BANK_INVALID && b!=BANK_INVALID && (a==BANK_DATA || b==BANK_DATA);
+        if (bw && !had_overlay) {
+            ok=ok && !create && a==BANK_DATA && b==BANK_DATA;
+            for (unsigned i=0;ok && i<BANK_SAVE_BYTES;i++) ok=check[i]==0xff;
+        }
     }
     if (ok && create && !bw) {
         // A missing DS file means a fresh save. Never fall back from a

@@ -31,6 +31,7 @@
 #include "load_bin.h"
 #ifdef XULU_MENU
 #include "arload_bin.h"
+#include "twlarengine_bin.h"
 #include "arengine_bin.h"
 #include "../../common/ar.h"
 #endif
@@ -315,7 +316,17 @@ static void stage_native_loader(uint32_t slot, uint32_t size, uint32_t headerHas
 {
     VRAM_D_CR = VRAM_ENABLE | VRAM_D_LCD;
 #ifdef XULU_MENU
-    if (ar_selected.count && slot!=XULU_DS_HOMEBREW_SLOT && mode!=XULU_NATIVE_DSI) {
+    if (ar_native && ar_selected.count && slot!=XULU_DS_HOMEBREW_SLOT && mode==XULU_NATIVE_DSI) {
+        _Static_assert(sizeof(ar_selected)+AR_OFFSET==0xc0c,"DSi code list ABI");
+        vramcpy(LCDC_BANK_D,load_bin,load_bin_size);
+        for (unsigned i=0;i<AR_OFFSET/2;i++) ((volatile u16*)LCDC_BANK_D)[0xc000+i]=0;
+        vramcpy(LCDC_BANK_D+0xc000,twlarengine_bin,twlarengine_bin_size);
+        vramcpy(LCDC_BANK_D+0xc000+AR_OFFSET/2,&ar_selected,sizeof ar_selected);
+        u32 check=2166136261u;
+        const volatile u32 *src=(const volatile u32 *)(LCDC_BANK_D+0xc000);
+        for (unsigned i=0;i<0xc0c/4;i++) check=(check ^ src[i])*16777619u;
+        writeAddr((data_t*)LCDC_BANK_D,0x18c0c,check);
+    } else if (!ar_native && ar_selected.count && slot!=XULU_DS_HOMEBREW_SLOT && mode!=XULU_NATIVE_DSI) {
         vramcpy(LCDC_BANK_D,arload_bin,arload_bin_size);
         vramcpy(LCDC_BANK_D+0xc000,arengine_bin,arengine_bin_size);
         vramcpy(LCDC_BANK_D+0xc000+AR_OFFSET/2,&ar_selected,sizeof ar_selected);

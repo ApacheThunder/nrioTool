@@ -142,14 +142,15 @@ int FileBrowser() {
 		string filename = browseForFile(extensionList, selected, &dsOnce);
 #ifdef XULU_MENU
         ar_selected.count=0;
+        ar_native=0;
 #endif
 		if (dsiMode) {
 			XULU_STEP("Loading...");
 			swiWaitForVBlank();
 			const XuluNdsKind kind = xuluNdsKind(filename.c_str());
 #ifdef XULU_MENU
-            if (kind==XULU_NDS_RETAIL || (kind==XULU_NDS_TWL_ENHANCED &&
-                    (dsOnce || browser::forceDS(filename.c_str())))) {
+            if (kind==XULU_NDS_RETAIL || kind==XULU_NDS_TWL_ENHANCED) {
+                ar_native=kind==XULU_NDS_TWL_ENHANCED && !dsOnce && !browser::forceDS(filename.c_str());
                 if (!chooseCodes(filename.c_str())) continue;
             }
 #endif

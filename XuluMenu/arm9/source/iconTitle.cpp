@@ -557,7 +557,13 @@ const char *browserLaunchMode(const char *name) {
 #endif
         if (only) continue;
 #ifdef XULU_MENU
-        if (k==KEY_Y) { cheatPicker(name); continue; }
+        if (k==KEY_Y) {
+            if (enhanced && !candidate) return "AR needs DS or DSi 4 Mbit";
+            ar_native=enhanced;
+            cheatPicker(name);
+            ar_native=0;
+            continue;
+        }
 #endif
         if (k==KEY_START) {ds=false;verbose=false;continue;}
         if (k==KEY_A) return updateGame(path,ds,verbose);

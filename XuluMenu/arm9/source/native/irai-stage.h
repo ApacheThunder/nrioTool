@@ -1,5 +1,9 @@
 #pragma once
 #include "irai-preview.h"
+#ifdef XULU_MENU
+#include "../../../common/ar.h"
+#include "twl-reserve.inc"
+#endif
 #include "bw-profile.h"
 #include "sdk5-layout.h"
 #include <string.h>
@@ -46,9 +50,21 @@ static bool irai_stage(struct xulu_twl_staging *s, const struct xulu_twl_segment
     const struct sdk5_layout *layout=sdk5_layout_for(image,arm->length);
     if (!layout || !native_heap_space(image,&images[3])) return false;
     const unsigned READ=layout->read, heap=layout->heap;
+    uint32_t limit=0x02fd6000;
+#ifdef XULU_MENU
+    const bool codes=ar_native && ar_selected.count;
+    if (codes) {
+        if (ar_selected.count>AR_LINES || ar_selected.site!=0x178 ||
+            xulu_twl_word(image+0x174)!=0x0380fffc ||
+            xulu_twl_word(image+0x178)!=ar_selected.original ||
+            ar_selected.original<0x037f8000 || ar_selected.original>=0x03810000)
+            return false;
+        limit=AR_TWL_BASE+0x1000;
+    }
+#endif
     // The fetched worker, scratch buffer and flag cannot overlap a staged image.
     for (unsigned i=0;i<4;i++)
-        if (images[i].target<0x02fd6000 && images[i].target+images[i].length>0x02fd3d00) return false;
+        if (images[i].target<limit && images[i].target+images[i].length>0x02fd3d00) return false;
     uint8_t *w=image+WRAM_SOURCE;
     uint8_t *dst=w+READ;
     const unsigned start=BANK_CHUNK+arm->offset%BANK_CHUNK;
@@ -94,7 +110,14 @@ static bool irai_stage(struct xulu_twl_staging *s, const struct xulu_twl_segment
 #endif
     memcpy(dst+STUB,preview_stub,sizeof(preview_stub));
     uint32_t *words=(uint32_t *)dst;
-    words[(STUB+IRAI_HEAP_RETURN)/4]=0x037f8000+heap+4;
+#ifdef XULU_MENU
+    if (codes) {
+        _Static_assert(sizeof(twl_reserve)==IRAI_FIX, "Preserve the save worker adapter");
+        memcpy(dst+STUB,twl_reserve,sizeof(twl_reserve));
+        words[(STUB+0x34)/4]=0x037f8000+heap+4;
+    } else
+#endif
+        words[(STUB+IRAI_HEAP_RETURN)/4]=0x037f8000+heap+4;
     words[(STUB+IRAI_READ_RETURN)/4]=0x037f8000+READ+0x8f;
 #ifdef XULU_IRAI_WRITE
     words[0x248/4]=0xe59f8070;

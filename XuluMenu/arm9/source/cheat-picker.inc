@@ -5,10 +5,10 @@ static void cheatPicker(const char *name) {
     unsigned index=0;
     for (;;) {
         if (problem) {
-            drawMenu("Action Replay   /   DS mode","A / B   Back",nullptr);
+            drawMenu(ar_native?"Action Replay   /   DSi":"Action Replay   /   DS mode","A / B   Back",nullptr);
             option(1,problem,nullptr,true);
-            option(3,"Use a .cht beside the game",nullptr,false);
-            option(4,"or DSYSTEM/usrcheat.dat",nullptr,false);
+            option(3,ar_native?"Use a .dsi.cht file":"Use a .cht beside the game",nullptr,false);
+            option(4,ar_native?"Only use DSi mode codes.":"or DSYSTEM/usrcheat.dat",nullptr,false);
             option(6,"Back up saves before use.",nullptr,false);
             while (!(input()&(KEY_A|KEY_B))) {}
             break;
@@ -26,7 +26,7 @@ static void cheatPicker(const char *name) {
                       it.enabled?gold:ice,ui::Right);
         }
         const auto &it=c->item[index];
-        ui::label(view->lower,9,116,238,it.group[0]?it.group:"DS mode only   /   Experimental",ice);
+        ui::label(view->lower,9,116,238,ar_native?"DSi codes   /   Experimental":it.group[0]?it.group:"DS mode only   /   Experimental",ice);
         ui::label(view->lower,9,134,238,!it.supported?"Unsupported code or size":it.note[0]?it.note:"Back up saves before use.",gold);
         ui::label(view->lower,9,153,238,"Left/Right page   Select all off",ice);
         int k=input();

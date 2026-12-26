@@ -10,6 +10,7 @@
 #include "native/compact-stdio.h"
 
 struct ar_list ar_selected;
+uint32_t ar_native;
 struct identity { uint32_t id,crc; };
 struct choices {
     uint32_t magic;
@@ -271,7 +272,7 @@ static uint32_t digest(const struct ar_catalog *cat) {
     return sum;
 }
 static void cfg_path(char *path,struct identity id) {
-    snprintf(path,64,"fat:/DSYSTEM/AR%08lX.CFG",(unsigned long)id.crc);
+    snprintf(path,64,"fat:/DSYSTEM/%s%08lX.CFG",ar_native?"AT":"AR",(unsigned long)id.crc);
 }
 static bool saved(struct identity id,struct choices *sel) {
     char path[64];
@@ -291,16 +292,17 @@ const char *ar_catalog_open(const char *rom,struct ar_catalog *c) {
     struct identity id;
     if (!game_id(rom,&id)) return "Cannot read game header";
     char path[512];
-    if (strlen(rom)+5>=sizeof path) return "Path too long";
+    if (strlen(rom)+(ar_native?9:5)>=sizeof path) return "Path too long";
     strcpy(path,rom);
     char *ext=strrchr(path,'.');
     if (!ext) return "Invalid game path";
-    strcpy(ext,".cht");
+    strcpy(ext,ar_native?".dsi.cht":".cht");
     FILE *f=fopen(path,"rb");
     const char *error;
     if (f) error=text_codes(f,c)?NULL:"Check .cht syntax or size";
     else {
         if (errno!=ENOENT) return "Cannot read .cht file";
+        if (ar_native) return "No .dsi.cht file found";
         f=fopen("fat:/DSYSTEM/usrcheat.dat","rb");
         if (!f) return errno==ENOENT?"No cheat files found":"Cannot read usrcheat.dat";
         error=database(f,id,c);
