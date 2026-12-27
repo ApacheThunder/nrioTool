@@ -12,7 +12,7 @@ XuluMenu installer, snapshot tool and firmware actions remain separate.
   this cart's SAVETYPE.SDB. Both 256 KiB regions passed the menu's page
   metadata and ECC checks. No setup is needed.
 - **Registered. One bank erased.** The missing half may be live in SRAM.
-  Preserve the cart and take a [read-only snapshot](../GUIDE.md#read-only-save-snapshots).
+  Preserve the cart and take a [read-only snapshot](../README.md#read-only-save-snapshots).
 - **Bank records conflict** or **Registered pair needs review.** Keep
   the database and existing backups. Never delete a registration to make
   the tool try another pair.
