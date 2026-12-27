@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Check a matched pair of release builds and create a fresh SD archive."""
+import argparse
+import hashlib
+from pathlib import Path
+import struct
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
+import zlib
+
+ROOT = Path(__file__).resolve().parents[1]
+DISK = "cc2e50b2d88c00cb86310b288a1c3cca95215d9a631c9fcda33a2e40c1560b30"
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def nitro_files(rom):
+    fnt, length, fat, size = struct.unpack_from("<4I", rom, 64)
+    offset, index = struct.unpack_from("<IH", rom, fnt)
+    pos = fnt + offset
+    result = {}
+    while pos < fnt + length:
+        n = rom[pos]
+        pos += 1
+        if not n:
+            return result
+        if n & 128:
+            pos += (n & 127) + 2
+            continue
+        name = rom[pos:pos+n].decode("ascii")
+        pos += n
+        if name in result or (index+1)*8 > size:
+            raise ValueError("invalid NitroFS index")
+        start, end = struct.unpack_from("<II", rom, fat + index*8)
+        if not 0 < start < end <= len(rom):
+            raise ValueError("invalid NitroFS file range")
+        result[name] = rom[start:end]
+        index += 1
+    raise ValueError("unterminated NitroFS directory")
+
+
+def package(menu, output):
+    vendor = ROOT / "XuluMenu"
+    shared = ["arm9/source/cheats.c", "cheats/runtime.c", "arm9/source/native/sdk5-layout.h",
+              "xmenu.dat", "xulumenu.dsi"]
+    for pattern in ("dual/*", "arm9/source/native/b7*", "arm9/nrio-driver/**/*"):
+        shared += [p.relative_to(vendor) for p in vendor.glob(pattern) if p.is_file()
+                   and p.suffix in {".c", ".h", ".s", ".ld", ".inc"}]
+    for path in shared:
+        if (menu / path).read_bytes() != (vendor / path).read_bytes():
+            raise ValueError(f"XuluMenu mismatch in {path}")
+    app = (ROOT / "nrioTool.nds").read_bytes()
+    files = nitro_files(app)
+    for name in ("xmenu.dat", "xulumenu.dsi"):
+        if files[name] != (menu / name).read_bytes():
+            raise ValueError(f"rebuild nrioTool with current {name}")
+    disk = files["XuluDisk-063.nds"]
+    if digest(disk) != DISK:
+        raise ValueError("expected the reviewed XuluDisk 0.6.3 build")
+    gm9 = (ROOT / "nrioFiles/GM9Nrio.nds").read_bytes()
+    packed = files["GM9Nrio.z"]
+    header = struct.pack("<8sII", b"NRIOGM01", len(gm9), zlib.crc32(gm9))
+    if packed[:16] != header or zlib.decompress(packed[16:]) != gm9:
+        raise ValueError("GM9Nrio mismatch")
+    entries = {"SD/nrioTool.nds":app, "SD/xulumenu.dsi":files["xulumenu.dsi"],
+               "SD/nrioFiles/XuluDisk.nds":disk, "SD/nrioFiles/GM9Nrio.nds":gm9}
+    docs = {"LICENSE-XuluMenu.txt":menu/"LICENSE", "LICENSE-nrioTool.txt":ROOT/"LICENSE",
+            "USB-MOUNT-LICENSES.txt":ROOT/"USB-MOUNT-LICENSES.txt",
+            "save-banks.md":ROOT/"docs/save-banks.md"}
+    for name in ("dual-map.md", "cheats.md", "banked-ecc.md", "browser-plus.md", "bridge.md"):
+        docs[name] = menu / "docs" / name
+    for name, path in docs.items():
+        entries["SD/nrioFiles/docs/"+name] = path.read_bytes()
+    entries["SHA256SUMS"] = "".join(f"{digest(data)}  {name}\n"
+                                     for name, data in sorted(entries.items())).encode()
+    with ZipFile(output, "x") as archive:
+        for name, data in sorted(entries.items()):
+            archive.writestr(ZipInfo(name), data, compress_type=ZIP_DEFLATED)
+    with ZipFile(output) as archive:
+        if any(archive.read(k) != v for k,v in entries.items()):
+            raise ValueError("archive readback failed")
+    print(f"Verified {len(shared)} shared files, NitroFS and {len(entries)} archive members")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("menu", type=Path, help="built standalone XuluMenu checkout")
+    parser.add_argument("output", type=Path, help="new archive path")
+    args = parser.parse_args()
+    package(args.menu, args.output)

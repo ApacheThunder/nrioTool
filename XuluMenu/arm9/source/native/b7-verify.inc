@@ -85,7 +85,8 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
             size_t n = fread(cache, 1, size, in);
             bool exact = n == size && fgetc(in) == EOF && !ferror(in);
             if (fclose(in)) exact = false;
-            if (n < 4 || cache->key.magic != B7_MAGIC) can_store = false;
+            if (n < sizeof(struct b7_key) || cache->key.magic != B7_MAGIC ||
+                cache->key.header != key.header) can_store = false;
             miss = exact ? b7_miss(cache, &key) : "cache size";
             // nrioTool has no overlay when it verifies a fresh copy.
             // Unobserved chunks are marked for recheck by the producer.

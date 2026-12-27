@@ -9,9 +9,17 @@
 #define FIFO IO32(0x04100010)
 struct trace {uint32_t lower, upper, active, switches, reads[2], exception, addr;};
 #define T ((volatile struct trace *)0x02004940)
-static void stop(unsigned error) {
+// There is no error return in the SDK command hook. Do not return stale
+// data, reset the console or touch save storage on a permanent fault.
+__attribute__((noinline,noreturn)) static void stop(unsigned error) {
     T->exception=error;
-    for (;;) {}
+    IME=0;
+    // Use the main 2D backdrop. Red: busy timeout, amber: lost response,
+    // magenta: address outside the ROM window. Leave ARM7 alone.
+    IO32(0x04000000)=1u<<16;
+    IO16(0x0400006c)=0;
+    IO16(0x05000000)=error==1?31:error==2?0x21f:0x7c1f;
+    for (;;) __asm__ volatile("mcr p15,0,%0,c7,c0,4" :: "r"(0) : "memory");
 }
 static void idle(void) {
     unsigned n=1<<21;
@@ -21,18 +29,27 @@ static void command(unsigned op,unsigned addr) {
     CMD=(op&255)|((addr>>16)&0xff00)|(addr&0xff0000)|((addr&0xff00)<<16);
     PARAM=addr&255;
 }
-static void select_word(unsigned arg) {
+static int select_word(unsigned arg) {
     command(0xc1,arg);
     CTRL=0xaf000000;
     unsigned n=1<<21;
-    while (!(CTRL&(1<<23))) if (!(CTRL>>31)||!--n) stop(2);
+    // Inspect busy and data-ready from one sample. A second read here
+    // can straddle completion and discard a valid response.
+    for (;;) {
+        unsigned state=CTRL;
+        if(state&(1<<23))break;
+        if(!(state>>31))return 0;
+        if(!--n)stop(1);
+    }
     (void)FIFO;
     idle();
+    return 1;
 }
 void issue(unsigned op,unsigned addr) {
     idle();
     unsigned ime=IME;
     IME=0;
+    idle();
     unsigned aux=AUX;
     if (op==0xb7) {
         T->addr=addr;
@@ -47,10 +64,14 @@ void issue(unsigned op,unsigned addr) {
                 if (dma[i]) *ctl=0;
             }
             AUX=0x8000;
-            select_word(0x07000000);
-            select_word(0x08000000|(bank?T->upper:T->lower));
-            select_word(0x09000000);
-            select_word(0x0fb40000);
+            // Only retry an idle controller with no response. Repeat the
+            // complete selector transaction while card DMA is suspended.
+            for(unsigned attempt=0;;attempt++) {
+                if(select_word(0x07000000) &&
+                   select_word(0x08000000|(bank?T->upper:T->lower)) &&
+                   select_word(0x09000000) && select_word(0x0fb40000))break;
+                if(attempt)stop(2);
+            }
             T->active=bank;
             ++T->switches;
             for (unsigned i=0;i<4;i++)

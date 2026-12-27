@@ -33,3 +33,10 @@ if len(sys.argv)>1:
     assert sum(e[-1]=='split' for e in same)==1
     assert (138,'watch',0x01fe8000) in cache((root/'296CE447.B74').read_bytes(),128,8192)[1]
     print('PASS two distinct hardware reports, four corrections and one separate split')
+
+tags=struct.pack('<32768I',*([0]*32767+[1]))
+key=struct.pack('<11I',0x34433742,0,512<<20,2,0,32768,0,0,0,0,0)
+data=key+struct.pack('<I',fingerprint(key)^fingerprint(tags))+tags
+assert cache(data,128,8192)[1]==[(32767,'unverified',None)]
+invalid(cache,data[:-4],128,8192)
+print('PASS final high chunk and truncated large cache')

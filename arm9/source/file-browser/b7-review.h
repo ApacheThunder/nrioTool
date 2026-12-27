@@ -126,7 +126,7 @@ struct Review {
     }
     State classify(Entry &e,const b7_cache *c) const {
         const auto &k=c->key;
-        if (k.magic!=B7_MAGIC || !k.bytes || k.bytes>0x10000000 || !k.cluster ||
+        if (k.magic!=B7_MAGIC || !k.bytes || k.bytes>B7_MAX_BYTES || !k.cluster ||
             k.chunks!=(k.bytes+16383)/16384 || sizeof(*c)+k.chunks*4!=e.bytes ||
             k.fix_count>128 || c->checksum!=b7_checksum(c,k.chunks)) return Unknown;
         char leaf[16];
@@ -153,7 +153,7 @@ struct Review {
             if (poll && !poll()) return false;
             auto &e=entries[i];
             if (strcasecmp(e.path+strlen(e.path)-4,".B74")) { e.state=repair(e); continue; }
-            if (e.bytes<sizeof(b7_cache)+4 || e.bytes>sizeof(b7_cache)+65536) continue;
+            if (e.bytes<sizeof(b7_cache)+4 || e.bytes>sizeof(b7_cache)+B7_MAX_TAGS*sizeof(uint32_t)) continue;
             auto *c=(b7_cache *)malloc(e.bytes);
             if (!c) return false;
             FILE *f=fopen(e.path,"rb");

@@ -1,5 +1,7 @@
 // Optional hint for XuluMenu. Never changes whether a copy is accepted.
 #include "copy-index.h"
+#include <fcntl.h>
+#include <unistd.h>
 #include "../cart/launch-check.h"
 #include "../cart/cart-dldi.h"
 
@@ -36,25 +38,33 @@ static void index_reset(struct copy_index *index)
 static void index_begin(struct copy_index *index,const char *temp,uint64_t bytes)
 {
     index_reset(index);
-    if (!bytes || bytes>0x10000000 || bytes%16384) return;
+    if (bytes<512 || bytes>B7_MAX_BYTES) return;
     struct stat st;
     index->disk=nrioTool_mounted_cart_sectors();
     if (!index->disk || stat(temp,&st) || !st.st_ino || (uint64_t)st.st_size!=bytes) return;
-    index->capacity=bytes/16384;
+    // The launcher's chain fingerprint includes the whole final cluster.
+    // Up to four 16 KiB chunks fit in a DS FAT cluster.
+    unsigned needed=(bytes+B7_CHUNK_BYTES-1)/B7_CHUNK_BYTES;
+    index->capacity=(needed+3)&~3u;
     index->lba=malloc(index->capacity*4);
     struct nrio_launch_chain chain;
     if (!index->lba || nrio_walk_launch_chain(index_read,NULL,index_visit,index,st.st_ino,
-            bytes,&chain)!=NRIO_LAUNCH_CHAIN_OK || index->count!=index->capacity) return;
-    index->cache=calloc(1,sizeof(struct b7_cache)+4*index->count);
+            bytes,&chain)!=NRIO_LAUNCH_CHAIN_OK || index->count<needed) return;
+    index->cache=calloc(1,sizeof(struct b7_cache)+4*needed);
     if (!index->cache) return;
     index->cache->key=(struct b7_key){.magic=B7_MAGIC,.bytes=bytes,.cluster=st.st_ino,
-        .chunks=index->count,.rom_map=b7_hash(index->lba,index->count*4),
+        .chunks=needed,.rom_map=b7_hash(index->lba,index->count*4),
         .fix_map=b7_hash(NULL,0)};
+    index->count=needed;
+    // Never skip the unobserved tail or treat cluster slack as game bytes.
+    if(bytes%B7_CHUNK_BYTES) index->cache->tag[needed-1]=1;
 }
 
 static void index_watch(struct copy_index *index,unsigned first,unsigned n)
 {
-    if (!index->cache) return;
+    nrio_observer.count=0;
+    if (!index->cache || first>index->count || n>index->count-first ||
+        n>sizeof(nrio_observer.block)/sizeof(nrio_observer.block[0])) return;
     for (unsigned i=0;i<n;i++) nrio_observer.block[i]=(struct copy_window){.lba=index->lba[first+i]};
     nrio_observer.count=n;
 }
@@ -73,18 +83,14 @@ static void index_finish(struct copy_index *index,const char *dest)
     c->key.modified=st.st_mtime;
     c->checksum=b7_checksum(c,index->count);
     char name[64];
-    snprintf(name,sizeof(name),"sd:/_xulub7/%08lX.B74",(unsigned long)c->key.header);
-    if (mkdir("sd:/_xulub7",0777) && errno!=EEXIST) return;
-    // Never truncate an unrelated file or a cache from another title.
-    FILE *old=fopen(name,"rb");
-    if (old) {
-        struct b7_key k;
-        bool known=fread(&k,1,sizeof(k),old)==sizeof(k) && k.magic==B7_MAGIC && k.header==c->key.header;
-        if (fclose(old) || !known) return;
-    } else if (errno!=ENOENT) return;
-    FILE *f=fopen(name,"wb");
-    if (!f) return;
-    size_t len=sizeof(*c)+4*index->count;
-    bool ok=fwrite(c,1,len,f)==len;
-    if (fclose(f)==0 && ok) nrio_indexed_chunks+=clean;
+    snprintf(name,sizeof(name),"cart:/DSYSTEM/%08lX.B74",(unsigned long)c->key.header);
+    // Allow only a fresh hint. Never replace another file, a watched
+    // cache or an existing repair record. A failed hint cannot fail a copy.
+    int fd=open(name,O_CREAT|O_EXCL|O_WRONLY,0666);
+    if(fd<0)return;
+    size_t len=sizeof(*c)+sizeof(uint32_t)*index->count;
+    bool ok=write(fd,c,len)==(ssize_t)len && !fsync(fd);
+    if(close(fd))ok=false;
+    if(ok)nrio_indexed_chunks+=clean;
+    else unlink(name);
 }

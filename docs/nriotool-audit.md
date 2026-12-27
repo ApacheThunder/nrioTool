@@ -64,3 +64,18 @@ backups elsewhere before starting. No firmware installation is needed.
 - The browser and update builder show the actual retained backup filename
   after a failed replacement or cleanup. The transfer summary omits internal
   B7 cache statistics. Copy verification and cache creation still run.
+
+## Copy verification and paired builds
+
+After verifying an eligible copy to the cart, nrioTool can create a new
+`cart:/DSYSTEM/<header hash>.B74` hint for up to 32,768 chunks. It skips
+existing files. Partial, unobserved, mismatched and suspect reads require
+another check. XuluMenu resolves the map again and checks the metadata,
+chain, checksum and tags before reusing verification work. Missing hints
+cost time on first launch. They do not invalidate a successful file copy.
+
+Run `python3 tools/package-xulu.py ../XuluMenu new.zip` after building both
+projects. The script checks the shared menu driver, runtime and cache sources,
+compares both embedded launchers to the standalone build, checks XuluDisk
+0.6.3 and GM9Nrio, and reads back the new archive. It leaves existing output
+files alone. The diagnostic driver in nrioTool has separate instrumentation.

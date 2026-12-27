@@ -14,6 +14,8 @@
 #include "cart/cart-dldi.h"
 #include "dump-cart/cart-rom.h"
 #include "cart/launch-check.h"
+#include "b7-cache.h"
+#include "../../../XuluMenu/dual/profiles.h"
 #include "file-browser.h"
 #include "file-transfer.h"
 #include "transfer-eta.h"
@@ -275,7 +277,7 @@ static void check_rom_file(const char *path, const struct volume *volume)
     const uint32_t chunks = (bytes - 1) / NRIO_LAUNCH_CHUNK + 1;
     struct nrio_cart_rom_plan plan;
     if (swiCRC16(0xffff, chunk, 0x15e) != (chunk[0x15e] | (uint16_t)chunk[0x15f] << 8) ||
-        !nrio_plan_cart_rom(chunk, &plan)) {
+        !nrio_plan_file_rom(chunk, &plan)) {
         fclose(f);
         message("DS ROM header is not valid\nor is not supported here.");
         return;
@@ -285,13 +287,21 @@ static void check_rom_file(const char *path, const struct volume *volume)
         message("File is shorter than ROM\nheader's used size.");
         return;
     }
-    if (chunks > NRIO_LAUNCH_MAX) {
+    const bool dual=chunks>NRIO_LAUNCH_MAX;
+    uint32_t game;
+    memcpy(&game,chunk+12,4);
+    if (bytes>B7_MAX_BYTES || (dual && bytes>plan.capacity)) {
         fclose(f);
-        message("ROM exceeds the stock\n16,384-entry table.");
+        message("File exceeds ROM capacity.");
+        return;
+    }
+    if (dual && (chunk[18]!=2 || chunk[30] || !dual_lookup(game))) {
+        fclose(f);
+        message("No dual map for this ROM.");
         return;
     }
     char scan[64];
-    snprintf(scan,sizeof scan,"%lu of %u ROM map slots",(unsigned long)chunks,NRIO_LAUNCH_MAX);
+    snprintf(scan,sizeof scan,"%lu chunks, %s",(unsigned long)chunks,dual?"dual map candidate":"single map");
     BrowserDialog("Check ROM launch",scan,"A   Scan file       B   Back",-1,-1);
     if (!(input() & KEY_A)) { fclose(f); return; }
     uint32_t done = 0;
@@ -335,8 +345,8 @@ static void check_rom_file(const char *path, const struct volume *volume)
             chain_state = runs;
         }
     }
-    snprintf(report, sizeof(report), "ROM file read OK (%lu chunks).\n%s\n\nPhysical map not checked.\nNothing launched or written.",
-             (unsigned long)chunks, chain_state);
+    snprintf(report, sizeof(report), "ROM file read OK (%lu chunks).\n%s\n\n%s\nNothing launched or written.",
+             (unsigned long)chunks, chain_state,dual?"XuluMenu must verify both maps.":"Physical map not checked.");
     message(report);
 }
 

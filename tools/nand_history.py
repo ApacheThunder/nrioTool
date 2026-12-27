@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 CHUNK = 16384
+MAX_CHUNKS = (512 << 20) // CHUNK
 MASK = 0xffffffff
 FACTOR = 2654435761
 SPLIT = (MASK * FACTOR) & MASK
@@ -64,12 +65,12 @@ def pair(text):
             end = re.fullmatch(r'SD ([0-9A-Fa-f]{8}) raw [0-9A-Fa-f]{8} checked ([0-9A-Fa-f]{8})',line)
             if ecc:
                 i, sector, status = map(int,ecc.groups())
-                if sector >= 32 or i >= 16384 or status not in range(1,5):
+                if sector >= 32 or i >= MAX_CHUNKS or status not in range(1,5):
                     raise ValueError("invalid ECC event")
                 pending.add((i,sector,('','data-corrected','ECC-bit','uncorrectable','no-vote')[status]))
             elif loc:
                 i = int(loc[1])
-                if i >= 16384 or i*CHUNK != int(loc[2],16):
+                if i >= MAX_CHUNKS or i*CHUNK != int(loc[2],16):
                     raise ValueError("invalid chunk offset")
                 if loc[3]=='1':
                     pending.add((i,-1,'split'))
@@ -92,7 +93,7 @@ def cache(data, pages, blocks):
         raise ValueError("short cache")
     key=struct.unpack_from('<12I',data)
     n=key[5]
-    if (key[0]!=0x34433742 or not 0<n<=16384 or len(data)!=48+4*n
+    if (key[0]!=0x34433742 or not 0<n<=MAX_CHUNKS or len(data)!=48+4*n
             or (key[2]+CHUNK-1)//CHUNK!=n or
             fingerprint(data[:44])^fingerprint(data[48:])!=key[11]):
         raise ValueError("cache format or checksum")

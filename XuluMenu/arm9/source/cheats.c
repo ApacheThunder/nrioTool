@@ -52,15 +52,21 @@ static bool profile(const char *path,struct ar_list *out) {
     static const uint32_t pattern[]={0xe59f1034,0xe59f0034,0xe5810000,0xe59f1030,0xe59fe030,0xe12fff11};
     // SDK5 has two 16-byte records, each with an explicit BSS address.
     static const uint32_t sdk5[]={0xe59f1070,0xe59f0070,0xe5810000,0xe59f106c,0xe4910004};
+    static const uint32_t shifted[]={0xe59f1078,0xe59f0078,0xe5810000,0xe59f1074,0xe4910004};
     for (unsigned i=15;i<127;++i) {
         if (arm[i]!=0x0380fffc) continue;
-        bool newer=i>=30 && !memcmp(arm+i-30,sdk5,sizeof sdk5);
+        // Extended native startup inserts a halfword pointer before the IRQ pair.
+        bool extended=ar_native && h[15]==0x2af18 && i==104 &&
+            arm[i-2]==base+0x600 && arm[i-1]==0x02fffdf6 && arm[i+1]==0x037fbdb0 &&
+            !memcmp(arm+i-32,shifted,sizeof shifted);
+        bool newer=extended || (i>=30 && !memcmp(arm+i-30,sdk5,sizeof sdk5));
         if (!newer && memcmp(arm+i-15,pattern,sizeof pattern)) continue;
         unsigned stride=newer?4:3;
-        uint32_t desc=arm[i-1],handler=arm[i+1];
+        uint32_t desc=arm[i-(extended?2:1)],handler=arm[i+1];
         if (desc<base || desc>base+h[15]-12 || (desc|handler)&3 ||
             fseek(f,h[12]+desc-base,SEEK_SET) || fread(table,4,3,f)!=3) break;
         uint32_t first=table[0],end=table[1],source=table[2];
+        if (extended && (end!=base+h[15] || first!=end-32 || source!=base+0x670)) break;
         if (first<base || end>base+h[15] || end<=first || end-first>sizeof table ||
             (end-first)%(4*stride) || source<base || source>first ||
             fseek(f,h[12]+first-base,SEEK_SET) || fread(table,1,end-first,f)!=end-first) break;

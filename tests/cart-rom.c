@@ -22,6 +22,13 @@ int main(int argc, char **argv)
     assert(nrio_plan_cart_rom(header, &plan));
     assert(!plan.uses_declared_size && plan.bytes == 0x800000 && plan.capacity == 0x800000);
 
+    header[0x14]=12;
+    header[0x12]=2;
+    assert(nrio_plan_file_rom(header,&plan) && plan.capacity==0x20000000);
+    assert(!nrio_plan_cart_rom(header,&plan));
+    header[0x12]=3;
+    assert(!nrio_plan_file_rom(header,&plan));
+    header[0x12]=0;
     header[0x14] = 0;
     put32(header + 0x80, 0x10840);
     assert(nrio_plan_cart_rom(header, &plan));

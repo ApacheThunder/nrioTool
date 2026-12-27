@@ -10,7 +10,12 @@ static uint32_t word(const uint8_t *p)
 bool nrio_plan_cart_rom(const uint8_t header[512], struct nrio_cart_rom_plan *plan)
 {
     /* This reader is for NTR ROMs. It does not switch to a second TWL session. */
-    if (header[0x12] || header[0x14] > 12) return false;
+    return !header[0x12] && nrio_plan_file_rom(header,plan);
+}
+
+bool nrio_plan_file_rom(const uint8_t header[512], struct nrio_cart_rom_plan *plan)
+{
+    if ((header[0x12]!=0 && header[0x12]!=2) || header[0x14]>12) return false;
     const uint32_t capacity = UINT32_C(0x20000) << header[0x14];
     uint32_t required = 0x8000;
     for (unsigned off = 0x20; off <= 0x30; off += 0x10) {

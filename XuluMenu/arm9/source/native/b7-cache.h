@@ -4,7 +4,8 @@
 #include <stdbool.h>
 #include <string.h>
 
-enum { B7_MAGIC = 0x34433742 };
+enum { B7_MAGIC = 0x34433742, B7_CHUNK_BYTES = 0x4000,
+       B7_MAX_BYTES = 0x20000000, B7_MAX_TAGS = B7_MAX_BYTES / B7_CHUNK_BYTES };
 struct b7_key {
     uint32_t magic, header, bytes, cluster, modified, chunks, rom_map;
     uint32_t fix_count, fix_map, fix_modified, overlay;
@@ -19,7 +20,7 @@ struct b7_cache {
 
 static inline uint32_t b7_hash(const void *data, size_t n)
 {
-    const uint8_t *p = data;
+    const uint8_t *p = (const uint8_t *)data;
     uint32_t hash = 2166136261u;
     while (n--) hash = (hash ^ *p++) * 16777619u;
     return hash;

@@ -136,7 +136,7 @@ enum nrio_file_result nrio_file_transfer(const char *source, const char *dest,
             out = open(temp,verify == 2 ? O_RDONLY : O_RDWR);
             if (out < 0 || (in >= 0 && !seek_copy(in,0))) goto done;
 #ifdef ARM9
-            if (resume && ext && !strcasecmp(ext,".nds")) index_begin(&index,temp,total);
+            if (resume && ext && (!strcasecmp(ext,".nds") || !strcasecmp(ext,".dsi") || !strcasecmp(ext,".srl"))) index_begin(&index,temp,total);
 #endif
         }
         uint64_t pos = 0;
@@ -166,8 +166,10 @@ enum nrio_file_result nrio_file_transfer(const char *source, const char *dest,
 #endif
                 if (!chunk_io(out,buf+CHUNK,n,pos,false)) goto done;
 #ifdef ARM9
+                // Retry reads are unobserved. Never trust a mismatched first read.
+                bool verified_chunk=!memcmp(buf,buf+CHUNK,n);
                 for (unsigned j=0;j<nrio_observer.count;j++)
-                    index.cache->tag[pos/16384+j]=copy_tag(&nrio_observer.block[j]);
+                    index.cache->tag[pos/16384+j]=verified_chunk ? copy_tag(&nrio_observer.block[j]) : 1;
                 nrio_observer.count=0;
 #endif
                 if (!memcmp(buf,buf+CHUNK,n)) {

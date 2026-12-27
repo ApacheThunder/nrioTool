@@ -13,6 +13,7 @@ struct nrio_cart_rom_plan {
     bool uses_declared_size;
 };
 
+bool nrio_plan_file_rom(const uint8_t header[512], struct nrio_cart_rom_plan *plan);
 bool nrio_plan_cart_rom(const uint8_t header[512], struct nrio_cart_rom_plan *plan);
 struct nrio_rom_spare_compare {
     unsigned matches;

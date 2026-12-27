@@ -100,6 +100,30 @@ int main(int argc,char **argv) {
     assert(next.scan(nullptr) && next.park(gone) && contents("cart:/DSYSTEM/ABCDEF01.B7K")==prior);
     for (auto name:{rom,fix,fx2,orphan,unpaired,save}) assert(contents(name)==data);
     puts("PASS paired repairs, orphan preview, active and stale caches, abort, changed files, conflicts and archive");
+    const string big="cart:/Games/Large.nds";
+    put(big,string(512,'z'));
+    assert(!truncate(big.c_str(),B7_MAX_BYTES) && !stat(big.c_str(),&st));
+    auto *large=(b7_cache*)calloc(1,sizeof(b7_cache)+4*B7_MAX_TAGS);
+    assert(large);
+    large->key.magic=B7_MAGIC;
+    large->key.bytes=B7_MAX_BYTES;
+    large->key.chunks=B7_MAX_TAGS;
+    large->key.cluster=st.st_ino;
+    large->key.header=b7_hash(string(512,'z').data(),512);
+    large->checksum=b7_checksum(large,B7_MAX_TAGS);
+    snprintf(leaf,sizeof leaf,"%08X.B74",large->key.header);
+    string path=string("cart:/DSYSTEM/")+leaf;
+    string blob((const char*)large,sizeof(b7_cache)+4*B7_MAX_TAGS);
+    free(large);
+    put(path,blob);
+    Review bigReview;
+    assert(bigReview.scan(nullptr));
+    assert(!find(bigReview,path,Current).eligible());
+    for(const auto &bad:{blob+"!",blob.substr(0,blob.size()-4)}){
+        put(path,bad);Review invalid;assert(invalid.scan(nullptr));
+        assert(!find(invalid,path,Unknown).eligible());
+    }
+    puts("PASS full dual-map cache and oversized/truncated records");
     for(int i=1;i<argc;i++){
         string source=argv[i], name="sd:/_xulub7/"+source.substr(source.rfind('/')+1);
         put(name,contents(source));

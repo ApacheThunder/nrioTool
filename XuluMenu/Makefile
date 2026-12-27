@@ -95,6 +95,6 @@ clean:
 
 include cheats/build.mk
 data/dual.bin: dual/engine.s dual/runtime.c dual/link.ld | data
-	$(DEVKITARM)/bin/arm-none-eabi-gcc -mcpu=arm946e-s -marm -O2 -ffreestanding -nostdlib -Wl,-T,dual/link.ld dual/engine.s dual/runtime.c -o data/dual.elf
+	$(DEVKITARM)/bin/arm-none-eabi-gcc -mcpu=arm946e-s -marm -Os -ffreestanding -nostdlib -Wl,-T,dual/link.ld dual/engine.s dual/runtime.c -o data/dual.elf
 	$(DEVKITARM)/bin/arm-none-eabi-nm data/dual.elf | grep '^023fa06c .* target$$'
 	$(DEVKITARM)/bin/arm-none-eabi-objcopy -O binary data/dual.elf $@

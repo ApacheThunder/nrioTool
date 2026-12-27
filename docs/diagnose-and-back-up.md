@@ -156,8 +156,10 @@ alone is no reason to reflash a working cart.
 ## Check a ROM file before launching elsewhere
 
 Select a `.nds` file in **File Browser**, then **X → Check ROM launch**.
-It checks the DS header, file length, the 16,384-entry limit of the stock
-ROM table, and readability in 16 KiB chunks. For a supported FAT16 or
+It checks DS and DSi-enhanced headers, file length and readability in
+16 KiB chunks. One table holds 16,384 entries (256 MiB). Selected revision-zero
+enhanced titles up to 512 MiB appear as dual-map candidates. XuluMenu must
+still verify the game layout, padding and both maps at launch. For a supported FAT16 or
 FAT32 N-Card volume it also checks the file's logical FAT chain and
 reports contiguous runs. The mounted DLDI interface does not expose
 physical NAND addresses. This is not a physical map preview, a
