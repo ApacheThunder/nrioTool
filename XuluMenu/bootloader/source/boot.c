@@ -55,6 +55,12 @@ Helpful information:
 #include "dsi-nds-peripherals.h"
 #include "../../common/twl-native-boot.h"
 #include "../../arm9/nrio-driver/card/nand_ecc.h"
+#ifndef XULU_NTR_SECURE
+#define XULU_NTR_SECURE 1
+#endif
+#if XULU_NTR_SECURE
+#include "decrypt.h"
+#endif
 
 void arm7clearRAM();
 
@@ -80,7 +86,6 @@ extern unsigned long argStart;
 extern unsigned long argSize;
 extern unsigned long dsiSD;
 extern unsigned long dsiMode;
-#include "../../dual/profiles.h"
 extern unsigned long retailSlot, retailSize, retailHeaderHash, homebrewB7Slot;
 
 #define FW_READ        0x03
@@ -118,7 +123,7 @@ void cardPolledTransfer(u32 flags, u32 *destination, u32 length, const u8 *comma
 void cardParamCommand (u8 command, u32 parameter, u32 flags, u32 *destination, u32 length) {
 //---------------------------------------------------------------------------------
 	u8 cmdData[8];
-
+	
 	cmdData[7] = (u8) command;
 	cmdData[6] = (u8) (parameter >> 24);
 	cmdData[5] = (u8) (parameter >> 16);
@@ -315,6 +320,9 @@ void loadBinary_ARM7 (u32 fileCluster)
 
 	// Load binaries into memory
 	fileRead(ARM9_DST, fileCluster, ARM9_SRC, ARM9_LEN);
+#if XULU_NTR_SECURE
+	xulu_decrypt_secure_area((u8*)ARM9_DST, ARM9_LEN, (const u8*)ndsHeader);
+#endif
 	fileRead(ARM7_DST, fileCluster, ARM7_SRC, ARM7_LEN);
 
 	// first copy the header to its proper location, excluding
@@ -551,6 +559,9 @@ static unsigned load_ds_homebrew(bool enhanced)
             return 0x13;
         copyLoop((u32 *)img->target, (const u32 *)img->staging, img->length);
     }
+#if XULU_NTR_SECURE
+    xulu_decrypt_secure_area((u8 *)images[0].target, images[0].length, s->header);
+#endif
     if (enhanced) install_twl_header(s, images[0].entry);
     else install_ds_header((u32 *)s->header, images[0].entry);
     // Reserved space above both executables, below the ARM9 transition stub.
@@ -571,7 +582,7 @@ static unsigned load_native_retail(void)
     struct retail_segment images[2];
     ARM9_START_FLAG = 0x21;
     if (retailSlot < 0x300000 || retailSlot >= 0x400000 || (retailSlot & 0x1ffff)) return 0x11;
-    if (retailSize < 512 || retailSize > 0x20000000 || !load_retail_map(retailSlot)) return 0x11;
+    if (retailSize < 512 || retailSize > 0x10000000 || !load_retail_map(retailSlot)) return 0x11;
     const u8 open[8] = {0, 0, 0, 0, 0, 0xb4, 0x0f, 0xc1};
     if (!retail_card_transfer(open, 0xaf000000, &reply, 1)) return 0x11;
     ARM9_START_FLAG = 0x22;
@@ -588,50 +599,18 @@ static unsigned load_native_retail(void)
     for (unsigned i = 0; i < 2; ++i)
         if (!retail_read(images[i].source, (u8 *)images[i].destination, images[i].length))
             return 0x13;
+#if XULU_NTR_SECURE
+    xulu_decrypt_secure_area((u8 *)images[0].destination, images[0].length, (const u8 *)header);
+#endif
 
 #ifdef XULU_AR_LOADER
-    const bool dual=retailSize>0x10000000;
-    u32 codes=0;
-    if (dual) {
-        volatile u32 *site=(volatile u32 *)0x02004980;
-        const struct dual_profile *p=dual_lookup(header[3]);
-        u32 upper=*(volatile u32*)(AR_STAGE+0xf00);
-        if (!p || *site!=p->call || upper<0x300000 || upper>=0x400000 ||
-            (upper&0x1ffff) || upper==retailSlot) return 0x13;
-        copyLoop((u32*)DUAL_BOOT,(const u32*)AR_STAGE,0xf00);
-        clear_words(DUAL_BOOT+0xf00,DUAL_BOOT+0x1000);
-        *(volatile u32*)(DUAL_BOOT+0xf00)=p->hook;
-        *(volatile u32*)(DUAL_BOOT+0xf04)=retailSlot;
-        *(volatile u32*)(DUAL_BOOT+0xf08)=upper;
-        *(volatile u32*)(DUAL_BOOT+0x6c)=0x02004988+((*site&0xffffff)<<2);
-        *site=0xeb000000u|((DUAL_BOOT-0x02004988u)>>2);
-        codes=*(volatile u32*)(AR_STAGE+0xf04);
-    }
-    if (!dual || codes) {
-        const u32 stage=AR_STAGE+(dual?DUAL_AR_STAGE:0);
-        const struct ar_list *list=(const struct ar_list *)(stage+AR_OFFSET);
-        if (images[1].destination!=0x02380000 || list->site<4 || list->site>=512 ||
-            (list->site&3) || list->site+4>images[1].length) return 0x13;
-        u32 *literal=(u32 *)(images[1].destination+list->site);
-        if (literal[-1]!=0x0380fffc || *literal!=list->original) return 0x13;
-        if (!list->count || list->count>AR_LINES) return 0x13;
-        if (dual) {
-            // Reserve the top page before the SDK5 heap clear. Both
-            // possible arena ceilings must leave the IRQ engine intact.
-            u32 *arm=(u32*)images[1].destination;
-            if (codes!=list->count || list->site!=0x178 || images[1].length!=0x28f84 ||
-                arm[0x6164/4]!=0x159f004c || arm[0x6168/4]!=0x059f004c ||
-                arm[0x61b8/4]!=0x02ffc000 || arm[0x61bc/4]!=0x02fff000 ||
-                arm[0x622c/4]!=0x02ff9e04) return 0x13;
-            arm[0x61b8/4]=arm[0x61bc/4]=AR_BASE+0xc00000;
-        }
-        copyLoop((u32 *)AR_BASE,(const u32 *)stage,AR_OFFSET+sizeof(*list));
-        if (dual) {
-            struct ar_list *installed=(struct ar_list *)(AR_BASE+AR_OFFSET);
-            installed->site=dual_lookup(header[3])->hook;
-        }
-        *literal=AR_BASE;
-    }
+    const struct ar_list *list=(const struct ar_list *)(AR_STAGE+AR_OFFSET);
+    if (images[1].destination!=0x02380000 || list->site<4 || list->site>=512 ||
+        (list->site&3) || list->site+4>images[1].length) return 0x13;
+    u32 *literal=(u32 *)(images[1].destination+list->site);
+    if (literal[-1]!=0x0380fffc || *literal!=list->original) return 0x13;
+    copyLoop((u32 *)AR_BASE,(const u32 *)AR_STAGE,AR_OFFSET+sizeof(*list));
+    *literal=AR_BASE;
 #endif
     // In DS mode the libnds transfer region aliases the SDK's cached
     // cart header at 027ff000. Button state at +0x0c looks like a game
@@ -681,6 +660,9 @@ static unsigned load_native_twl(void)
         for (u32 byte = full_words; byte < image->length; ++byte)
             ((u8 *)image->target)[byte] = ((const u8 *)image->staging)[byte];
     }
+#if XULU_NTR_SECURE
+    xulu_decrypt_secure_area((u8 *)images[0].target, images[0].length, stage->header);
+#endif
 
     install_twl_header(stage, images[0].entry);
     clear_words(XULU_TWL_STAGE_BASE, XULU_TWL_STAGE_END);
@@ -704,33 +686,33 @@ void startBinary_ARM7 (void) {
     if (dsiMode == XULU_NATIVE_DS_FROM_DSI) {
         *(vu32 *)(DS_HEAD + 0x24) = *(const vu32 *)0x023FFFF4;
 	}
-
+	
 	bool isXmenu = false;
-
+	
 	switch (*((vu16*)0x02FFFF5E)) {
 		case 0xF63D: { isXmenu = true; }break;
 		case 0x0695: { isXmenu = true; }break;
 		case 0xE4C4: { isXmenu = true; }break;
 		case 0x918C: { isXmenu = true; }break;
 	}
-
+	
 	if (isXmenu) {
 		*((vu8*)0x02FFFF70) = 0x91; // Special flag in ram xmenu checks. If not == 0x91 it will throw "Need udisk 1.45" error
-
+		
 		/* // 64/512kbit? // set before booting xmenu as well?
 		cardParamCommand (0xC1, 0x0B6B0000, 0xAF000000, NULL, 0);
 		cardParamCommand (0xC1, 0x0C200000, 0xAF000000, NULL, 0);
-
+		
 		// Set save type to 2Mbit?
 		cardParamCommand (0xC1, 0x0B740000, CARD_ACTIVATE | CARD_nRESET | CARD_BLK_SIZE(7) | BIT(17), NULL, 0);
 		cardParamCommand (0xC1, 0x0C330000, CARD_ACTIVATE | CARD_nRESET | CARD_BLK_SIZE(7) | BIT(17), NULL, 0);
-
+		
 		// 4kbit?
 		cardParamCommand (0xC1, 0x0B600000, CARD_ACTIVATE | CARD_nRESET | CARD_BLK_SIZE(7) | BIT(17), NULL, 0);
 		cardParamCommand (0xC1, 0x0C000000, CARD_ACTIVATE | CARD_nRESET | CARD_BLK_SIZE(7) | BIT(17), NULL, 0);*/
-
+		
 	}
-
+	
     const bool ds_from_dsi = dsiMode == XULU_NATIVE_DS_FROM_DSI;
     if (ds_from_dsi) DS_START_FLAG = 1;
     else ARM9_START_FLAG = 1;
@@ -894,9 +876,10 @@ int main (void) {
             for (;;);
         }
     }
-
-
+	
+		
 	startBinary_ARM7();
 
 	return 0;
 }
+

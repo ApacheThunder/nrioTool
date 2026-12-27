@@ -13,7 +13,16 @@ endif
 # INCLUDES is a list of directories containing extra header files
 #---------------------------------------------------------------------------------
 TARGET		:=	load
+# NTR secure-area handling in the ARM7 loader. Build with NTR_SECURE=0 to omit it.
+NTR_SECURE	?=	1
+ifeq ($(filter 0 1,$(NTR_SECURE)),)
+$(error NTR_SECURE must be 0 or 1)
+endif
+ifeq ($(NTR_SECURE),0)
+BUILD		?=	build-nosecure
+else
 BUILD		?=	build
+endif
 SOURCES		:=	source source/patches 
 INCLUDES	:=	build
 SPECS		:=  specs
@@ -28,7 +37,7 @@ CFLAGS	:=	-g -Wall -ffunction-sections -Os -DNO_SDMMC\
 			-ffast-math \
 			$(ARCH)
 
-CFLAGS	+=	$(INCLUDE) $(EXTRA_CFLAGS) -DARM7
+CFLAGS	+=	$(INCLUDE) $(EXTRA_CFLAGS) -DARM7 -DXULU_NTR_SECURE=$(NTR_SECURE)
 
 ASFLAGS	:=	-g $(ARCH) $(EXTRA_CFLAGS) $(INCLUDE)
 LDFLAGS	=	-nostartfiles -T $(TOPDIR)/load.ld -Wl,-g,--gc-sections $(ARCH) -Wl,-Map,$(TARGET).map
@@ -50,6 +59,7 @@ ifneq ($(BUILD),$(notdir $(CURDIR)))
 #---------------------------------------------------------------------------------
  
 export TOPDIR	:=	$(CURDIR)
+export NTR_SECURE
 export LOADBIN	?=	$(CURDIR)/$(TARGET).bin
 export LOADELF	:=	$(CURDIR)/$(TARGET).elf
 export DEPSDIR	:=	$(CURDIR)/$(BUILD)
@@ -62,6 +72,9 @@ export AR		:=	$(PREFIX)ar
 export OBJCOPY	:=	$(PREFIX)objcopy
  
 CFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
+ifeq ($(NTR_SECURE),0)
+CFILES		:=	$(filter-out decrypt.c,$(CFILES))
+endif
 CPPFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
 SFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
  
@@ -84,12 +97,14 @@ export LD	:=	$(CC)
 #---------------------------------------------------------------------------------
 $(BUILD):
 	@[ -d $@ ] || mkdir -p $@
+	@printf '%s\n' "$(NTR_SECURE)" > $(CURDIR)/.ntr_secure.active.tmp
+	@if cmp -s $(CURDIR)/.ntr_secure.active.tmp $(CURDIR)/.ntr_secure.active; then rm -f $(CURDIR)/.ntr_secure.active.tmp; else mv $(CURDIR)/.ntr_secure.active.tmp $(CURDIR)/.ntr_secure.active; fi
 	@$(MAKE) -C $(BUILD) -f $(CURDIR)/Makefile 
  
 #---------------------------------------------------------------------------------
 clean:
 	@echo clean ...
-	@rm -fr $(BUILD) *.elf *.bin
+	@rm -fr $(BUILD) build build-nosecure *.elf *.bin
  
  
 #---------------------------------------------------------------------------------
@@ -110,6 +125,10 @@ $(LOADELF)	: $(OFILES)
 	@$(LD)  $(LDFLAGS) $(OFILES) $(LIBPATHS) $(LIBS) -o $@
 
 $(OFILES): $(TOPDIR)/Makefile
+$(OFILES): $(TOPDIR)/.ntr_secure.active
+
+$(TOPDIR)/.ntr_secure.active:
+	@printf '%s\n' "$(NTR_SECURE)" > $@
 
 arm9mpu_reset.o: mpu_reset.bin
 
