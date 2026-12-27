@@ -29,6 +29,7 @@
 #include "cheats.h"
 #include "save-library.h"
 #include "startup-review.h"
+#include "dsi-content.h"
 #include "native/rom-map.h"
 #include "../../dual/profiles.h"
 #include "native/bw-profile.h"
@@ -405,17 +406,61 @@ static const char *gameWarning(uint32_t bytes,bool only,bool nand,bool enhanced,
     return nullptr;
 }
 
+// Do this before leaving the browser, choosing cheats or opening a save.
+// A return of zero means normal review should continue.
+static int incompleteReview(const char *name,XuluNdsKind kind,bool *dsOnce,bool graphics) {
+    if (kind!=XULU_NDS_TWL_ENHANCED && kind!=XULU_NDS_TWL_ONLY) return 0;
+    const dsi_review r=dsi_review_file(name);
+    if (!r.arm9i && !r.arm7i) return 0;
+    const bool error=r.arm9i==DSI_IO || r.arm7i==DSI_IO;
+    const bool only=kind==XULU_NDS_TWL_ONLY;
+    bool supported=r.bytes<=0x10000000u;
+#ifdef XULU_MENU
+    if (!supported) supported=r.bytes<=0x20000000u && !r.revision && dual_lookup(r.code);
+#endif
+    const bool allow=!error && !only && !r.nand && r.ntr && supported && (dsOnce || !isDSiMode());
+    const char *title=error?"ROM read error":"Incomplete ROM";
+    const char *reason=error?"Could not check DSi data.":
+        r.arm9i && r.arm7i?"ARM9i and ARM7i missing.":
+        r.arm9i?"ARM9i missing or incomplete.":"ARM7i missing or incomplete.";
+    const char *action=error?"Check the file and retry.":only?"DSi-only game. No DS mode.":
+        r.nand?"NAND saves unsupported.":!r.ntr?"DS program is incomplete.":
+        !supported?"Over the DS map limit.":"Use DS mode and the DS save.";
+    const char *footer=allow?"A  Boot DS once    B  Back":"A / B  Back";
+    if (graphics) {
+        drawMenu(title,footer,nullptr);
+        option(0,name,nullptr,false);
+        option(2,reason,nullptr,true);
+        option(4,action,nullptr,false);
+        if (allow) option(5,"Launch setting stays the same.",nullptr,false);
+    } else {
+        ui::clearConsole();
+        puts(title); puts(reason); puts(action); puts(footer);
+    }
+    int answer=0;
+    do {
+        if (graphics) answer=input();
+        else { swiWaitForVBlank(); scanKeys(); answer=keysDown()&(KEY_A|KEY_B); }
+    } while (!(answer&(KEY_A|KEY_B)));
+    if (!allow || answer!=KEY_A) return -1;
+    if (dsOnce) *dsOnce=true;
+    return 1;
+}
+
 // Advisory checks before leaving the picker. The loader still validates
 // the selected file independently and never uses these values as a map.
-bool browserLaunchReview(const char *name, bool *dsOnce) {
+bool browserLaunchReview(const char *name, bool *dsOnce,bool graphics) {
     if (dsOnce) *dsOnce=false;
+    if (!graphics) return incompleteReview(name,xuluNdsKind(name),dsOnce,false)>=0;
     const Banner &b=view->entries[view->active];
+    if (!b.nand && b.unit!=2 && b.unit!=3 && view->fileBytes<=0x10000000u) return true;
+    auto kind=xuluNdsKind(name);
+    int review=incompleteReview(name,kind,dsOnce,true);
+    if (review) return review>0;
     if (dualCandidate(b,view->fileBytes)) {
         if(dsOnce)*dsOnce=true;
         return true;
     }
-    if (!b.nand && b.unit!=2 && b.unit!=3 && view->fileBytes<=0x10000000u) return true;
-    auto kind=xuluNdsKind(name);
     if (kind==XULU_NDS_HOMEBREW) return true;
     if (kind==XULU_NDS_TWL_ONLY && !isDSiMode()) return true; // existing homebrew fallback
 #if defined(XULU_IRAI_PREVIEW) && !defined(XULU_IRAI_MENU)

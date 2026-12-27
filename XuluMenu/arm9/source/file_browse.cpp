@@ -242,7 +242,7 @@ string browseForFile(const vector<string>& extensionList, string& selected, bool
             const DirEntry &entry=files[current];
             if (!entry.isDirectory) {
 #ifndef XULU_BANK_CHECK
-                if (graphics && !browserLaunchReview(entry.name.c_str(),dsOnce)) {
+                if (!browserLaunchReview(entry.name.c_str(),dsOnce,graphics)) {
                     page=-1;
                     continue;
                 }

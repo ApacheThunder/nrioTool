@@ -27,6 +27,7 @@
 #include <limits.h>
 
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 #ifndef XULU_BRIDGE
@@ -188,6 +189,11 @@ int FileBrowser() {
 			continue;
 		}
 		const XuluNdsKind kind = xuluNdsKind(argarray[0].c_str());
+        // Argument files and extension handlers resolve after the picker.
+        // Check the actual retail target once, before any save staging.
+        if ((kind==XULU_NDS_TWL_ENHANCED || kind==XULU_NDS_TWL_ONLY) &&
+            (filename.size()<4 || strcasecmp(filename.c_str()+filename.size()-4,".nds")) &&
+            !browserLaunchReview(argarray[0].c_str(),&dsOnce,false)) continue;
 		if (kind == XULU_NDS_RETAIL || kind == XULU_NDS_TWL_ENHANCED) {
 			XULU_STEP("Loading...");
 			swiWaitForVBlank();
