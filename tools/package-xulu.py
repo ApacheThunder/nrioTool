@@ -95,7 +95,7 @@ def package(menu, output):
             "USB-MOUNT-LICENSES.txt":ROOT/"USB-MOUNT-LICENSES.txt",
             "save-banks.md":ROOT/"docs/save-banks.md",
             "library-checks.md":ROOT/"docs/library-checks.md"}
-    for name in ("nand-saves.md", "dual-map.md", "native-retail.md", "cheats.md", "banked-ecc.md", "browser-plus.md", "bridge.md"):
+    for name in ("data-overlays.md", "nand-saves.md", "dual-map.md", "native-retail.md", "cheats.md", "banked-ecc.md", "browser-plus.md", "bridge.md"):
         docs[name] = menu / "docs" / name
     for name, path in docs.items():
         entries["SD/nrioFiles/docs/"+name] = path.read_bytes()

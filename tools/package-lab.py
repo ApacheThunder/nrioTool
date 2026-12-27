@@ -24,9 +24,10 @@ with tempfile.TemporaryDirectory() as d:
             if name.startswith('SD/nrioFiles/docs/'):
                 items['docs/'+Path(name).name]=z.read(name)
 items['xmenu.dat']=(a.menu/'xmenu.dat').read_bytes()
+items['xov.py']=(a.menu/'tools/xov.py').read_bytes()
 items['LICENSE']=(a.emulator/'LICENSE').read_bytes()
 items['libfat-notices.txt']=a.notices.read_bytes()
-for name in ('NCard.exe','MakeCart.exe','InstallLab.exe','FaultLab.exe','RetailSave.exe','BootLab.nds'):
+for name in ('NCard.exe','MakeCart.exe','InstallLab.exe','FaultLab.exe','RetailSave.exe','MapCheck.exe','BootLab.nds'):
     data=(a.winbuild/name).read_bytes()
     if not data or (name.endswith('.exe') and not data.startswith(b'MZ')):
         raise ValueError(name)
@@ -39,7 +40,7 @@ for stem in ('Direct-XuluDisk','Trace-Boot','Test-USB','Run-DSi','Run-1GiB','Run
     if (a.winbuild/name).read_bytes()!=data:
         raise ValueError('Rebuild stale '+name)
     items[name]=data
-for name in ('LAB20.md','trace-review.py','LAB19.md','diagnose.py','WINDOWS.md','DSI.md','LAB12.md','LAB13.md','LAB15.md','LAB16.md','LAB18.md',
+for name in ('LAB21.md','map-report.py','LAB20.md','trace-review.py','LAB19.md','diagnose.py','WINDOWS.md','DSI.md','LAB12.md','LAB13.md','LAB15.md','LAB16.md','LAB18.md',
              'TIMING.md','import-cart.py','boot/captures.py','benchmark/README.md',
              'benchmark/measure-switch.py'):
     items[name]=(ncard/name).read_bytes()

@@ -435,6 +435,9 @@ static bool read_checked_chunk(uint32_t lba, void *buf, unsigned bytes)
 
 #include "../../../dual/preflight.inc"
 #include "../../../dual/validate.h"
+#ifdef XULU_MENU
+#include "b7-overlay.inc"
+#endif
 
 static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mounted_nrio, unsigned banked, bool retail)
 {
@@ -489,6 +492,12 @@ rebuild: ;
 #endif
         // Fingerprint the original file before overlay substitution or FTL translation.
         uint32_t chain = banked ? b7_hash(map, result.entries * sizeof(*map)) : 0;
+#ifdef XULU_MENU
+        if (retail && !xov_apply(path,read,(void *)disk,header,bytes,map,&chain)) {
+            puts("Invalid .XOV overlay.\nRemove or rebuild the cache.");
+            goto done;
+        }
+#endif
         if (banked && !map_overlay(read,(void *)disk,map,result.entries,header,banked)) {
             puts("Cannot verify SYSTEM.SDB map.");
             goto done;
