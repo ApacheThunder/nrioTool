@@ -392,30 +392,19 @@ install:
 #ifndef XULU_BANK_CHECK
 // Compact SDK5 (VDEE rev 0), DS mode only. The Thumb data handlers end
 // exactly at the status writer. Keep the SDK initialization and locks.
-static uint32_t compact_bl(unsigned from,unsigned to)
-{
-    unsigned d=to-from-4;
-    return 0xf000u | ((d>>12)&2047) | ((0xf800u | ((d>>1)&2047))<<16);
-}
-
 static bool compact_save(uint8_t *arm,unsigned n,const uint8_t *shim)
 {
     enum { READ=0xbd48 };
     static const uint8_t adapter[]={
 #include "compact-save.inc"
     };
-    static const uint16_t calls[][3]={
-        {0xc1d4,0xbd48,0x30}, {0xc1e2,0xbe0c,0x210}, {0xc1f0,0xbd8c,0x210},
-        {0xc1fe,0xbe8c,0x248}, {0xc20a,0xbee8,0x1f4}, {0xc216,0xbf48,0x1f8},
-        {0xc21c,0xbfa8,0x62}
-    };
     _Static_assert(READ+SHIM_SIZE+sizeof(adapter)+20==0xbfe8,"status overlap");
     if (n!=0x22b40 || payload_crc(arm,n)!=0x429733c8u ||
         get32(arm+0x5dc)!=ARM7_BASE+0x644 || get32(arm+n-32)!=WRAM ||
         get32(arm+n-28)!=0xd9d4 || get32(shim+0x188)!=0x320122ffu) return false;
     uint8_t *w=arm+0x644;
-    for(unsigned i=0;i<sizeof calls/sizeof *calls;i++)
-        if(get32(w+calls[i][0])!=compact_bl(calls[i][0],calls[i][1]))return false;
+    for(unsigned i=0;i<sizeof compact_calls/sizeof *compact_calls;i++)
+        if(get32(w+compact_calls[i][0])!=compact_bl(compact_calls[i][0],compact_calls[i][1]))return false;
     uint8_t *dst=w+READ;
     memcpy(dst,shim,SHIM_SIZE);
     memcpy(dst+SHIM_SIZE,adapter,sizeof adapter);
@@ -424,8 +413,8 @@ static bool compact_save(uint8_t *arm,unsigned n,const uint8_t *shim)
     set32(dst+0x9c,0);
     set32(dst+0xa0,WORKER);
     set32(dst+0xa4,0x2000);
-    for(unsigned i=0;i<sizeof calls/sizeof *calls;i++)
-        set32(w+calls[i][0],compact_bl(calls[i][0],READ+calls[i][2]));
+    for(unsigned i=0;i<sizeof compact_calls/sizeof *compact_calls;i++)
+        set32(w+compact_calls[i][0],compact_bl(compact_calls[i][0],READ+compact_calls[i][2]));
     return true;
 }
 

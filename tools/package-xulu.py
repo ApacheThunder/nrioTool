@@ -43,7 +43,8 @@ def nitro_files(rom):
 def package(menu, output):
     vendor = ROOT / "XuluMenu"
     shared = ["arm9/source/cheats.c", "arm9/source/iconTitle.cpp", "arm9/source/native/compact-save.inc", "cheats/runtime.c", "arm9/source/native/sdk5-layout.h",
-              "xmenu.dat", "xulumenu.dsi"]
+              "arm9/source/startup-review.h", "arm9/source/native/irai-stage.h", "arm9/source/native/compact-native.h",
+              "arm9/source/native/compact-native.inc", "xmenu.dat", "xulumenu.dsi"]
     for pattern in ("dual/*", "arm9/source/native/b7*", "arm9/nrio-driver/**/*"):
         shared += [p.relative_to(vendor) for p in vendor.glob(pattern) if p.is_file()
                    and p.suffix in {".c", ".h", ".s", ".ld", ".inc"}]
@@ -68,7 +69,7 @@ def package(menu, output):
     docs = {"LICENSE-XuluMenu.txt":menu/"LICENSE", "LICENSE-nrioTool.txt":ROOT/"LICENSE",
             "USB-MOUNT-LICENSES.txt":ROOT/"USB-MOUNT-LICENSES.txt",
             "save-banks.md":ROOT/"docs/save-banks.md"}
-    for name in ("dual-map.md", "cheats.md", "banked-ecc.md", "browser-plus.md", "bridge.md"):
+    for name in ("dual-map.md", "native-retail.md", "cheats.md", "banked-ecc.md", "browser-plus.md", "bridge.md"):
         docs[name] = menu / "docs" / name
     for name, path in docs.items():
         entries["SD/nrioFiles/docs/"+name] = path.read_bytes()

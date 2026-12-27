@@ -284,7 +284,9 @@ bool irai_preview_prepare(const char *path, struct xulu_twl_staging *stage,
     const bool was_arm7 = (REG_EXMEMCNT & ARM7_OWNS_CARD) != 0;
     sysSetCardOwner(BUS_OWNER_ARM9);
     int active=-1;
-    if (!sdk5_layout_for((const uint8_t *)arm->staging,arm->length)) {
+    const uint8_t *program=(const uint8_t *)arm->staging;
+    if (!sdk5_layout_for(program,arm->length) &&
+        !sdk5_compact_bank(stage->header,program,arm->length)) {
         sysSetCardOwner(was_arm7 ? BUS_OWNER_ARM7 : BUS_OWNER_ARM9);
         puts("Unsupported ARM7 save layout.");
         return false;

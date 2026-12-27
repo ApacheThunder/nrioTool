@@ -12,6 +12,8 @@ static inline bool xulu_startup_review(const char *path, const uint8_t *code)
     uint32_t known;
     if (!memcmp(code,"VPFV",4)) known=0xd76ff64bu;
     else if (!memcmp(code,"V2GV",4)) known=0x9c68e863u;
+    else if (!memcmp(code,"VC2E",4)) known=0xc534c0f6u;
+    else if (!memcmp(code,"VC2V",4)) known=0x5f50ef96u;
     else return false;
 
     FILE *f=fopen(path,"rb");

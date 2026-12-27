@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <string.h>
 #include "../../../common/twl-native-boot.h"
 #include <stdbool.h>
 
@@ -22,6 +23,27 @@ static inline bool sdk5_compact_startup(const uint8_t *arm,uint32_t length)
     return length==0x22bcc ? hash==0x4b2de807u :
         hash==0x77bb4a5du || hash==0xaa25a985u;
 }
+
+// Only the verified VDEE revision uses the compact bank adapter. The
+// relocation list is separate and must also pass the native range checks.
+static inline bool sdk5_compact_bank(const uint8_t *header,const uint8_t *arm,uint32_t n)
+{
+    return n==0x22b40 && header[18]==2 && !header[30] &&
+        xulu_twl_word(header+12)==0x45454456 && xulu_twl_checksum(header,512)==0xceddeba8 &&
+        xulu_twl_checksum(arm,n)==0x97ed9094;
+}
+
+static inline uint32_t compact_bl(unsigned from,unsigned to)
+{
+    unsigned d=to-from-4;
+    return 0xf000u | ((d>>12)&2047) | ((0xf800u | ((d>>1)&2047))<<16);
+}
+
+static const uint16_t compact_calls[][3]={
+    {0xc1d4,0xbd48,0x30}, {0xc1e2,0xbe0c,0x210}, {0xc1f0,0xbd8c,0x210},
+    {0xc1fe,0xbe8c,0x248}, {0xc20a,0xbee8,0x1f4}, {0xc216,0xbf48,0x1f8},
+    {0xc21c,0xbfa8,0x62}
+};
 
 static inline const struct sdk5_layout *sdk5_layout_for(const uint8_t *arm,uint32_t length)
 {
@@ -86,11 +108,11 @@ static inline bool sdk5_relocation_space(const uint8_t *arm, const struct xulu_t
     return src==begin;
 }
 
-static inline bool sdk5_heap_space(const struct sdk5_layout *layout, const uint8_t *arm,
-                                   const struct xulu_twl_segment *extra, uint32_t limit)
+// Distinguish a tiled 4 KiB page (including a partial last page)
+// from an ordinary relocation failure. This is diagnostic evidence only.
+static inline bool sdk5_repeated_pages(const uint8_t *data,uint32_t length)
 {
-    return sdk5_relocation_space(arm+layout->startup_shift,extra,
-                                 (const uint8_t *)(uintptr_t)extra->staging,limit);
+    return length>=8192 && !memcmp(data,data+4096,length-4096);
 }
 
 static inline bool sdk5_startup_safe(const uint8_t *arm, uint32_t length,

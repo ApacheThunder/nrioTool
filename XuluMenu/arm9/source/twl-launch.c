@@ -445,7 +445,10 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
         const uint8_t *arm=(const uint8_t *)images[1].staging;
         if (!sdk5_startup_safe(arm,images[1].length,&images[3],
                                (const uint8_t *)images[3].staging)) {
-            puts("Invalid DSi memory layout.");
+            if (sdk5_repeated_pages((const uint8_t *)images[3].staging,images[3].length))
+                puts("DSi program repeats one page.\nCheck your backup.");
+            else
+                puts("Invalid DSi memory layout.");
             if (header[18]==2 && !header[0x96] && !header[0x97] &&
                 xulu_twl_layout(stage,images,false)) return XULU_TWL_OFFER_DS;
             puts("Check your game backup.");

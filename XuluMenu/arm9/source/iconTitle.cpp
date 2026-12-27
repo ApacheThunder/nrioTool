@@ -339,13 +339,14 @@ static bool nativeBankFile(const char *name) {
     const unsigned n=ok?xulu_twl_word(h+0x3c):0;
     uint8_t *arm=n && n<=0x3c000 ? (uint8_t *)malloc(n) : nullptr;
     ok=arm && !fseek(f,xulu_twl_word(h+0x30),SEEK_SET) &&
-       fread(arm,1,n,f)==n && sdk5_layout_for(arm,n);
+       fread(arm,1,n,f)==n &&
+       (sdk5_layout_for(arm,n) || sdk5_compact_bank(h,arm,n));
     free(arm);
     return !fclose(f) && ok;
 }
 
 #ifdef XULU_IRAI_MENU
-static const char *bankOverride(const char *game,bool enabled,bool dsOnly) {
+static const char *bankOverride(const char *game,bool enabled,bool compactTitle) {
     char marker[512];
     if (strlen(game)>=sizeof marker) return "Path too long";
     strcpy(marker,game);
@@ -355,7 +356,7 @@ static const char *bankOverride(const char *game,bool enabled,bool dsOnly) {
     drawMenu("4 Mbit save override","A Confirm    B Cancel",nullptr);
     option(0,enabled?"Return to database type?":"Use 512 KiB Flash?",nullptr,true);
     option(2,"Only for 4 Mbit save games.",nullptr,false);
-    option(3,dsOnly?"Select DS mode to play.":"Affects DS and DSi modes.",nullptr,false);
+    option(3,compactTitle?"Use DS if DSi data is missing.":"Affects DS and DSi modes.",nullptr,false);
     option(4,"Existing saves stay in place.",nullptr,false);
     option(6,"Back up your saves first.",nullptr,false);
     int key;
@@ -525,11 +526,11 @@ const char *browserLaunchMode(const char *name) {
         view->fileBytes<=0x10000000u && (bw || nativeBankFile(name));
     const bool candidate=compatible && dsType==4;
 #ifdef XULU_IRAI_MENU
-    // Compact VDEE has a DS adapter only. Never advertise native DSi or
-    // native cheat support through the 4 Mbit override control.
-    const bool compactDS=!only && !b.nand && !b.revision && b.unit==2 &&
+    // DS mode can use the marker even on a DS-only host. Native mode
+    // still checks the ARM7i relocation records before any save setup.
+    const bool compactTitle=!only && !b.nand && !b.revision && b.unit==2 &&
         !memcmp(b.gameCode,"VDEE",4) && view->fileBytes<=0x10000000u;
-    const bool overrideOption=(compatible || compactDS) && xulu_save_type(b.gameCode)!=4;
+    const bool overrideOption=(compatible || compactTitle) && xulu_save_type(b.gameCode)!=4;
 #endif
     for (;;) {
         bool enhanced=only?candidate:canChoose && !ds;
@@ -573,7 +574,7 @@ const char *browserLaunchMode(const char *name) {
         if (k&KEY_B) return nullptr;
 #ifdef XULU_IRAI_MENU
         if (k==KEY_SELECT && overrideOption) {
-            const char *result=bankOverride(name,dsType==4,compactDS);
+            const char *result=bankOverride(name,dsType==4,compactTitle);
             if (result) return result;
             continue;
         }

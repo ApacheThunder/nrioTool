@@ -8,10 +8,13 @@
 #include "sdk5-layout.h"
 #include <string.h>
 #include "irai-preview.inc"
+#ifdef XULU_IRAI_WRITE
+#include "compact-native.h"
+#endif
 
 // Select the adapter by executable layout and validate the stock shim.
 static bool irai_stage(struct xulu_twl_staging *s, const struct xulu_twl_segment *arm,
-                       const uint8_t *overlay, int active)
+                       uint8_t *overlay, int active)
 {
     enum { STUB = 0x320, DENY = 0x1f4 };
     _Static_assert(STUB + sizeof(preview_stub) <= 0x3f8, "status overlap");
@@ -28,47 +31,44 @@ static bool irai_stage(struct xulu_twl_staging *s, const struct xulu_twl_segment
         memcmp(s->header,overlay,512)) return false;
     uint8_t *image=(uint8_t *)arm->staging;
     const struct sdk5_layout *layout=sdk5_layout_for(image,arm->length);
-    if (!layout) return false;
+    bool compact=false;
+#ifdef XULU_IRAI_WRITE
+    compact=active==-1 && sdk5_compact_bank(s->header,image,arm->length);
+#endif
+    if (!layout && !compact) return false;
+    unsigned shift=compact?0:layout->startup_shift;
     // The larger static ARM7i section would overwrite the normal worker.
     // Keep AR at its linked address and place this worker above that page.
-    const unsigned WRAM_SOURCE=0x644u+layout->startup_shift;
-    const bool high=layout->descriptor_r4 || layout->startup_shift;
+    const unsigned WRAM_SOURCE=0x644u+shift;
+    const bool high=!compact && (layout->descriptor_r4 || shift);
     const uint32_t worker=high?0x02fd8000:0x02fd4000;
     const uint32_t flag=worker-0x300;
-    uint32_t low=flag, limit=worker+8192;
-    if (arm->length < WRAM_SOURCE+layout->wram || layout->read+0x400>layout->wram ||
-        layout->dispatch+0x7c>layout->wram || layout->heap+4>layout->wram) return false;
-    const unsigned READ=layout->read, heap=layout->heap;
+    // The compact arena hook always leaves the AR page clear.
+    uint32_t low=flag, limit=compact?0x02fd7000:worker+8192;
+    if (!compact && (arm->length < WRAM_SOURCE+layout->wram || layout->read+0x400>layout->wram ||
+        layout->dispatch+0x7c>layout->wram || layout->heap+4>layout->wram)) return false;
 #ifdef XULU_MENU
     const bool codes=ar_native && ar_selected.count;
     if (codes) {
-        if (ar_selected.count>AR_LINES || ar_selected.site!=0x178u+layout->startup_shift ||
-            xulu_twl_word(image+0x174+layout->startup_shift)!=0x0380fffc ||
-            xulu_twl_word(image+0x178+layout->startup_shift)!=ar_selected.original ||
+        if (ar_selected.count>AR_LINES || ar_selected.site!=0x178u+shift ||
+            xulu_twl_word(image+0x174+shift)!=0x0380fffc ||
+            xulu_twl_word(image+0x178+shift)!=ar_selected.original ||
             ar_selected.original<0x037f8000 || ar_selected.original>=0x03810000)
             return false;
         if (high) low=AR_TWL_BASE;
         else limit=AR_TWL_BASE+0x1000;
     }
+#elif defined(XULU_IRAI_WRITE)
+    const bool codes=false;
 #endif
-    if (!sdk5_heap_space(layout,image,&images[3],low)) return false;
+    if (!sdk5_relocation_space(image+shift,&images[3],
+        (const uint8_t *)(uintptr_t)images[3].staging,low)) return false;
     // The fetched worker, scratch buffer and flag cannot overlap a staged image.
     for (unsigned i=0;i<4;i++)
         if (images[i].target<limit && images[i].target+images[i].length>low) return false;
     uint8_t *w=image+WRAM_SOURCE;
-    uint8_t *dst=w+READ;
     const unsigned start=BANK_CHUNK+arm->offset%BANK_CHUNK;
     if (arm->length>BANK_BYTES-start) return false;
-    const uint8_t *shim=overlay+start+WRAM_SOURCE+READ;
-    if (xulu_twl_word(w+heap)!=0xe92d40f8 ||
-        xulu_twl_word(shim+0xa0)!=0x027fce00 ||
-        xulu_twl_word(shim+0xa8)!=0x027ffe7c ||
-        xulu_twl_word(shim+0x1dc)!=0x027ffe40) return false;
-    for (unsigned i=0;i<sizeof sdk5_calls/sizeof sdk5_calls[0];++i) {
-        unsigned at=layout->dispatch+sdk5_calls[i].site;
-        if (xulu_twl_word(w+at)!=sdk5_call_word(layout,i,false) ||
-            xulu_twl_word(overlay+start+WRAM_SOURCE+at)!=sdk5_call_word(layout,i,true)) return false;
-    }
     // Validate each pointer before the worker is fetched. The Thumb helper
     // rechecks the fingerprint of all 8192 bytes before applying the delta.
     static const uint16_t targets[]={0x14,0x14,0x14,0x834,0xc,0x34,0x86c,
@@ -79,6 +79,26 @@ static bool irai_stage(struct xulu_twl_staging *s, const struct xulu_twl_segment
         unsigned offset=entry[0]+256u*entry[1];
         if(!offset || offset>8192-4 || (offset&3) ||
            xulu_twl_word(overlay+512+offset)!=0x027fce00u+targets[i])return false;
+    }
+#ifdef XULU_IRAI_WRITE
+    if (compact) {
+        if (!compact_native(w,overlay+start+WRAM_SOURCE,overlay+512,
+                            preview_stub+IRAI_OFFSETS,codes))return false;
+        s->hashes[1]=xulu_twl_checksum(image,arm->length);
+        return true;
+    }
+#endif
+    const unsigned READ=layout->read, heap=layout->heap;
+    uint8_t *dst=w+READ;
+    const uint8_t *shim=overlay+start+WRAM_SOURCE+READ;
+    if (xulu_twl_word(w+heap)!=0xe92d40f8 ||
+        xulu_twl_word(shim+0xa0)!=0x027fce00 ||
+        xulu_twl_word(shim+0xa8)!=0x027ffe7c ||
+        xulu_twl_word(shim+0x1dc)!=0x027ffe40) return false;
+    for (unsigned i=0;i<sizeof sdk5_calls/sizeof sdk5_calls[0];++i) {
+        unsigned at=layout->dispatch+sdk5_calls[i].site;
+        if (xulu_twl_word(w+at)!=sdk5_call_word(layout,i,false) ||
+            xulu_twl_word(overlay+start+WRAM_SOURCE+at)!=sdk5_call_word(layout,i,true)) return false;
     }
 #ifdef XULU_IRAI_WRITE
     // Reuse the DS checked-write and range-erase adapters. Their scratch
