@@ -345,7 +345,7 @@ static bool nativeBankFile(const char *name) {
 }
 
 #ifdef XULU_IRAI_MENU
-static const char *bankOverride(const char *game,bool enabled) {
+static const char *bankOverride(const char *game,bool enabled,bool dsOnly) {
     char marker[512];
     if (strlen(game)>=sizeof marker) return "Path too long";
     strcpy(marker,game);
@@ -355,7 +355,7 @@ static const char *bankOverride(const char *game,bool enabled) {
     drawMenu("4 Mbit save override","A Confirm    B Cancel",nullptr);
     option(0,enabled?"Return to database type?":"Use 512 KiB Flash?",nullptr,true);
     option(2,"Only for 4 Mbit save games.",nullptr,false);
-    option(3,"Affects DS and DSi modes.",nullptr,false);
+    option(3,dsOnly?"Select DS mode to play.":"Affects DS and DSi modes.",nullptr,false);
     option(4,"Existing saves stay in place.",nullptr,false);
     option(6,"Back up your saves first.",nullptr,false);
     int key;
@@ -442,11 +442,11 @@ bool browserLaunchReview(const char *name, bool *dsOnce) {
                                     enhanced?xulu_launch_selector(name,b.gameCode):0,
                                     nativeBW(name,b,view->fileBytes),name);
     if (!warning && xulu_startup_review(name,b.gameCode)) {
-        drawMenu("Check game copy","B Back    A Try anyway",nullptr);
+        drawMenu("Startup warning","B Back    A Try anyway",nullptr);
         option(0,name,nullptr,false);
-        option(2,"Startup stalled in tests",nullptr,true);
-        option(3,"Direct boot also stalled.",nullptr,false);
-        option(4,"Try another backup.",nullptr,false);
+        option(2,"Stalled in melonDS",nullptr,true);
+        option(3,"DeSmuME passed startup.",nullptr,false);
+        option(4,"Cart startup unverified.",nullptr,false);
         option(5,"Save setup has not started.",nullptr,false);
         int answer;
         do { answer=input(); } while (!(answer&(KEY_A|KEY_B)));
@@ -525,7 +525,11 @@ const char *browserLaunchMode(const char *name) {
         view->fileBytes<=0x10000000u && (bw || nativeBankFile(name));
     const bool candidate=compatible && dsType==4;
 #ifdef XULU_IRAI_MENU
-    const bool overrideOption=compatible && xulu_save_type(b.gameCode)!=4;
+    // Compact VDEE has a DS adapter only. Never advertise native DSi or
+    // native cheat support through the 4 Mbit override control.
+    const bool compactDS=!only && !b.nand && !b.revision && b.unit==2 &&
+        !memcmp(b.gameCode,"VDEE",4) && view->fileBytes<=0x10000000u;
+    const bool overrideOption=(compatible || compactDS) && xulu_save_type(b.gameCode)!=4;
 #endif
     for (;;) {
         bool enhanced=only?candidate:canChoose && !ds;
@@ -569,7 +573,7 @@ const char *browserLaunchMode(const char *name) {
         if (k&KEY_B) return nullptr;
 #ifdef XULU_IRAI_MENU
         if (k==KEY_SELECT && overrideOption) {
-            const char *result=bankOverride(name,dsType==4);
+            const char *result=bankOverride(name,dsType==4,compactDS);
             if (result) return result;
             continue;
         }
