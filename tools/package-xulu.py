@@ -112,6 +112,8 @@ def package(menu, output):
             "library-checks.md":ROOT/"docs/library-checks.md"}
     docs["LICENSE-nds-bootstrap.txt"] = menu / "third_party/nds-bootstrap/LICENSE"
     docs["OFL.txt"] = menu / "assets/fonts/OFL.txt"
+    docs["firmware-build.md"] = menu / "tools/firmware/README.md"
+    docs["dual-replay.md"] = menu / "dual/REPLAY.md"
     for name in ("save-recovery.md", "xmenu-colors.md", "recovery-review.md", "data-overlays.md", "nand-saves.md", "dual-map.md", "native-retail.md", "cheats.md", "banked-ecc.md", "browser-plus.md", "bridge.md"):
         docs[name] = menu / "docs" / name
     for name, path in docs.items():
@@ -120,6 +122,8 @@ def package(menu, output):
     folder = "SD/nrioFiles/docs/"
     for name, old, new in (
         ("bridge.md", "../USB-MOUNT-LICENSES.txt", "USB-MOUNT-LICENSES.txt"),
+        ("bridge.md", "../tools/firmware/README.md", "firmware-build.md"),
+        ("dual-map.md", "../dual/REPLAY.md", "dual-replay.md"),
         ("save-banks.md", "../README.md#read-only-save-snapshots", "save-recovery.md"),
     ):
         key = folder + name

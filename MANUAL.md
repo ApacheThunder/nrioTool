@@ -41,6 +41,11 @@ operation supports its hardware or current boot layout.
 
 ## Standalone XuluDisk Manager build
 
+To reproduce the reviewed firmware, run `make release-firmware` and
+`python3 tests/release-firmware.py` in a full XuluMenu Git checkout.
+Use `data/release/XuluDisk.nds`. The root XuluDisk.nds from `make split`
+is a development image.
+
 To include the verified XuluDisk 0.6.3 firmware in a clean build, set
 `NRIO_XULUDISK_FILE` to the absolute path of the matching `XuluDisk.nds`
 before running make. The packager verifies the SHA-256 and stops on a
