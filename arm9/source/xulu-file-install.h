@@ -147,6 +147,7 @@ inline constexpr MenuBuild builds[] = {
     {{1042944,0x0A85BC88},"Lab 21"},
     {{1030144,0x2B4D5072},"Auto XOV"},
     {{1030656,0x10E157E2},"Shared XOV"},
+    {{1030656,0xEBA435A5},"Packed map"},
 };
 inline const MenuBuild *lookupBuild(nrio_file_id id) {
     for (const auto &build:builds) if (same(id,build.id)) return &build;

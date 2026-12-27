@@ -119,6 +119,7 @@ file only, with no online lookup.
 | Lab 21 | 0A85BC88 | Data overlays |
 | Auto XOV | 2B4D5072 | Automatic overlay cache |
 | Shared XOV | 10E157E2 | DS shared chunks and VLIP / VT3V save defaults |
+| Packed map | EBA435A5 | Smaller ARM7 map workspace |
 
 The labels identify exact menu images. A rebuild with a different checksum
 may show as unknown even if it includes the same features.

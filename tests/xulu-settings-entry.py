@@ -177,8 +177,8 @@ print("PASS linked status menu, bundle failure, mount failure and read-only clos
 stubs["nrio_file_identify"] = 1
 recent = [(967680,0xc8806839), (968704,0xa71b9d02), (970240,0xe1b99490)]
 labels = [b"3d606f6", b"HB-save", b"DB+288"]
-recent.extend([(1030144,0x2b4d5072), (1030656,0x10e157e2)])
-labels.extend([b"Auto XOV", b"Shared XOV"])
+recent.extend([(1030144,0x2b4d5072), (1030656,0x10e157e2), (1030656,0xeba435a5)])
+labels.extend([b"Auto XOV", b"Shared XOV", b"Packed map"])
 for i,status_bundle in enumerate(recent):
     for j,status_cart in enumerate(recent + [(970240,0xe1b99491)]):
         pages.clear()

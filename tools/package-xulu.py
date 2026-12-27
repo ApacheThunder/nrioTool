@@ -77,7 +77,7 @@ def verify_links(entries):
 def package(menu, output):
     vendor = ROOT / "XuluMenu"
     common = verify_driver(ROOT, vendor)
-    shared = ["data/apfix.pck", "tools/build-apfix.py", "arm9/source/ui-compact.h", "third_party/nds-bootstrap/LICENSE", "common/retail-nand.h", "common/twl-native-boot.h", "common/ar.h", "bootloader/load.ld", "bootloader/source/boot.c",
+    shared = ["data/apfix.pck", "tools/build-apfix.py", "arm9/source/ui-compact.h", "third_party/nds-bootstrap/LICENSE", "common/retail-nand.h", "common/twl-native-boot.h", "common/ar.h", "bootloader/load.ld", "bootloader/source/boot.c", "bootloader/source/retail_map.h",
               "arm9/source/native/save-types.inc", "arm9/source/cheats.c", "arm9/source/iconTitle.cpp", "arm9/source/native/compact-save.inc", "cheats/runtime.c", "arm9/source/native/sdk5-layout.h",
               "arm9/source/dsi-content.h", "arm9/source/startup-review.h", "arm9/source/native/irai-stage.h", "arm9/source/native/compact-native.h",
               "arm9/source/native/compact-native.inc", "xmenu.dat", "xulumenu.dsi"]

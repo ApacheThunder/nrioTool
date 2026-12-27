@@ -371,10 +371,11 @@ static bool retail_card_transfer(const u8 frame[8], u32 timing, u32 *dst, unsign
     return true;
 }
 
-enum { MAP_CHUNK = 0x4000, NAND_PAGE = 0x800, RETAIL_MAP_BYTES = 0x10000 };
-// VRAM stays usable while the ARM9 and ARM7 binaries replace main RAM.
-static u32 retail_map[RETAIL_MAP_BYTES / sizeof(u32)]
-    __attribute__((section(".retail_scratch")));
+#include "retail_map.h"
+enum { NAND_PAGE = 0x800 };
+// Keep both the packed table and its input buffer off the ARM7 stack.
+static struct retail_map retail_map __attribute__((section(".retail_scratch")));
+static uint32_t map_sector[128] __attribute__((section(".retail_scratch")));
 
 static bool nand_word(u8 command, u8 subcommand, u8 arg, u32 *reply)
 {
@@ -426,8 +427,10 @@ static bool load_retail_map(u32 slot)
     // Stock ARM7 reads the entire 64 KiB table from the published slot.
     for (unsigned at = 0; at < RETAIL_MAP_BYTES; at += NAND_PAGE) {
         if (!nand_select_page(slot + at, spare)) return false;
-        for (unsigned sector = 0; sector < 4; ++sector)
-            if (!nand_read_sector(sector, retail_map + at / 4 + sector * 128)) return false;
+        for (unsigned sector = 0; sector < 4; ++sector) {
+            if (!nand_read_sector(sector, map_sector)) return false;
+            retail_map_sector(&retail_map, at / 4 + sector * 128, map_sector);
+        }
     }
     return true;
 }
@@ -451,7 +454,7 @@ static bool retail_read(u32 source, u8 *out, unsigned length)
     u32 sector[128], spare[16];
     while (length) {
         const unsigned at = source & 511;
-        const u32 chunk = retail_map[source / MAP_CHUNK];
+        const u32 chunk = retail_map_address(&retail_map, source / MAP_CHUNK);
         if (chunk < 0x400000 || (chunk & (MAP_CHUNK - 1))) return false;
         const u32 physical = chunk + (source & (MAP_CHUNK - 1));
         const u32 page = physical & ~(NAND_PAGE - 1);
