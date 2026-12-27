@@ -49,9 +49,7 @@ Helpful information:
 #include "sdmmc.h"
 #include "nds/card.h"
 #include "retail_boot.h"
-#ifdef XULU_AR_LOADER
 #include "../../common/ar.h"
-#endif
 #include "dsi-nds-peripherals.h"
 #include "../../common/twl-native-boot.h"
 #include "../../arm9/nrio-driver/card/nand_ecc.h"
@@ -495,11 +493,10 @@ static bool activate_homebrew_b7(u32 slot, u32 cluster)
     return true;
 }
 
-static void install_ds_header(u32 *header, u32 entry)
+static void install_ds_header(u32 *header, u32 entry, u32 chipId)
 {
     const u16 headerCRC = header[0x15c / 4] >> 16;
     const u16 secureCRC = header[0x6c / 4];
-    const u32 chipId = 0x00000fc2; // Observed on this N-Card boot path.
     *(vu32 *)0x02fff800 = *(vu32 *)0x02fff804 = chipId;
     *(vu16 *)0x02fff808 = headerCRC;
     *(vu16 *)0x02fff80a = secureCRC;
@@ -535,8 +532,10 @@ static void install_twl_header(const struct xulu_twl_staging *stage, u32 entry)
     *(vu32 *)(NDS_HEAD + 0x60) = XULU_B7_TIMING;
     *(vu32 *)(0x02fffa80 + 0x60) = XULU_B7_TIMING;
     *(vu32 *)(NDS_HEAD + 0x24) = 0;
-    *(vu32 *)0x02fff800 = *(vu32 *)0x02fff804 = 0xfc2;
-    *(vu32 *)0x02fffc00 = *(vu32 *)0x02fffc04 = 0xfc2;
+    u32 chipId=xulu_nand_id(stage->header);
+    if (!chipId)chipId=0xfc2;
+    *(vu32 *)0x02fff800 = *(vu32 *)0x02fff804 = chipId;
+    *(vu32 *)0x02fffc00 = *(vu32 *)0x02fffc04 = chipId;
     *(vu16 *)0x02fff808 = *(vu16 *)0x02fffc08 = stage->header[0x15e] | stage->header[0x15f] << 8;
     *(vu16 *)0x02fff80a = *(vu16 *)0x02fffc0a = stage->header[0x6c] | stage->header[0x6d] << 8;
     *(vu16 *)0x02fff850 = *(vu16 *)0x02fffc10 = 0x5835;
@@ -564,7 +563,7 @@ static unsigned load_ds_homebrew(bool enhanced)
     xulu_decrypt_secure_area((u8 *)images[0].target, images[0].length, s->header);
 #endif
     if (enhanced) install_twl_header(s, images[0].entry);
-    else install_ds_header((u32 *)s->header, images[0].entry);
+    else install_ds_header((u32 *)s->header, images[0].entry, 0xfc2);
     // Reserved space above both executables, below the ARM9 transition stub.
     char *cmd = (char *)(enhanced ? 0x02ff4000 : 0x023f4000);
     copyLoop((u32 *)cmd, (const u32 *)s->raw_sample, s->sample_offset);
@@ -576,6 +575,23 @@ static unsigned load_ds_homebrew(bool enhanced)
 }
 
 #endif
+
+static bool install_dual(u32 id)
+{
+        volatile u32 *site=(volatile u32 *)0x02004980;
+        const struct dual_profile *p=dual_lookup(id);
+        u32 upper=*(volatile u32*)(AR_STAGE+0xf00);
+        if (!p || *site!=p->call || upper<0x300000 || upper>=0x400000 ||
+            (upper&0x1ffff) || upper==retailSlot) return false;
+        copyLoop((u32*)DUAL_BOOT,(const u32*)AR_STAGE,0xf00);
+        clear_words(DUAL_BOOT+0xf00,DUAL_BOOT+0x1000);
+        *(volatile u32*)(DUAL_BOOT+0xf00)=p->hook;
+        *(volatile u32*)(DUAL_BOOT+0xf04)=retailSlot;
+        *(volatile u32*)(DUAL_BOOT+0xf08)=upper;
+        *(volatile u32*)(DUAL_BOOT+0x6c)=0x02004988+((*site&0xffffff)<<2);
+        *site=0xeb000000u|((DUAL_BOOT-0x02004988u)>>2);
+        return true;
+}
 
 static unsigned load_native_retail(void)
 {
@@ -593,6 +609,14 @@ static unsigned load_native_retail(void)
     if (!retail_card_transfer(open, 0xaf000000, &reply, 1)) return 0x11;
     ARM9_START_FLAG = 0x22;
     if (!retail_read(0, (u8 *)header, 512)) return 0x12;
+    u32 chipId=0xfc2;
+    if(header[0x94/4]>>16) {
+        // Refuse an SRAM-only controller. The lab's mapped NAND device
+        // reports its backup capability through the normal ID read.
+        const u8 id[8]={0,0,0,0,0,0,0,0xb8};
+        if(!retail_card_transfer(id,0xaf000000,&chipId,1) || !chipId || chipId!=xulu_nand_id((const u8*)header))
+            return 0x11;
+    }
 
     // Compare the physical header with the file verified in the browser
     // before copying any game data to its executable addresses.
@@ -613,18 +637,7 @@ static unsigned load_native_retail(void)
     const bool dual=retailSize>0x10000000;
     u32 codes=0;
     if (dual) {
-        volatile u32 *site=(volatile u32 *)0x02004980;
-        const struct dual_profile *p=dual_lookup(header[3]);
-        u32 upper=*(volatile u32*)(AR_STAGE+0xf00);
-        if (!p || *site!=p->call || upper<0x300000 || upper>=0x400000 ||
-            (upper&0x1ffff) || upper==retailSlot) return 0x13;
-        copyLoop((u32*)DUAL_BOOT,(const u32*)AR_STAGE,0xf00);
-        clear_words(DUAL_BOOT+0xf00,DUAL_BOOT+0x1000);
-        *(volatile u32*)(DUAL_BOOT+0xf00)=p->hook;
-        *(volatile u32*)(DUAL_BOOT+0xf04)=retailSlot;
-        *(volatile u32*)(DUAL_BOOT+0xf08)=upper;
-        *(volatile u32*)(DUAL_BOOT+0x6c)=0x02004988+((*site&0xffffff)<<2);
-        *site=0xeb000000u|((DUAL_BOOT-0x02004988u)>>2);
+        if (!install_dual(header[3]))return 0x13;
         codes=*(volatile u32*)(AR_STAGE+0xf04);
     }
     if (!dual || codes) {
@@ -658,13 +671,27 @@ static unsigned load_native_retail(void)
     // code. Release the cache so the game can populate it from NDS_HEAD.
     // DSi-hosted DS launches already clear the low RAM mirror at reset.
     if (!dsiMode) clear_words(0x02fff000, 0x02fff160);
-    install_ds_header(header, images[0].entry);
+    install_ds_header(header, images[0].entry, chipId);
     return 0;
 }
 
 #ifndef XULU_AR_LOADER
 // Verify the prepared DSi stage and fetch a late ROM sector through the
 // selected B7 map on ARM7 before either CPU enters the game.
+static bool select_twl_bank(u32 slot)
+{
+    u32 reply;
+    const u8 commands[4][8]={
+        {0,0,0,0,0,0,7,0xc1},
+        {0,0,0,(u8)slot,(u8)(slot>>8),(u8)(slot>>16),8,0xc1},
+        {0,0,0,0,0,0,9,0xc1},
+        {0,0,0,0,0,0xb4,0x0f,0xc1}
+    };
+    for (unsigned i=0;i<4;i++)
+        if(!retail_card_transfer(commands[i],0xaf000000,&reply,1))return false;
+    return true;
+}
+
 static unsigned load_native_twl(void)
 {
     const unsigned count = 4;
@@ -682,10 +709,29 @@ static unsigned load_native_twl(void)
     u32 reply;
     const u8 open[8] = {0, 0, 0, 0, 0, 0xb4, 0x0f, 0xc1};
     if (!retail_card_transfer(open, 0xaf000000, &reply, 1)) return 0x11;
-    const u32 offset = stage->sample_offset;
+    const bool dual=stage->size>0x10000000 && retailSlot!=XULU_DS_HOMEBREW_SLOT;
+    u32 offset=stage->sample_offset;
+    bool high=dual && offset>=0x10000000;
+    if (dual) {
+        u32 upper=*(volatile u32*)(AR_STAGE+0xf00);
+        if (stage->size>0x20000000 || stage->header[18]!=2 ||
+            !dual_lookup(xulu_twl_word(stage->header+12)) ||
+            upper<0x300000 || upper>=0x400000 || (upper&0x1ffff) || upper==retailSlot ||
+            images[0].target!=0x02004000 || images[0].length<0x984) return 0x12;
+        for(unsigned i=0;i<count;i++)
+            if(images[i].target<DUAL_BOOT+0x1000 && images[i].target+images[i].length>DUAL_BOOT)return 0x12;
+        if (high) {
+            offset-=0x10000000;
+            if(offset<0x8000)offset+=0xfff8000;
+            else if(offset>=0xfff8000)offset=0xfff4000+(offset&0x3fff);
+            if (!select_twl_bank(upper)) return 0x11;
+        }
+    }
     const u8 read[8] = {0, 0, 0, offset, offset >> 8, offset >> 16, offset >> 24, 0xb7};
     u32 sample[128];
-    if (!retail_card_transfer(read, XULU_B7_TIMING, sample, 128)) return 0x11;
+    bool received=retail_card_transfer(read, XULU_B7_TIMING, sample, 128);
+    if (high && !select_twl_bank(retailSlot)) return 0x11;
+    if (!received) return 0x11;
     const u8 *raw = (const u8 *)sample;
     for (unsigned i = 0; i < sizeof(stage->raw_sample); ++i)
         if (raw[i] != stage->raw_sample[i]) return 0x11;
@@ -705,6 +751,7 @@ static unsigned load_native_twl(void)
     xulu_decrypt_secure_area((u8 *)images[0].target, images[0].length, stage->header);
 #endif
 
+    if (dual && !install_dual(xulu_twl_word(stage->header+12)))return 0x13;
     install_twl_header(stage, images[0].entry);
     clear_words(XULU_TWL_STAGE_BASE, XULU_TWL_STAGE_END);
     return 0;

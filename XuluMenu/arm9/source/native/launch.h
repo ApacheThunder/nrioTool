@@ -15,6 +15,7 @@ bool xulu_finish_pending_native_save(void);
 enum xulu_stage_result { XULU_STAGE_ERROR, XULU_STAGE_READY, XULU_STAGE_CANCELLED };
 bool xulu_confirm_unpatched(void);
 enum xulu_stage_result xulu_prepare_retail_save(const char *path, unsigned save_type, bool enhanced, unsigned *overlay);
+bool xulu_check_nand_id(uint32_t expected);
 bool xulu_select_twl_rom_map(const char *path, uint32_t bytes, unsigned save_type,
                              bool enhanced, unsigned overlay, uint32_t *selected);
 enum xulu_stage_result xulu_homebrew_save(const char *path, unsigned long size);

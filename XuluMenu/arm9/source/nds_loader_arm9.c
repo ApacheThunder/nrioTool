@@ -346,6 +346,17 @@ static void stage_native_loader(uint32_t slot, uint32_t size, uint32_t headerHas
     } else
 #endif
     vramcpy(LCDC_BANK_D, load_bin, load_bin_size);
+#ifdef XULU_MENU
+    // The native cheat engine occupies 06038000..06038c10. Keep the
+    // two-map payload at 0603a000, clear of it and the ARM7 map buffer.
+    if (mode==XULU_NATIVE_DSI && size>0x10000000 && slot!=XULU_DS_HOMEBREW_SLOT) {
+        extern uint32_t dual_upper_slot;
+        vramcpy(LCDC_BANK_D+DS_STAGE_HALFWORDS,dual_bin,dual_bin_size);
+        volatile u32 *config=(volatile u32 *)(LCDC_BANK_D+DS_STAGE_HALFWORDS+0xf00/2);
+        config[0]=dual_upper_slot;
+        config[1]=0;
+    }
+#endif
     writeAddr((data_t *)LCDC_BANK_D, DSIMODE_OFFSET, mode);
     writeAddr((data_t *)LCDC_BANK_D, 36, slot);
     writeAddr((data_t *)LCDC_BANK_D, 40, size);

@@ -224,6 +224,7 @@ static void showSave() {
     unsigned selector=xulu_launch_selector(name,banner.gameCode);
     const char *types[]={"None","EEP 4 Kbit","EEP 64/512K","Flash 2 Mbit","Flash 4 Mbit"};
     if (selector>=5) return;
+    if (banner.nand) { view->profile="Lab NAND"; return; }
     view->profile=types[selector];
     Path save;
     if (strlen(name)>sizeof(save)-6) { view->profile=nullptr; return; }
@@ -393,7 +394,7 @@ static const char *gameWarning(uint32_t bytes,bool only,bool nand,bool enhanced,
                                bool bw=false,const char *rom=nullptr) {
     if (only && (!enhanced || type!=4 || nand)) return nand?"NAND saves unsupported":"DSi-only: needs 4 Mbit layout";
     if (bytes>0x10000000u) return "Over 256 MiB map limit";
-    if (nand) return "NAND saves unsupported";
+    if (nand) return "Requires virtual NAND saves";
     if (enhanced && bw && type!=4) return "Check 4 Mbit save setting";
     if (enhanced && type==4 && !bw && !nativeBankFile(rom)) return "Unknown ARM7 save layout";
     if (enhanced && bw) {
@@ -457,7 +458,7 @@ bool browserLaunchReview(const char *name, bool *dsOnce,bool graphics) {
     int review=incompleteReview(name,kind,dsOnce,true);
     if (review) return review>0;
     if (dualCandidate(b,view->fileBytes)) {
-        if(dsOnce)*dsOnce=true;
+        if(dsOnce)*dsOnce=!isDSiMode() || forceDS(name);
         return true;
     }
     if (kind==XULU_NDS_HOMEBREW) return true;
@@ -483,11 +484,12 @@ bool browserLaunchReview(const char *name, bool *dsOnce,bool graphics) {
     }
 #endif
     bool enhanced=isDSiMode() && (kind==XULU_NDS_TWL_ONLY || (kind==XULU_NDS_TWL_ENHANCED && !forceDS(name)));
-    const char *warning=gameWarning(view->fileBytes,kind==XULU_NDS_TWL_ONLY,b.nand,enhanced,
+    const char *warning=b.nand?"Requires virtual NAND saves":gameWarning(view->fileBytes,kind==XULU_NDS_TWL_ONLY,b.nand,enhanced,
                                     enhanced?xulu_launch_selector(name,b.gameCode):0,
                                     nativeBW(name,b,view->fileBytes),name);
     if (!warning) return true;
-    bool canTry=b.nand && kind!=XULU_NDS_TWL_ONLY && view->fileBytes<=0x10000000u;
+    bool canTry=b.nand && view->fileBytes<=0x10000000u &&
+        (kind!=XULU_NDS_TWL_ONLY || (isDSiMode() && !memcmp(b.gameCode,"USKV",4)));
     // Only offer a one-shot fallback if the DS checks independently pass.
     const bool allowDS=dsOnce && kind==XULU_NDS_TWL_ENHANCED && enhanced && !gameWarning(view->fileBytes,false,b.nand,false,0);
     drawMenu("Launch check",allowDS?"A  DS mode once    B  Back":canTry?"B  Back    A  Launch anyway":"A / B  Back",nullptr);
@@ -496,7 +498,10 @@ bool browserLaunchReview(const char *name, bool *dsOnce,bool graphics) {
     if (allowDS) {
         option(4,"Uses the separate DS save.",nullptr,false);
         option(5,"Launch setting stays DSi.",nullptr,false);
-    } else if (canTry) option(4,"Progress may be lost.",nullptr,false);
+    } else if (canTry) {
+        option(4,"Use N-Card Lab 20 only.",nullptr,false);
+        option(5,"No physical NAND saving.",nullptr,false);
+    }
     else if (kind==XULU_NDS_TWL_ONLY) option(4,"Check Game Info with X.",nullptr,false);
     else if (view->fileBytes>0x10000000u) {
         option(4,"Check padding on your PC.",nullptr,false);
@@ -541,7 +546,7 @@ const char *browserLaunchMode(const char *name) {
     const Banner &b=view->entries[view->active];
     const bool only=kind==XULU_NDS_TWL_ONLY;
     const bool dual=dualCandidate(b,view->fileBytes);
-    const bool canChoose=!dual && isDSiMode() && kind==XULU_NDS_TWL_ENHANCED;
+    const bool canChoose=isDSiMode() && kind==XULU_NDS_TWL_ENHANCED;
     const bool stored=forcedDS.find(path)>=0;
     bool ds=stored,verbose=verboseGames.find(path)>=0;
     int selected=canChoose?0:1;
@@ -556,7 +561,7 @@ const char *browserLaunchMode(const char *name) {
     const char *types[]={"None","EEP 4 Kbit","EEP 64/512K","Flash 2 Mbit","Flash 4 Mbit"};
     const bool bw=nativeBW(name,b,view->fileBytes);
     const bool compatible=isDSiMode() && !b.nand && (only || canChoose) &&
-        view->fileBytes<=0x10000000u && (bw || nativeBankFile(name));
+        (dual || view->fileBytes<=0x10000000u) && (bw || nativeBankFile(name));
     const bool candidate=compatible && dsType==4;
 #ifdef XULU_IRAI_MENU
     // DS mode can use the marker even on a DS-only host. Native mode
@@ -591,7 +596,7 @@ const char *browserLaunchMode(const char *name) {
         while (*tail && ui::measure(tail)>230) ui::next(tail);
         if ((!only || candidate) && type && !b.nand && !(enhanced && type==4 && !candidate))
             ui::label(view->lower,10,121,235,tail,white);
-        ui::label(view->lower,10,139,235,warning?warning:dual?"Dual map test. Uses DS save.":canChoose?
+        ui::label(view->lower,10,139,235,warning?warning:dual?(enhanced?"Two maps. Separate DSi save.":"Two maps. Uses DS save."):canChoose?
             "DS and DSi saves are separate.":"Settings apply to this file only.",warning?gold:ice);
 #ifdef XULU_MENU
 #ifdef XULU_IRAI_MENU
@@ -672,7 +677,7 @@ const char *browserSaves(const char *name) {
     if (!rom) return "Cannot open game";
     bool read=fread(header,1,sizeof header,rom)==sizeof header && !ferror(rom);
     if (fclose(rom) || !read) return "Cannot read game header";
-    if (header[0x96] || header[0x97]) return "NAND saves unsupported";
+    if (header[0x96] || header[0x97]) return "Use RetailSave in Lab 20";
     unsigned type=xulu_launch_selector(name,header+12);
     if (kind==XULU_NDS_TWL_ONLY && (type!=4 || !nativeBankFile(name)))
         return "Unsupported DSi cart layout";

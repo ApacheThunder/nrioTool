@@ -1,4 +1,5 @@
 #include "launch.h"
+#include "../../../common/retail-nand.h"
 #include "banked.h"
 #include "b7-repair.h"
 #include "b7-cache.h"
@@ -319,7 +320,7 @@ static bool save_write_stripe(void *context, const u8 first[8], const u8 rest[8]
     return xulu_card_write_sram_stripe(first, rest, fifo, &reply);
 }
 
-static bool game_header_hash(const char *path, uint32_t *hash, unsigned *save_type)
+static bool game_header_hash(const char *path, uint32_t *hash, unsigned *save_type, uint32_t *nand_id)
 {
     uint8_t header[0x160];
     FILE *file = fopen(path, "rb");
@@ -333,7 +334,12 @@ static bool game_header_hash(const char *path, uint32_t *hash, unsigned *save_ty
         puts("Boot the cart in DS mode.");
         return false;
     }
-    *save_type = xulu_launch_selector(path, header + 0x0c);
+    *nand_id=xulu_nand_id(header);
+    if ((header[0x96] || header[0x97]) && !*nand_id) {
+        puts("Unknown NAND save layout.");
+        return false;
+    }
+    *save_type = *nand_id ? 0 : xulu_launch_selector(path, header + 0x0c);
     *hash = UINT32_C(2166136261);
     for (unsigned i = 0; i < sizeof(header); ++i)
         *hash = (*hash ^ header[i]) * UINT32_C(16777619);
@@ -679,6 +685,15 @@ static bool activate_retail_map(uint32_t slot, unsigned save_type, unsigned over
     return true;
 }
 
+bool xulu_check_nand_id(uint32_t expected)
+{
+    if (!expected) return true;
+    uint32_t reply=0;
+    if (retail_transfer(0xb8,0,0xaf000000,&reply,1) && reply==expected) return true;
+    puts("No virtual NAND save device.");
+    return false;
+}
+
 bool xulu_select_twl_rom_map(const char *path, uint32_t bytes, unsigned save_type,
                              bool enhanced, unsigned overlay, uint32_t *selected)
 {
@@ -873,7 +888,8 @@ void xulu_launch_native_game(const char *path)
     uint32_t header_hash = 0;
     unsigned save_type = 0;
     XULU_STEP("Reading game header...");
-    if (!game_header_hash(path, &header_hash, &save_type)) goto prompt;
+    uint32_t nand_id=0;
+    if (!game_header_hash(path, &header_hash, &save_type,&nand_id)) goto prompt;
     struct stat st = {0};
     if (!map_file_stat(path, &st)) {
         puts(st.st_size > XULU_ROM_MAX_BYTES ? XULU_MAP_SIZE_ERROR : "Cannot map this ROM.");
@@ -886,7 +902,7 @@ void xulu_launch_native_game(const char *path)
         if(save_type!=4){puts("Large ROM needs Flash 4 Mbit.");goto prompt;}
     }
     unsigned overlay=0;
-    const enum xulu_stage_result saved = xulu_prepare_retail_save(path, save_type, false, &overlay);
+    const enum xulu_stage_result saved = nand_id ? XULU_STAGE_READY : xulu_prepare_retail_save(path, save_type, false, &overlay);
     if (saved == XULU_STAGE_CANCELLED) return;
     if (saved != XULU_STAGE_READY) goto prompt;
     stock_slot = prepare_b7_map(path, &st, false, overlay, true);
@@ -895,7 +911,7 @@ void xulu_launch_native_game(const char *path)
         // then the ARM7 loader reads the table and opens the raw ROM path.
         sysSetCardOwner(BUS_OWNER_ARM9);
         XULU_STEP("Starting game...");
-        if (activate_retail_map(stock_slot, save_type, overlay)) {
+        if (activate_retail_map(stock_slot, save_type, overlay) && xulu_check_nand_id(nand_id)) {
             do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & KEY_A);
             swiWaitForVBlank();
             xulu_start_status(save_type, overlay);

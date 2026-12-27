@@ -5,6 +5,7 @@
 #include "twl-reserve.inc"
 #endif
 #include "bw-profile.h"
+#include "../../../dual/profiles.h"
 #include "sdk5-layout.h"
 #include <string.h>
 #include "irai-preview.inc"
@@ -19,7 +20,9 @@ static bool irai_stage(struct xulu_twl_staging *s, const struct xulu_twl_segment
     enum { STUB = 0x320, DENY = 0x1f4 };
     _Static_assert(STUB + sizeof(preview_stub) <= 0x3f8, "status overlap");
     uint32_t used=xulu_twl_word(s->header+0x210);
-    if (s->header[0x96] || s->header[0x97] || s->size>0x10000000 ||
+    if (s->header[0x96] || s->header[0x97] || s->size>0x20000000 ||
+        (s->size>0x10000000 && (!dual_lookup(xulu_twl_word(s->header+12)) ||
+            s->header[18]!=2 || s->header[20]!=12 || s->header[30])) ||
         used>s->size || (s->header[20]<=11 && s->size>(0x20000u<<s->header[20]))) return false;
     struct xulu_twl_segment images[4];
     if (!xulu_twl_layout(s,images,true) ||

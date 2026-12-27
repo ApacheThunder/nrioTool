@@ -369,13 +369,18 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
         puts("Could not read game header.");
         return XULU_TWL_FAILED;
     }
+    const uint32_t nand_id=xulu_nand_id(stage->header);
+    if ((stage->header[0x96] || stage->header[0x97]) && !nand_id) {
+        puts("Unknown NAND save layout.");
+        return XULU_TWL_FAILED;
+    }
     if (stage->size>0x10000000) {
 #ifdef XULU_MENU
         if (!dual_lookup(xulu_twl_word(stage->header+12))) {
             puts(XULU_MAP_SIZE_ERROR);
             return XULU_TWL_FAILED;
         }
-        if(enhanced || (ar_selected.count && ar_native)) {
+        if(!enhanced && ar_selected.count && ar_native) {
             puts("Large ROMs require DS mode.");
             return XULU_TWL_FAILED;
         }
@@ -390,7 +395,11 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
 #ifndef XULU_IRAI_MENU
     if (pokemon) enhanced=true;
 #endif
-    unsigned native_type=enhanced?xulu_launch_selector(path,stage->header+12):0;
+    unsigned native_type=enhanced && !nand_id?xulu_launch_selector(path,stage->header+12):0;
+    if(enhanced && stage->size>0x10000000 && native_type!=4) {
+        puts("Large ROM needs Flash 4 Mbit.");
+        return XULU_TWL_FAILED;
+    }
     const bool preview = enhanced && (pokemon || native_type==4);
 #ifdef XULU_IRAI_MENU
 #ifdef XULU_MENU
@@ -399,7 +408,7 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
         return XULU_TWL_FAILED;
     }
 #endif
-    if (stage->header[18]==3 && (!preview || !xulu_twl_only_cart(stage->header))) {
+    if (stage->header[18]==3 && ((!preview && !nand_id) || !xulu_twl_only_cart(stage->header))) {
         puts("Unsupported DSi cart layout.");
         return XULU_TWL_FAILED;
     }
@@ -422,12 +431,12 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
     unsigned overlay=0;
     if (!enhanced) {
         // Keep the stock DS save sequence ahead of bulk ROM reads.
-        save_type = xulu_launch_selector(path, header + 0x0c);
+        save_type = (header[0x96] || header[0x97]) ? 0 : xulu_launch_selector(path, header + 0x0c);
         if (stage->size>0x10000000 && save_type!=4) {
             puts("512 MiB profile needs a 4 Mbit save.");
             return XULU_TWL_FAILED;
         }
-        const enum xulu_stage_result saved = prepare_twl_save(path, save_type, enhanced, &overlay);
+        const enum xulu_stage_result saved = nand_id ? XULU_STAGE_READY : prepare_twl_save(path, save_type, enhanced, &overlay);
         if (saved == XULU_STAGE_CANCELLED) return XULU_TWL_CANCELLED;
         if (saved != XULU_STAGE_READY) {
             puts("Could not prepare game save.");
@@ -496,7 +505,7 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
         save_type=xulu_save_type(header+12);
 #endif
         {
-            const enum xulu_stage_result saved = prepare_twl_save(path, save_type, enhanced, &overlay);
+            const enum xulu_stage_result saved = nand_id ? XULU_STAGE_READY : prepare_twl_save(path, save_type, enhanced, &overlay);
             if (saved == XULU_STAGE_CANCELLED) return XULU_TWL_CANCELLED;
             if (saved != XULU_STAGE_READY) {
                 puts("Could not prepare game save.");
@@ -510,6 +519,7 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
         if (XULU_VERBOSE) puts("Could not prepare game map.");
         return XULU_TWL_FAILED;
     }
+    if (!xulu_check_nand_id(nand_id)) return XULU_TWL_FAILED;
     stage->magic = XULU_TWL_NATIVE_MAGIC;
     DC_FlushRange(stage, sizeof(*stage));
     xulu_start_status(save_type, overlay);

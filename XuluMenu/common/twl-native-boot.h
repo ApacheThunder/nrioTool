@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "retail-nand.h"
 
 enum { XULU_NATIVE_DSI = 1, XULU_NATIVE_DS_FROM_DSI = 2 };
 
@@ -84,7 +85,7 @@ static inline bool xulu_layout_segments(const struct xulu_twl_staging *stage,
 // code. Do not send downloadable applications through the Slot-1 route.
 static inline bool xulu_twl_only_cart(const uint8_t *h)
 {
-    if (h[0x12]!=3 || h[0x96] || h[0x97] || xulu_twl_word(h+0x234)!=0x00030000) return false;
+    if (h[0x12]!=3 || ((h[0x96] || h[0x97]) && !xulu_nand_id(h)) || xulu_twl_word(h+0x234)!=0x00030000) return false;
     for (unsigned i=0;i<4;i++) if (h[0x230+i]!=h[15-i]) return false;
     return true;
 }
