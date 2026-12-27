@@ -4,7 +4,7 @@
 
 #include <string.h>
 
-_Static_assert(XULU_MAP_MAX * sizeof(uint32_t) == XULU_RETAIL_TABLE_BYTES,
+_Static_assert(XULU_RETAIL_TABLE_BYTES == 0x10000,
                "Retail map must fit the stock address table");
 
 static bool valid_map_address(uint32_t word, uint32_t data_base, uint64_t nand_end)
@@ -75,7 +75,7 @@ enum xulu_slot_result xulu_find_stock_slot(const struct xulu_slot_io *io,
     if (!preferred || !matched) return XULU_SLOT_INVALID;
     *preferred = 0;
     *matched = false;
-    if (!io || !io->read || !map || !count || count > XULU_MAP_MAX ||
+    if (!io || !io->read || !map || !count || count > XULU_RETAIL_TABLE_BYTES / sizeof(uint32_t) ||
         (erase_bytes != 0x20000 && erase_bytes != 0x40000) ||
         data_base < XULU_RETAIL_END_SLOTS || nand_end <= data_base)
         return XULU_SLOT_INVALID;
@@ -124,7 +124,7 @@ enum xulu_slot_result xulu_publish_stock_slot(const struct xulu_slot_io *io,
     const uint32_t *map, uint32_t count)
 {
     if (!io || !io->read || !io->program || !io->erase || !map ||
-        !count || count > XULU_MAP_MAX ||
+        !count || count > XULU_RETAIL_TABLE_BYTES / sizeof(uint32_t) ||
         (erase_bytes != 0x20000 && erase_bytes != 0x40000) ||
         slot < XULU_RETAIL_FIRST_SLOT || slot >= XULU_RETAIL_END_SLOTS ||
         (slot - XULU_RETAIL_FIRST_SLOT) % XULU_RETAIL_SLOT_STEP ||
@@ -178,3 +178,5 @@ enum xulu_slot_result xulu_publish_stock_slot(const struct xulu_slot_io *io,
     }
     return XULU_SLOT_VERIFY_MISMATCH;
 }
+
+#include "../../../dual/pair.inc"

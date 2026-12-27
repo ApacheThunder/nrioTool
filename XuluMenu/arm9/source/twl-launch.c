@@ -1,4 +1,5 @@
 #include "twl-launch.h"
+#include "../../dual/validate.h"
 #ifdef XULU_MENU
 #include "cheats.h"
 #endif
@@ -368,9 +369,21 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
         puts("Could not read game header.");
         return XULU_TWL_FAILED;
     }
-    if (stage->size > XULU_ROM_MAX_BYTES) {
-        puts(XULU_MAP_SIZE_ERROR);
+    if (stage->size>0x10000000) {
+#ifdef XULU_MENU
+        if (!dual_lookup(xulu_twl_word(stage->header+12))) {
+            puts(XULU_MAP_SIZE_ERROR);
+            return XULU_TWL_FAILED;
+        }
+        if(enhanced || (ar_selected.count && ar_native)) {
+            puts("Large ROMs require DS mode.");
+            return XULU_TWL_FAILED;
+        }
+        const char *error=dual_validate(path,stage->size,stage->header);
+        if(error){puts(error);return XULU_TWL_FAILED;}
+#else
         return XULU_TWL_FAILED;
+#endif
     }
 #ifdef XULU_IRAI_PREVIEW
     const bool pokemon = bw_title(stage->header+12)!=NULL;
@@ -410,6 +423,10 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
     if (!enhanced) {
         // Keep the stock DS save sequence ahead of bulk ROM reads.
         save_type = xulu_launch_selector(path, header + 0x0c);
+        if (stage->size>0x10000000 && save_type!=4) {
+            puts("512 MiB profile needs a 4 Mbit save.");
+            return XULU_TWL_FAILED;
+        }
         const enum xulu_stage_result saved = prepare_twl_save(path, save_type, enhanced, &overlay);
         if (saved == XULU_STAGE_CANCELLED) return XULU_TWL_CANCELLED;
         if (saved != XULU_STAGE_READY) {
@@ -496,3 +513,14 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
     runNativeTwlRetail(slot, stage->size, xulu_twl_checksum(header, 0x160), enhanced);
     return XULU_TWL_FAILED;
 }
+
+#ifdef XULU_DUAL_PROBE
+// Stop before the filesystem, pending save and browser paths.
+bool dual_bus_init(void)
+{
+    uint32_t setup;
+    sysSetCardOwner(BUS_OWNER_ARM9);
+    return isDSiMode() && initialize_slot1(&setup) &&
+           xulu_stock_stage1_commands(setup) && xulu_stock_browser_init();
+}
+#endif

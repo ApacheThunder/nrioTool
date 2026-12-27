@@ -24,8 +24,8 @@ The [browser settings](docs/browser-plus.md) live on the cart.
 - The browser checks pending writeback on entry. If progress is missing,
   preserve the journal and capture a snapshot before another launch.
 - The DS route runs DS and compatible enhanced titles in DS mode.
-  The cart's retail map supports
-  up to 256 MiB. DSi-exclusive and NAND-save titles remain unsupported.
+  A single table covers 256 MiB. See [experimental dual maps](docs/dual-map.md)
+  for selected Black 2 and White 2 revisions up to 512 MiB. DSi-exclusive and NAND-save titles remain unsupported.
   [Experimental selector-4 support](BANKED-SAVES.md) requires existing stock
   bank metadata and a matching DS-mode ARM7 layout. GodMode9Nrio goes through
   the standard homebrew loader. Other TWL-only headers show a warning and offer

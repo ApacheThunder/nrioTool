@@ -4,7 +4,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#ifdef XULU_MENU
+enum { NRIO_LAUNCH_CHUNK = 0x4000, NRIO_LAUNCH_MAX = 32768 };
+#else
 enum { NRIO_LAUNCH_CHUNK = 0x4000, NRIO_LAUNCH_MAX = 0x10000 / 4 };
+#endif
 enum nrio_launch_chain_result {
     NRIO_LAUNCH_CHAIN_OK, NRIO_LAUNCH_CHAIN_IO, NRIO_LAUNCH_CHAIN_LAYOUT,
     NRIO_LAUNCH_CHAIN_INVALID, NRIO_LAUNCH_CHAIN_CANCELLED,

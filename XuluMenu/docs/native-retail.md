@@ -39,21 +39,10 @@ for possible DS-compatible homebrew. DSiWare is outside this retail path.
 
 ## Retail ROM size limit
 
-The current limit is **256 MiB (268,435,456 bytes)**. The launcher uses
-the actual file length and checks the FAT chain. A file that fits can
-still fail if its chain extends beyond the table. The DSi browser stops
-oversized retail launches before preparing that game's save, reading
-its executable segments or publishing a map. Earlier pending saves
-can still be written back when the browser starts.
-
-The 64 KiB table holds 16,384 four-byte addresses. Each address covers
-16 KiB of game data. A 512 MiB file would require twice the entries.
-The 128 KiB distance between slots does not establish support for a
-larger table. The slot validator rejects data past the first 64 KiB,
-and the DS ARM7 loader reads exactly 64 KiB into VRAM with a separate
-stack reservation. Increasing the ARM9 array alone would leave both
-constraints in place. Larger maps would also require evidence that the
-cart can address later chunks during gameplay.
+Each 64 KiB table contains 16,384 four-byte addresses. Each address covers
+16 KiB for a total of 256 MiB. [Dual-map games](dual-map.md) use a second
+table and switch inside the SDK read path. The same per-table bounds apply
+to both. Earlier pending saves can still be written back on browser startup.
 
 ## NAND map publication
 

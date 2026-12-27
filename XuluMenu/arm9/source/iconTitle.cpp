@@ -30,6 +30,7 @@
 #include "save-library.h"
 #include "startup-review.h"
 #include "native/rom-map.h"
+#include "../../dual/profiles.h"
 #include "native/bw-profile.h"
 #include "../../common/twl-native-boot.h"
 #include "native/sdk5-layout.h"
@@ -375,10 +376,22 @@ static const char *bankOverride(const char *game,bool enabled) {
 }
 #endif
 
+static bool dualCandidate(const Banner &b,uint32_t bytes) {
+#ifdef XULU_MENU
+    uint32_t id;
+    memcpy(&id,b.gameCode,4);
+    return b.unit==2 && !b.nand && !b.revision && bytes>0x10000000 &&
+           bytes<=0x20000000 && dual_lookup(id);
+#else
+    (void)b; (void)bytes;
+    return false;
+#endif
+}
+
 static const char *gameWarning(uint32_t bytes,bool only,bool nand,bool enhanced,unsigned type,
                                bool bw=false,const char *rom=nullptr) {
     if (only && (!enhanced || type!=4 || nand)) return nand?"NAND saves unsupported":"DSi-only: needs 4 Mbit layout";
-    if (bytes>XULU_ROM_MAX_BYTES) return "Over 256 MiB map limit";
+    if (bytes>0x10000000u) return "Over 256 MiB map limit";
     if (nand) return "NAND saves unsupported";
     if (enhanced && bw && type!=4) return "Check 4 Mbit save setting";
     if (enhanced && type==4 && !bw && !nativeBankFile(rom)) return "Unknown ARM7 save layout";
@@ -396,7 +409,11 @@ static const char *gameWarning(uint32_t bytes,bool only,bool nand,bool enhanced,
 bool browserLaunchReview(const char *name, bool *dsOnce) {
     if (dsOnce) *dsOnce=false;
     const Banner &b=view->entries[view->active];
-    if (!b.nand && b.unit!=2 && b.unit!=3 && view->fileBytes<=XULU_ROM_MAX_BYTES) return true;
+    if (dualCandidate(b,view->fileBytes)) {
+        if(dsOnce)*dsOnce=true;
+        return true;
+    }
+    if (!b.nand && b.unit!=2 && b.unit!=3 && view->fileBytes<=0x10000000u) return true;
     auto kind=xuluNdsKind(name);
     if (kind==XULU_NDS_HOMEBREW) return true;
     if (kind==XULU_NDS_TWL_ONLY && !isDSiMode()) return true; // existing homebrew fallback
@@ -436,7 +453,7 @@ bool browserLaunchReview(const char *name, bool *dsOnce) {
         return answer==KEY_A;
     }
     if (!warning) return true;
-    bool canTry=b.nand && kind!=XULU_NDS_TWL_ONLY && view->fileBytes<=XULU_ROM_MAX_BYTES;
+    bool canTry=b.nand && kind!=XULU_NDS_TWL_ONLY && view->fileBytes<=0x10000000u;
     // Only offer a one-shot fallback if the DS checks independently pass.
     const bool allowDS=dsOnce && kind==XULU_NDS_TWL_ENHANCED && enhanced && !gameWarning(view->fileBytes,false,b.nand,false,0);
     drawMenu("Launch check",allowDS?"A  DS mode once    B  Back":canTry?"B  Back    A  Launch anyway":"A / B  Back",nullptr);
@@ -447,7 +464,7 @@ bool browserLaunchReview(const char *name, bool *dsOnce) {
         option(5,"Launch setting stays DSi.",nullptr,false);
     } else if (canTry) option(4,"Progress may be lost.",nullptr,false);
     else if (kind==XULU_NDS_TWL_ONLY) option(4,"Check Game Info with X.",nullptr,false);
-    else if (view->fileBytes>XULU_ROM_MAX_BYTES) {
+    else if (view->fileBytes>0x10000000u) {
         option(4,"Check padding on your PC.",nullptr,false);
         option(5,"Use rom-map-audit.py",nullptr,false);
     }
@@ -489,7 +506,8 @@ const char *browserLaunchMode(const char *name) {
     if (!absoluteName(name,path) || strlen(name)+5>=sizeof(save)) return "Path too long";
     const Banner &b=view->entries[view->active];
     const bool only=kind==XULU_NDS_TWL_ONLY;
-    const bool canChoose=isDSiMode() && kind==XULU_NDS_TWL_ENHANCED;
+    const bool dual=dualCandidate(b,view->fileBytes);
+    const bool canChoose=!dual && isDSiMode() && kind==XULU_NDS_TWL_ENHANCED;
     const bool stored=forcedDS.find(path)>=0;
     bool ds=stored,verbose=verboseGames.find(path)>=0;
     int selected=canChoose?0:1;
@@ -497,13 +515,14 @@ const char *browserLaunchMode(const char *name) {
     snprintf(heading,sizeof heading,"%.4s   Rev %u   %s",(const char *)b.gameCode,
              unsigned(b.revision),only?"DSI":kind==XULU_NDS_TWL_ENHANCED?"DSi-E":"NDS");
     unsigned chunks=view->fileBytes/16384+(view->fileBytes%16384!=0);
-    snprintf(mapping,sizeof mapping,"%u chunks",chunks);
+    if(dual) strcpy(mapping,"2 x 256 MiB");
+    else snprintf(mapping,sizeof mapping,"%u chunks",chunks);
     const char *repairs=repairFiles(name);
     const unsigned dsType=xulu_launch_selector(name,b.gameCode);
     const char *types[]={"None","EEP 4 Kbit","EEP 64/512K","Flash 2 Mbit","Flash 4 Mbit"};
     const bool bw=nativeBW(name,b,view->fileBytes);
     const bool compatible=isDSiMode() && !b.nand && (only || canChoose) &&
-        view->fileBytes<=XULU_ROM_MAX_BYTES && (bw || nativeBankFile(name));
+        view->fileBytes<=0x10000000u && (bw || nativeBankFile(name));
     const bool candidate=compatible && dsType==4;
 #ifdef XULU_IRAI_MENU
     const bool overrideOption=compatible && xulu_save_type(b.gameCode)!=4;
@@ -511,7 +530,7 @@ const char *browserLaunchMode(const char *name) {
     for (;;) {
         bool enhanced=only?candidate:canChoose && !ds;
         unsigned type=dsType;
-        const char *warning=gameWarning(view->fileBytes,only,b.nand,enhanced,type,bw,name);
+        const char *warning=dual?(type==4?nullptr:"Needs Flash 4 Mbit"):gameWarning(view->fileBytes,only,b.nand,enhanced,type,bw,name);
         strcpy(save,name);
         char *ext=strrchr(save,'.');
         if (!ext) return "Invalid filename";
@@ -534,7 +553,7 @@ const char *browserLaunchMode(const char *name) {
         while (*tail && ui::measure(tail)>230) ui::next(tail);
         if ((!only || candidate) && type && !b.nand && !(enhanced && type==4 && !candidate))
             ui::label(view->lower,10,121,235,tail,white);
-        ui::label(view->lower,10,139,235,warning?warning:canChoose?
+        ui::label(view->lower,10,139,235,warning?warning:dual?"Dual map test. Uses DS save.":canChoose?
             "DS and DSi saves are separate.":"Settings apply to this file only.",warning?gold:ice);
 #ifdef XULU_MENU
 #ifdef XULU_IRAI_MENU

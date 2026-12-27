@@ -29,4 +29,5 @@ enum xulu_slot_result xulu_publish_stock_slot(const struct xulu_slot_io *,
     uint32_t slot, uint32_t erase_bytes, uint32_t data_base, uint64_t nand_end,
     const uint32_t *map, uint32_t count);
 
+enum xulu_slot_result xulu_publish_pair(const struct xulu_slot_io *, uint32_t, uint32_t, uint64_t, const uint32_t *, uint32_t [2]);
 #endif

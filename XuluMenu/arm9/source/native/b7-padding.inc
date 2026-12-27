@@ -7,7 +7,7 @@ static unsigned padding_entries(const uint8_t *header, uint32_t bytes)
     memcpy(&used,header+0x80,sizeof used);
     // The capacity describes the cartridge, not the end of game data.
     // Do not fill in bytes that the header still declares in use.
-    if (exponent > 11 || used < BANK_CHUNK || used > bytes) return 0;
+    if (exponent > 12 || used < BANK_CHUNK || used > bytes) return 0;
     unsigned entries = (128u * 1024 / BANK_CHUNK) << exponent;
     return entries <= XULU_MAP_MAX && entries > (bytes-1)/BANK_CHUNK+1 ? entries : 0;
 }

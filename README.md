@@ -22,6 +22,8 @@ boot the cart menu, let saving finish, then reopen nrioTool and select
 **Install XuluDisk** again. The separate read-only review remains available
 in **Utility Menu → XuluDisk Manager**.
 
+For the experimental [dual-map game launcher](XuluMenu/docs/dual-map.md), update XuluMenu only. No XuluDisk installation is needed.
+
 ## List of Known Carts
 
 <p align="center">

@@ -5,6 +5,17 @@
 static bool ram(uint32_t a, unsigned n) {
     return a >= 0x02000000 && a <= 0x02380000-n;
 }
+// After installation the IRQ literal offset is no longer needed.
+// In dual-map games the loader replaces it with the command hook address.
+static bool writable(const struct ar_list *codes, uint32_t a, unsigned n) {
+    if (!ram(a,n)) return false;
+    uint32_t hook=codes->site;
+    if (hook<0x02000000 || hook>=0x02380000) return true;
+    return (a+n<=0x02004940 || a>=0x02004960) &&
+           (a+n<=0x02004980 || a>=0x02004984) &&
+           (a+n<=0x02004a00 || a>=0x02004d40) &&
+           (a+n<=hook || a>=hook+8);
+}
 static uint32_t load(uint32_t a, unsigned n) {
     if (n==4) return *(volatile uint32_t *)a;
     if (n==2) return *(volatile uint16_t *)a;
@@ -29,7 +40,7 @@ void ar_tick(const struct ar_list *codes) {
             if (v>512 || (v+7)/8>count-pc-1) return;
             if (!skip) {
                 a+=offset;
-                if (!ram(a,v) || budget<v) return;
+                if (!writable(codes,a,v) || budget<v) return;
                 budget-=v;
                 const uint8_t *src=(const uint8_t *)&codes->line[pc+1];
                 for (unsigned i=0;i<v;i++) store(a+i,1,src[i]);
@@ -54,7 +65,7 @@ void ar_tick(const struct ar_list *codes) {
         else if (t<=2) {
             unsigned n=4u>>t;
             a+=offset;
-            if (!ram(a,n) || a&(n-1)) return;
+            if (!writable(codes,a,n) || a&(n-1)) return;
             store(a,n,v);
         } else if (t==11) {
             a+=offset;
@@ -70,9 +81,9 @@ void ar_tick(const struct ar_list *codes) {
             a=v+offset;
             if (!ram(a,n) || a&(n-1)) return;
             if (d>=0xd9) data=load(a,n);
-            else { store(a,n,data); offset+=n; }
+            else { if(!writable(codes,a,n))return; store(a,n,data); offset+=n; }
         } else if (t==15) {
-            if (v>512 || !ram(a,v) || !ram(offset,v) || budget<v) return;
+            if (v>512 || !writable(codes,a,v) || !ram(offset,v) || budget<v) return;
             budget-=v;
             for (unsigned i=0;i<v;i++) store(a+i,1,load(offset+i,1));
         } else return;

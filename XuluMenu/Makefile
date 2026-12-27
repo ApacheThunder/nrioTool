@@ -60,7 +60,7 @@ arm7/xulumenu-twl.elf: arm7/Makefile $(wildcard arm7/source/* arm7/include/* arm
 
 #---------------------------------------------------------------------------------
 # Both launchers use the same browser. Only the optional bridge embeds recovery.
-arm9/xulumenu-twl.elf: bootloader
+arm9/xulumenu-twl.elf: bootloader data/dual.bin
 	$(MAKE) -C arm9 TARGET=xulumenu-twl BUILD=build-menu TWL_BUILD=1 ROLE=MENU
 
 .PHONY: split
@@ -94,3 +94,7 @@ clean:
 	rm -f $(TARGET).nds xulumenu.dsi
 
 include cheats/build.mk
+data/dual.bin: dual/engine.s dual/runtime.c dual/link.ld | data
+	$(DEVKITARM)/bin/arm-none-eabi-gcc -mcpu=arm946e-s -marm -O2 -ffreestanding -nostdlib -Wl,-T,dual/link.ld dual/engine.s dual/runtime.c -o data/dual.elf
+	$(DEVKITARM)/bin/arm-none-eabi-nm data/dual.elf | grep '^023fa06c .* target$$'
+	$(DEVKITARM)/bin/arm-none-eabi-objcopy -O binary data/dual.elf $@

@@ -2,6 +2,8 @@
 
 Action Replay support is experimental. **Back up your save before turning on a code.** Codes can change progress permanently, even if you later switch them off. Use codes for your exact game, region and revision. Test one at a time, offline.
 
+[Dual-map games](dual-map.md) use the DS selection even when launched from the DSi SD. Test with codes disabled first.
+
 ## Set up the game
 
 1. Update XuluMenu using the file installer in nrioTool. An XuluDisk firmware update is optional.

@@ -1,5 +1,6 @@
 #include "save-type.h"
 #include "bw-profile.h"
+#include "../../../dual/profiles.h"
 #include <stdbool.h>
 
 #include <stdio.h>
@@ -34,7 +35,9 @@ unsigned xulu_save_type(const uint8_t code[4])
     }
 
     // Save capacity is independent of the ARM7 matcher. Explicit profiles win.
-    if (special || bw_title(code) || !memcmp(code,"IREO",4) || !memcmp(code,"IRDO",4)) return 4;
+    uint32_t identity;
+    memcpy(&identity,code,4);
+    if (special || bw_title(code) || dual_lookup(identity)) return 4;
     uint32_t key = (uint32_t)code[0] << 24 | (uint32_t)code[1] << 16 |
                    (uint32_t)code[2] << 8 | code[3];
     unsigned begin = 0, end = sizeof(defaults) / sizeof(defaults[0]);
