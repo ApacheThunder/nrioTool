@@ -7,7 +7,10 @@
 // Action Replay runtime owns the following page until power-off.
 #define DUAL_BOOT 0x023fa000u
 #define DUAL_AR_STAGE 0x1000u
-#define AR_STAGE 0x06038000u
+// Keep DS staging above the full 64 KiB retail map. Native DSi does
+// not load this map and retains its original installer address.
+#define AR_STAGE 0x0603a000u
+#define DS_STAGE_HALFWORDS ((AR_STAGE-0x06020000u)/2u)
 #define AR_OFFSET 0x800u
 #define AR_LINES 128
 struct ar_line { uint32_t op, value; };

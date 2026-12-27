@@ -39,7 +39,7 @@ for stem in ('Direct-XuluDisk','Trace-Boot','Test-USB','Run-DSi','Run-1GiB','Run
     if (a.winbuild/name).read_bytes()!=data:
         raise ValueError('Rebuild stale '+name)
     items[name]=data
-for name in ('WINDOWS.md','DSI.md','LAB12.md','LAB13.md','LAB15.md','LAB16.md','LAB18.md',
+for name in ('LAB19.md','diagnose.py','WINDOWS.md','DSI.md','LAB12.md','LAB13.md','LAB15.md','LAB16.md','LAB18.md',
              'TIMING.md','import-cart.py','boot/captures.py','benchmark/README.md',
              'benchmark/measure-switch.py'):
     items[name]=(ncard/name).read_bytes()

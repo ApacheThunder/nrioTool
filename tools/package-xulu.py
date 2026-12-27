@@ -62,7 +62,8 @@ def verify_driver(root, vendor):
 def package(menu, output):
     vendor = ROOT / "XuluMenu"
     common = verify_driver(ROOT, vendor)
-    shared = ["arm9/source/cheats.c", "arm9/source/iconTitle.cpp", "arm9/source/native/compact-save.inc", "cheats/runtime.c", "arm9/source/native/sdk5-layout.h",
+    shared = ["common/ar.h", "bootloader/load.ld", "bootloader/source/boot.c",
+              "arm9/source/native/save-types.inc", "arm9/source/cheats.c", "arm9/source/iconTitle.cpp", "arm9/source/native/compact-save.inc", "cheats/runtime.c", "arm9/source/native/sdk5-layout.h",
               "arm9/source/dsi-content.h", "arm9/source/startup-review.h", "arm9/source/native/irai-stage.h", "arm9/source/native/compact-native.h",
               "arm9/source/native/compact-native.inc", "xmenu.dat", "xulumenu.dsi"]
     for pattern in ("dual/*", "arm9/source/native/b7*", "arm9/nrio-driver/**/*"):

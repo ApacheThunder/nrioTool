@@ -1220,7 +1220,9 @@
     {0x415a5a4au, 3},
     {0x5542524au, 3},
     {0x55425250u, 3},
+    {0x56324756u, 4}, /* V2GV 512 KiB Flash, DS and DSi menu replay */
     {0x56425653u, 1}, /* VBVS 512-byte EEPROM, virtual cart read/write test */
+    {0x56444545u, 4}, /* VDEE 512 KiB Flash, DS journal and Continue replay */
     {0x59375745u, 1}, /* Y7WE cross-check */
     {0x5941324au, 1}, /* YA2J cross-check */
     {0x59413345u, 1}, /* YA3E cross-check */

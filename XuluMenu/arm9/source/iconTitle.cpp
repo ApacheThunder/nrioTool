@@ -28,7 +28,6 @@
 #include "browser-state.h"
 #include "cheats.h"
 #include "save-library.h"
-#include "startup-review.h"
 #include "dsi-content.h"
 #include "native/rom-map.h"
 #include "../../dual/profiles.h"
@@ -487,17 +486,6 @@ bool browserLaunchReview(const char *name, bool *dsOnce,bool graphics) {
     const char *warning=gameWarning(view->fileBytes,kind==XULU_NDS_TWL_ONLY,b.nand,enhanced,
                                     enhanced?xulu_launch_selector(name,b.gameCode):0,
                                     nativeBW(name,b,view->fileBytes),name);
-    if (!warning && xulu_startup_review(name,b.gameCode)) {
-        drawMenu("Startup warning","B Back    A Try anyway",nullptr);
-        option(0,name,nullptr,false);
-        option(2,"Stalled in melonDS",nullptr,true);
-        option(3,"DeSmuME passed startup.",nullptr,false);
-        option(4,"Cart startup unverified.",nullptr,false);
-        option(5,"Save setup has not started.",nullptr,false);
-        int answer;
-        do { answer=input(); } while (!(answer&(KEY_A|KEY_B)));
-        return answer==KEY_A;
-    }
     if (!warning) return true;
     bool canTry=b.nand && kind!=XULU_NDS_TWL_ONLY && view->fileBytes<=0x10000000u;
     // Only offer a one-shot fallback if the DS checks independently pass.

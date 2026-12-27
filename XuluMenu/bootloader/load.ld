@@ -167,7 +167,9 @@ SECTIONS
 		*(.retail_scratch)
 		__retail_scratch_end = .;
 	} >vram
-	ASSERT(__retail_scratch_end + 0x1000 <= __sp_usr,
+	ASSERT(__retail_scratch_end <= 0x0603a000, "Retail map overlaps DS staging")
+    ASSERT(0x0603c000 + 0x1000 <= __sp_usr, "DS staging overlaps stack")
+    ASSERT(__retail_scratch_end + 0x1000 <= __sp_usr,
 	       "ARM7 loader needs 4 KiB of stack above the retail map")
 
 	/* Stabs debugging sections.  */

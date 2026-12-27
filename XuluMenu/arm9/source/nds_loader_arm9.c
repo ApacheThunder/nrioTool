@@ -320,12 +320,12 @@ static void stage_native_loader(uint32_t slot, uint32_t size, uint32_t headerHas
     if ((mode==0 || mode==XULU_NATIVE_DS_FROM_DSI) && size>0x10000000 && slot!=XULU_DS_HOMEBREW_SLOT) {
         extern uint32_t dual_upper_slot;
         vramcpy(LCDC_BANK_D,arload_bin,arload_bin_size);
-        vramcpy(LCDC_BANK_D+0xc000,dual_bin,dual_bin_size);
-        volatile u32 *config=(volatile u32 *)(LCDC_BANK_D+0xc000+0xf00/2);
+        vramcpy(LCDC_BANK_D+DS_STAGE_HALFWORDS,dual_bin,dual_bin_size);
+        volatile u32 *config=(volatile u32 *)(LCDC_BANK_D+DS_STAGE_HALFWORDS+0xf00/2);
         config[0]=dual_upper_slot;
         config[1]=ar_selected.count;
         if (ar_selected.count) {
-            u16 *ar=LCDC_BANK_D+0xc000+DUAL_AR_STAGE/2;
+            u16 *ar=LCDC_BANK_D+DS_STAGE_HALFWORDS+DUAL_AR_STAGE/2;
             vramcpy(ar,arengine_bin,arengine_bin_size);
             vramcpy(ar+AR_OFFSET/2,&ar_selected,sizeof ar_selected);
         }
@@ -341,8 +341,8 @@ static void stage_native_loader(uint32_t slot, uint32_t size, uint32_t headerHas
         writeAddr((data_t*)LCDC_BANK_D,0x18c0c,check);
     } else if (!ar_native && ar_selected.count && slot!=XULU_DS_HOMEBREW_SLOT && mode!=XULU_NATIVE_DSI) {
         vramcpy(LCDC_BANK_D,arload_bin,arload_bin_size);
-        vramcpy(LCDC_BANK_D+0xc000,arengine_bin,arengine_bin_size);
-        vramcpy(LCDC_BANK_D+0xc000+AR_OFFSET/2,&ar_selected,sizeof ar_selected);
+        vramcpy(LCDC_BANK_D+DS_STAGE_HALFWORDS,arengine_bin,arengine_bin_size);
+        vramcpy(LCDC_BANK_D+DS_STAGE_HALFWORDS+AR_OFFSET/2,&ar_selected,sizeof ar_selected);
     } else
 #endif
     vramcpy(LCDC_BANK_D, load_bin, load_bin_size);

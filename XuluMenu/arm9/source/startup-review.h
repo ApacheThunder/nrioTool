@@ -5,8 +5,8 @@
 #include <string.h>
 #include "../../common/twl-native-boot.h"
 
-// Only match the observed startup bytes. A title, file size or missing
-// marker by itself cannot establish that a particular copy will fail.
+// Match only the startup prefixes in the tested emulator fixtures.
+// This is offline evidence, never a launch restriction.
 static inline bool xulu_startup_review(const char *path, const uint8_t *code)
 {
     uint32_t known;

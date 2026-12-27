@@ -86,6 +86,7 @@ extern unsigned long argStart;
 extern unsigned long argSize;
 extern unsigned long dsiSD;
 extern unsigned long dsiMode;
+#include "../../dual/profiles.h"
 extern unsigned long retailSlot, retailSize, retailHeaderHash, homebrewB7Slot;
 
 #define FW_READ        0x03
@@ -582,7 +583,12 @@ static unsigned load_native_retail(void)
     struct retail_segment images[2];
     ARM9_START_FLAG = 0x21;
     if (retailSlot < 0x300000 || retailSlot >= 0x400000 || (retailSlot & 0x1ffff)) return 0x11;
-    if (retailSize < 512 || retailSize > 0x10000000 || !load_retail_map(retailSlot)) return 0x11;
+#ifdef XULU_AR_LOADER
+    const u32 maxSize=0x20000000;
+#else
+    const u32 maxSize=0x10000000;
+#endif
+    if (retailSize < 512 || retailSize > maxSize || !load_retail_map(retailSlot)) return 0x11;
     const u8 open[8] = {0, 0, 0, 0, 0, 0xb4, 0x0f, 0xc1};
     if (!retail_card_transfer(open, 0xaf000000, &reply, 1)) return 0x11;
     ARM9_START_FLAG = 0x22;
@@ -604,13 +610,48 @@ static unsigned load_native_retail(void)
 #endif
 
 #ifdef XULU_AR_LOADER
-    const struct ar_list *list=(const struct ar_list *)(AR_STAGE+AR_OFFSET);
-    if (images[1].destination!=0x02380000 || list->site<4 || list->site>=512 ||
-        (list->site&3) || list->site+4>images[1].length) return 0x13;
-    u32 *literal=(u32 *)(images[1].destination+list->site);
-    if (literal[-1]!=0x0380fffc || *literal!=list->original) return 0x13;
-    copyLoop((u32 *)AR_BASE,(const u32 *)AR_STAGE,AR_OFFSET+sizeof(*list));
-    *literal=AR_BASE;
+    const bool dual=retailSize>0x10000000;
+    u32 codes=0;
+    if (dual) {
+        volatile u32 *site=(volatile u32 *)0x02004980;
+        const struct dual_profile *p=dual_lookup(header[3]);
+        u32 upper=*(volatile u32*)(AR_STAGE+0xf00);
+        if (!p || *site!=p->call || upper<0x300000 || upper>=0x400000 ||
+            (upper&0x1ffff) || upper==retailSlot) return 0x13;
+        copyLoop((u32*)DUAL_BOOT,(const u32*)AR_STAGE,0xf00);
+        clear_words(DUAL_BOOT+0xf00,DUAL_BOOT+0x1000);
+        *(volatile u32*)(DUAL_BOOT+0xf00)=p->hook;
+        *(volatile u32*)(DUAL_BOOT+0xf04)=retailSlot;
+        *(volatile u32*)(DUAL_BOOT+0xf08)=upper;
+        *(volatile u32*)(DUAL_BOOT+0x6c)=0x02004988+((*site&0xffffff)<<2);
+        *site=0xeb000000u|((DUAL_BOOT-0x02004988u)>>2);
+        codes=*(volatile u32*)(AR_STAGE+0xf04);
+    }
+    if (!dual || codes) {
+        const u32 stage=AR_STAGE+(dual?DUAL_AR_STAGE:0);
+        const struct ar_list *list=(const struct ar_list *)(stage+AR_OFFSET);
+        if (images[1].destination!=0x02380000 || list->site<4 || list->site>=512 ||
+            (list->site&3) || list->site+4>images[1].length) return 0x13;
+        u32 *literal=(u32 *)(images[1].destination+list->site);
+        if (literal[-1]!=0x0380fffc || *literal!=list->original) return 0x13;
+        if (!list->count || list->count>AR_LINES) return 0x13;
+        if (dual) {
+            // Reserve the top page before the SDK5 heap clear. Both
+            // possible arena ceilings must leave the IRQ engine intact.
+            u32 *arm=(u32*)images[1].destination;
+            if (codes!=list->count || list->site!=0x178 || images[1].length!=0x28f84 ||
+                arm[0x6164/4]!=0x159f004c || arm[0x6168/4]!=0x059f004c ||
+                arm[0x61b8/4]!=0x02ffc000 || arm[0x61bc/4]!=0x02fff000 ||
+                arm[0x622c/4]!=0x02ff9e04) return 0x13;
+            arm[0x61b8/4]=arm[0x61bc/4]=AR_BASE+0xc00000;
+        }
+        copyLoop((u32 *)AR_BASE,(const u32 *)stage,AR_OFFSET+sizeof(*list));
+        if (dual) {
+            struct ar_list *installed=(struct ar_list *)(AR_BASE+AR_OFFSET);
+            installed->site=dual_lookup(header[3])->hook;
+        }
+        *literal=AR_BASE;
+    }
 #endif
     // In DS mode the libnds transfer region aliases the SDK's cached
     // cart header at 027ff000. Button state at +0x0c looks like a game
