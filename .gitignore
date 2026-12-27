@@ -57,3 +57,5 @@ title/
 *.lnk
 Thumbs.db
 desktop.ini
+
+/.xulu-local.mk

@@ -23,6 +23,7 @@ NITRO_STAGE := build/nitrofs
 #GAME_SUBTITLE2 := http://devitpro.org
 
 include $(DEVKITARM)/ds_rules
+-include .xulu-local.mk
 
 .PHONY: data bundle bootloader clean
 

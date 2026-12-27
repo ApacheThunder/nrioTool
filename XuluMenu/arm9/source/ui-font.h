@@ -23,6 +23,9 @@ inline unsigned lookup(const uint32_t (&values)[N],unsigned c) {
 }
 #endif
 
+#ifdef XULU_APFIX
+#include "ui-compact.h"
+#endif
 inline const uint8_t *glyph(unsigned c) {
     unsigned i='?'-32;
     if (c>=32 && c<=126) i=c-32;
@@ -34,9 +37,14 @@ inline const uint8_t *glyph(unsigned c) {
     else if (c==0x2014) i=195;
 #ifndef XULU_BRIDGE
     else {
+#ifdef XULU_APFIX
+        unsigned offset=compact.find(c);
+        return extraAtlas+(offset==~0u?compact.find(0x25a1):offset);
+#else
         unsigned at=lookup(extraPoints,c);
         if (at==sizeof(extraPoints)/sizeof(*extraPoints)) at=lookup(extraPoints,0x25a1);
         return extraAtlas+extraOffsets[at];
+#endif
     }
 #endif
     return atlas+offsets[i];

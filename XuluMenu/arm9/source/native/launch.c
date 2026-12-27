@@ -437,11 +437,21 @@ static bool read_checked_chunk(uint32_t lba, void *buf, unsigned bytes)
 #include "../../../dual/validate.h"
 #ifdef XULU_MENU
 #include "b7-overlay.inc"
+#ifdef XULU_APFIX
+#include "b7-apfix.inc"
+#endif
 #endif
 
 static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mounted_nrio, unsigned banked, bool retail)
 {
     if (st->st_size > 0x10000000 && !retail) return 0;
+#ifdef XULU_APFIX
+    char autoCache[32]={0};
+    if (retail && !ap_prepare(path,st->st_size,autoCache)) {
+        puts("Cannot prepare data overlay.\nCheck space or use .NOAP");
+        return 0;
+    }
+#endif
     uint32_t *map = malloc(XULU_MAP_MAX * sizeof(*map));
     if (!map) {
         puts("Not enough memory.");
@@ -493,7 +503,11 @@ rebuild: ;
         // Fingerprint the original file before overlay substitution or FTL translation.
         uint32_t chain = banked ? b7_hash(map, result.entries * sizeof(*map)) : 0;
 #ifdef XULU_MENU
-        if (retail && !xov_apply(path,read,(void *)disk,header,bytes,map,&chain)) {
+        const char *source=path;
+#ifdef XULU_APFIX
+        if (*autoCache) source=autoCache;
+#endif
+        if (retail && !xov_apply(source,read,(void *)disk,header,bytes,map,&chain)) {
             puts("Invalid .XOV overlay.\nRemove or rebuild the cache.");
             goto done;
         }

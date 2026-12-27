@@ -60,7 +60,11 @@ arm7/xulumenu-twl.elf: arm7/Makefile $(wildcard arm7/source/* arm7/include/* arm
 
 #---------------------------------------------------------------------------------
 # Both launchers use the same browser. Only the optional bridge embeds recovery.
-arm9/xulumenu-twl.elf: bootloader data/dual.bin
+.PHONY: apfix
+apfix: | data
+	$(PYTHON) tools/build-apfix.py
+
+arm9/xulumenu-twl.elf: bootloader data/dual.bin apfix
 	$(MAKE) -C arm9 TARGET=xulumenu-twl BUILD=build-menu TWL_BUILD=1 ROLE=MENU
 
 .PHONY: split

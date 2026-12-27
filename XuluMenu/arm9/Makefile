@@ -35,6 +35,7 @@ ifneq ($(ROLE),)
 CFLAGS += -DXULU_$(ROLE)
 endif
 ifeq ($(TARGET),xulumenu-twl)
+CFLAGS += -DXULU_APFIX
 ifneq ($(BANK_CHECK),1)
 CFLAGS += -DXULU_IRAI_MENU -DXULU_IRAI_PREVIEW -DXULU_IRAI_WRITE
 endif

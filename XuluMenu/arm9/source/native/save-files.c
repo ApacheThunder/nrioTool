@@ -147,6 +147,16 @@ bool xulu_create_fix(const char *name, const uint8_t *data, unsigned bytes)
     bool found;
     char path[XULU_SAVE_PATH_BYTES+24];
 #ifndef XULU_BRIDGE
+#ifdef XULU_APFIX
+    // Generated caches use a dedicated content-derived name. Never replace
+    // a differing file, even on a name collision or a failed prior copy.
+    if (!strncmp(name,"fat:/DSYSTEM/",13) && strlen(name)==25 &&
+        !strcmp(name+21,".XOV") && strspn(name+13,"0123456789ABCDEF")==8) {
+        if (!data || bytes<2*BANK_CHUNK || bytes%BANK_CHUNK || memcmp(data,"XOV1",4) ||
+            !regular_or_missing(name,&found)) return false;
+        if (found) return matches_file(name,data,bytes,NULL);
+    } else
+#endif
     if (!strcmp(name,XULU_PAD_PATH)) {
         if (!data || bytes!=BANK_CHUNK) return false;
         for (unsigned i=0;i<bytes;i++) if (data[i]!=0xff) return false;
