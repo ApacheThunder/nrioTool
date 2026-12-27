@@ -7,7 +7,7 @@ static unsigned ap32(const uint8_t *p) { return ap16(p) | ap16(p+2)<<16; }
 // Pass one collects unique sorted chunks. Pass two applies records in file
 // order, including overlaps and records straddling a 16 KiB boundary.
 static bool ap_records(const uint8_t *p, unsigned n, const uint32_t *h, uint32_t bytes,
-                       unsigned *keys, unsigned *count, uint8_t *out)
+                       unsigned *keys, unsigned *count, uint8_t *out, struct xov_policy policy)
 {
     unsigned start=h[8], len=h[11], end=h[12], budget=XOV_LIMIT*BANK_CHUNK;
     if (start<512 || !len || end>bytes || start>end || len>end-start ||
@@ -29,7 +29,8 @@ static bool ap_records(const uint8_t *p, unsigned n, const uint32_t *h, uint32_t
         while (left) {
             unsigned index=at/BANK_CHUNK, col=at%BANK_CHUNK, take=BANK_CHUNK-col;
             if (take>left) take=left;
-            if (!xov_allowed(h,index,bytes)) return false;
+            unsigned lo,hi;
+            if (!xov_window(h,index,bytes,policy,&lo,&hi) || col<lo || col+take>hi) return false;
             unsigned j=0;
             while (j<*count && keys[j]<index) j++;
             if (j==*count || keys[j]!=index) {
@@ -54,7 +55,7 @@ static bool ap_records(const uint8_t *p, unsigned n, const uint32_t *h, uint32_t
 
 // Return a cache path only after validation and readback. An unsupported
 // entry takes the ordinary unmodified route. I/O failures stop launch.
-static bool ap_prepare(const char *path, unsigned bytes, char cache[32])
+static bool ap_prepare(const char *path, unsigned bytes, char cache[32], struct xov_policy policy)
 {
     char name[264];
     size_t n=strlen(path);
@@ -91,7 +92,7 @@ static bool ap_prepare(const char *path, unsigned bytes, char cache[32])
     if (pos>AP_BYTES || len>AP_BYTES-pos) goto done;
     keys=malloc(XOV_LIMIT*sizeof(*keys));
     if (!keys) goto done;
-    if (!ap_records(raw+pos,len,h,bytes,keys,&count,NULL)) { ok=true; goto done; }
+    if (!ap_records(raw+pos,len,h,bytes,keys,&count,NULL,policy)) { ok=true; goto done; }
     image=malloc((count+1)*BANK_CHUNK);
     if (!image) goto done;
     memset(image,0,BANK_CHUNK);
@@ -104,7 +105,7 @@ static bool ap_prepare(const char *path, unsigned bytes, char cache[32])
         if (fseek(rom,keys[i]*BANK_CHUNK,SEEK_SET) || fread(blk,1,BANK_CHUNK,rom)!=BANK_CHUNK) goto done;
         meta[5+i*3]=crc32(0,blk,BANK_CHUNK);
     }
-    if (!ap_records(raw+pos,len,h,bytes,keys,&count,image)) goto done;
+    if (!ap_records(raw+pos,len,h,bytes,keys,&count,image,policy)) goto done;
     for (unsigned i=0;i<count;i++) {
         uint8_t *blk=image+(i+1)*BANK_CHUNK;
         uint32_t before=meta[5+i*3], after=crc32(0,blk,BANK_CHUNK);

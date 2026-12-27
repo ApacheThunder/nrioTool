@@ -442,16 +442,17 @@ static bool read_checked_chunk(uint32_t lba, void *buf, unsigned bytes)
 #endif
 #endif
 
-static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mounted_nrio, unsigned banked, bool retail)
+static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mounted_nrio, unsigned banked, bool retail, bool native_dsi)
 {
     if (st->st_size > 0x10000000 && !retail) return 0;
 #ifdef XULU_APFIX
     char autoCache[32]={0};
-    if (retail && !ap_prepare(path,st->st_size,autoCache)) {
+    if (retail && !ap_prepare(path,st->st_size,autoCache,(struct xov_policy){banked,native_dsi})) {
         puts("Cannot prepare data overlay.\nCheck space or use .NOAP");
         return 0;
     }
 #endif
+    (void)native_dsi;
     uint32_t *map = malloc(XULU_MAP_MAX * sizeof(*map));
     if (!map) {
         puts("Not enough memory.");
@@ -507,7 +508,7 @@ rebuild: ;
 #ifdef XULU_APFIX
         if (*autoCache) source=autoCache;
 #endif
-        if (retail && !xov_apply(source,read,(void *)disk,header,bytes,map,&chain)) {
+        if (retail && !xov_apply(source,read,(void *)disk,header,bytes,map,&chain,(struct xov_policy){banked,native_dsi})) {
             puts("Invalid .XOV overlay.\nRemove or rebuild the cache.");
             goto done;
         }
@@ -725,7 +726,7 @@ bool xulu_select_twl_rom_map(const char *path, uint32_t bytes, unsigned save_typ
         puts("Game file changed or missing.");
         return false;
     }
-    const uint32_t slot = prepare_b7_map(path, &st, true, overlay, true);
+    const uint32_t slot = prepare_b7_map(path, &st, true, overlay, true, enhanced);
     if (!slot) return false;
     XULU_STEP("Starting game...");
     if (!activate_retail_map(slot, save_type, overlay)) {
@@ -846,7 +847,7 @@ void xulu_launch_homebrew(const char *path, int argc, const char **argv)
             return;
         }
         if (st.st_size >= 0x8200) {
-            slot = prepare_b7_map(path, &st, false, false, false);
+            slot = prepare_b7_map(path, &st, false, false, false, false);
             // Don't silently let an updater use a stale mapping.
             if (!slot && !confirm_launch_without_b7()) return;
         }
@@ -928,7 +929,7 @@ void xulu_launch_native_game(const char *path)
     const enum xulu_stage_result saved = nand_id ? XULU_STAGE_READY : xulu_prepare_retail_save(path, save_type, false, &overlay);
     if (saved == XULU_STAGE_CANCELLED) return;
     if (saved != XULU_STAGE_READY) goto prompt;
-    stock_slot = prepare_b7_map(path, &st, false, overlay, true);
+    stock_slot = prepare_b7_map(path, &st, false, overlay, true, false);
     if (stock_slot) {
         // Stock selects the verified map and final save mode on ARM9,
         // then the ARM7 loader reads the table and opens the raw ROM path.
