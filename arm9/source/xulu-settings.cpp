@@ -297,7 +297,7 @@ static bool libraryPoll() {
 }
 
 static void libraryReport() {
-    OperationPage(true,"Library report","Reading .nds headers...\nChecking save settings...\nNo file names or save data.","B Cancel",nullptr);
+    OperationPage(true,"Library report","Checking ROMs and DSi data...\nChecking save settings...\nNo file names or save data.","B Cancel",nullptr);
     OperationPage(false,"Library report","Saving game IDs and revisions\nto a new SD report.\nNo changes to the N-Card.","B Cancel",nullptr);
     auto *report=new(std::nothrow) library::Report;
     if (!report) { fileResult("Not enough memory."); return; }
@@ -341,8 +341,8 @@ static void libraryReport() {
     }
     else if (!saveChecks(path,sizeof path,report->text,report->used,Receipt::Library))
         strcpy(pageText,"!SD report not verified.");
-    else snprintf(pageText,sizeof pageText,"Report verified\n%s\nRetail headers\t%u\nOther .nds files\t%u\nRecovered reads\t%u",
-                  path,report->games,report->skipped,report->recovered);
+    else snprintf(pageText,sizeof pageText,"Report verified\n%s\nRetail headers\t%u\nIncomplete DSi\t%u\nSave conflicts\t%u",
+                  path,report->games,report->incomplete,report->conflicts);
     OperationPage(true,"Library report",pageText,"No N-Card changes",nullptr);
     char detail[144]="Return to check results.";
     if (!libraryCancelled && !ok && report->firstLeaf[0])

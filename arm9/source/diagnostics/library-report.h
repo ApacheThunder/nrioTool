@@ -1,5 +1,6 @@
 #pragma once
 #include "../file-browser/b7-review.h"
+#include "rom-content.h"
 #include <fcntl.h>
 #include <unistd.h>
 extern "C" {
@@ -13,9 +14,9 @@ struct Report {
     char path[512]="cart:/";
     bool (*poll)()=nullptr;
     static constexpr unsigned limit=512;
-    char text[128+limit*40]="code,revision,unit,header_crc,cart_first,marker_4mb\n";
+    char text[384+limit*80]="code,revision,unit,header_crc,cart_first,marker_4mb,arm9i,arm7i,ntr,db_conflict,marker_problem\n";
     size_t used=strlen(text);
-    unsigned games=0, skipped=0, unreadable=0, recovered=0;
+    unsigned incomplete=0, conflicts=0, games=0, skipped=0, unreadable=0, recovered=0;
     uint32_t firstCluster=0;
     int firstError=0;
     char firstLeaf[64]={};
@@ -97,19 +98,28 @@ struct Report {
                 return true;
             }
         unsigned crc=h[0x15e] | (unsigned)h[0x15f]<<8;
-        if ((h[18]!=0 && h[18]!=2) || !memcmp(id,"PASS",4) || !memcmp(id+4,"00",2) ||
+        if ((h[18]!=0 && h[18]!=2 && h[18]!=3) || !memcmp(id,"PASS",4) || !memcmp(id+4,"00",2) ||
             (!memcmp(h,"GODMODE9N",9) && !memcmp(id,"HGMN",4)) ||
             nrio_safe_mode_crc16(h+0xc0,0x9c)!=0xcf56 || nrio_safe_mode_crc16(h,0x15e)!=crc) {
             ++skipped;
             return true;
         }
         if (games==limit) return stop("512 game limit");
+        struct dsi_review content{};
+        if (h[18]) {
+            if (poll && !poll()) return stop("Scan stopped");
+            content=dsi_review_file(path);
+            if (content.arm9i==DSI_IO || content.arm7i==DSI_IO)
+                return stop("Read DSi program",EIO);
+            if (content.arm9i || content.arm7i) ++incomplete;
+        }
         char selector='-';
+        bool conflict=false;
         for (size_t i=0;i<bytes;i+=8) {
             const auto *r=db+i;
             if (!memcmp(id,r,4) && r[4]<=4 && !r[5] && !r[6] && !r[7]) {
-                selector='0'+r[4];
-                break;
+                if (selector=='-') selector='0'+r[4];
+                else if (selector!='0'+r[4]) conflict=true;
             }
         }
         char marker[sizeof path];
@@ -119,8 +129,14 @@ struct Report {
         bool found=!stat(marker,&flag);
         if (!found && errno!=ENOENT) return stop("Check .4MB marker",errno);
         unsigned force=found && S_ISREG(flag.st_mode) && flag.st_size==0;
-        int n=snprintf(text+used,sizeof text-used,"%.4s,%u,%u,%04X,%c,%u\n",
-                       (const char *)id,(unsigned)h[30],(unsigned)h[18],crc,selector,force);
+        bool markerProblem=found && !force;
+        if (conflict || markerProblem || (force && selector!='-' && selector!='4')) ++conflicts;
+        int n=snprintf(text+used,sizeof text-used,"%.4s,%u,%u,%04X,%c,%u,%s,%s,%c,%u,%u\n",
+                       (const char *)id,(unsigned)h[30],(unsigned)h[18],crc,selector,force,
+                       h[18]?nrio_part_label(content.arm9i):"-",
+                       h[18]?nrio_part_label(content.arm7i):"-",
+                       h[18]?(content.ntr&&!content.nand?'1':'0'):'-',
+                       (unsigned)conflict,(unsigned)markerProblem);
         if (n<0 || (size_t)n>=sizeof text-used) return stop("Report size limit");
         used+=n;
         ++games;

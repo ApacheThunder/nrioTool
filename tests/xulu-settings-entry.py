@@ -88,7 +88,7 @@ def hook(u, pc, size, data):
         data=bytes(u.mem_read(u.reg_read(UC_ARM_REG_R1), result))
         if mode.startswith("library") and events.count("write")==2:
             library_data=data
-            assert data.startswith(b"code,revision,unit,header_crc,cart_first,marker_4mb\n"),data
+            assert data.startswith(b"code,revision,unit,header_crc,cart_first,marker_4mb,arm9i,arm7i,ntr,db_conflict,marker_problem\n"),data
             assert (b"# Incomplete" in data)==(mode in ("library-error","library-ecc")),data
             if mode=="library-short": result-=1
         else:

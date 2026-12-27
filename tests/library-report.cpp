@@ -66,15 +66,15 @@ int main() {
     put("cart:/bad.nds",corrupt);
     library::Report missing;
     assert(missing.scan(nullptr) && missing.games==2 && missing.skipped==3);
-    assert(strstr(missing.text,",-,1\n") && strstr(missing.text,",-,0\n"));
+    assert(strstr(missing.text,",-,1,missing,missing,0,0,0\n") && strstr(missing.text,",-,0,missing,missing,0,0,1\n"));
     const char *db="cart:/DSYSTEM/savetype.sdb";
     uint32_t rows[]={0xfeefab01,0x400000,0x45483241,6,0x45483241,2,0x45483241,1,0xfeefab02,0x440000};
     put(db,string((char*)rows,sizeof rows));
     library::Report checked;
     assert(checked.scan(nullptr) && checked.games==2 && checked.skipped==3);
-    assert(strstr(checked.text,"A2HE,13,2,") && strstr(checked.text,",2,1\n"));
+    assert(strstr(checked.text,"A2HE,13,2,") && strstr(checked.text,",2,1,missing,missing,0,1,0\n"));
     assert(!strstr(checked.text,"Private") && !strstr(checked.text,"secret"));
-    assert(checked.used==strlen(checked.text));
+    assert(checked.used==strlen(checked.text) && checked.incomplete==2 && checked.conflicts==2);
     // Reproduce three non-retail files before an isolated header I/O error.
     library::Report partial;
     partial.skipped=3;

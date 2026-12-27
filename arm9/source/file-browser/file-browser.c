@@ -13,6 +13,7 @@
 #include "ui/button-legend.h"
 #include "cart/cart-dldi.h"
 #include "dump-cart/cart-rom.h"
+#include "diagnostics/rom-content.h"
 #include "cart/launch-check.h"
 #include "b7-cache.h"
 #include "../../../XuluMenu/dual/profiles.h"
@@ -276,8 +277,21 @@ static void check_rom_file(const char *path, const struct volume *volume)
     const uint32_t bytes = st.st_size;
     const uint32_t chunks = (bytes - 1) / NRIO_LAUNCH_CHUNK + 1;
     struct nrio_cart_rom_plan plan;
-    if (swiCRC16(0xffff, chunk, 0x15e) != (chunk[0x15e] | (uint16_t)chunk[0x15f] << 8) ||
-        !nrio_plan_file_rom(chunk, &plan)) {
+    bool valid=swiCRC16(0xffff,chunk,0x15e)==(chunk[0x15e] | (uint16_t)chunk[0x15f]<<8);
+    const unsigned unit=chunk[18];
+    if (valid && (unit==2 || unit==3)) {
+        // Run before rejecting a short file. The NTR pair may still fit.
+        struct dsi_review r=dsi_review_file(path);
+        if (unit==3 || r.arm9i || r.arm7i) {
+            char details[144];
+            snprintf(details,sizeof details,"%s\nARM9i  %s\nARM7i  %s\nFull scan skipped.",
+                     nrio_content_action(&r,unit),nrio_part_label(r.arm9i),nrio_part_label(r.arm7i));
+            fclose(f);
+            message(details);
+            return;
+        }
+    }
+    if (!valid || !nrio_plan_file_rom(chunk,&plan)) {
         fclose(f);
         message("DS ROM header is not valid\nor is not supported here.");
         return;
@@ -346,7 +360,7 @@ static void check_rom_file(const char *path, const struct volume *volume)
         }
     }
     snprintf(report, sizeof(report), "ROM file read OK (%lu chunks).\n%s\n\n%s\nNothing launched or written.",
-             (unsigned long)chunks, chain_state,dual?"XuluMenu must verify both maps.":"Physical map not checked.");
+             (unsigned long)chunks, chain_state,dual?"XuluMenu must verify both maps.":unit==2?"ARM9i and ARM7i data present.":"Physical map not checked.");
     message(report);
 }
 

@@ -40,8 +40,28 @@ def nitro_files(rom):
     raise ValueError("unterminated NitroFS directory")
 
 
+def verify_driver(root, vendor):
+    # A forwarding include is valid only if it points to this exact source.
+    # Bus timings, read counters and latched faults are role-specific.
+    paths = (root / 'tools/shared-driver.txt').read_text().splitlines()
+    if not paths or len(set(paths)) != len(paths):
+        raise ValueError("Invalid driver manifest")
+    for name in paths:
+        path = root / name
+        expected = vendor / name
+        if path.read_bytes() == expected.read_bytes():
+            continue
+        lines = path.read_text().splitlines()
+        if (len(lines)!=2 or not lines[0].startswith('// Shared with') or
+                not lines[1].startswith('#include "') or not lines[1].endswith('"') or
+                (path.parent / lines[1][10:-1]).resolve() != expected.resolve()):
+            raise ValueError(f"Shared driver mismatch in {name}")
+    return len(paths)
+
+
 def package(menu, output):
     vendor = ROOT / "XuluMenu"
+    common = verify_driver(ROOT, vendor)
     shared = ["arm9/source/cheats.c", "arm9/source/iconTitle.cpp", "arm9/source/native/compact-save.inc", "cheats/runtime.c", "arm9/source/native/sdk5-layout.h",
               "arm9/source/dsi-content.h", "arm9/source/startup-review.h", "arm9/source/native/irai-stage.h", "arm9/source/native/compact-native.h",
               "arm9/source/native/compact-native.inc", "xmenu.dat", "xulumenu.dsi"]
@@ -51,6 +71,10 @@ def package(menu, output):
     for path in shared:
         if (menu / path).read_bytes() != (vendor / path).read_bytes():
             raise ValueError(f"XuluMenu mismatch in {path}")
+    for tree in (menu, vendor):
+        for name in (tree / 'arm9/nrio-driver').rglob('*'):
+            if name.suffix in ('.c','.h') and name.relative_to(tree) not in shared:
+                raise ValueError(f"Unpaired driver file {name}")
     app = (ROOT / "nrioTool.nds").read_bytes()
     files = nitro_files(app)
     for name in ("xmenu.dat", "xulumenu.dsi"):
@@ -68,7 +92,8 @@ def package(menu, output):
                "SD/nrioFiles/XuluDisk.nds":disk, "SD/nrioFiles/GM9Nrio.nds":gm9}
     docs = {"LICENSE-XuluMenu.txt":menu/"LICENSE", "LICENSE-nrioTool.txt":ROOT/"LICENSE",
             "USB-MOUNT-LICENSES.txt":ROOT/"USB-MOUNT-LICENSES.txt",
-            "save-banks.md":ROOT/"docs/save-banks.md"}
+            "save-banks.md":ROOT/"docs/save-banks.md",
+            "library-checks.md":ROOT/"docs/library-checks.md"}
     for name in ("dual-map.md", "native-retail.md", "cheats.md", "banked-ecc.md", "browser-plus.md", "bridge.md"):
         docs[name] = menu / "docs" / name
     for name, path in docs.items():
@@ -81,7 +106,7 @@ def package(menu, output):
     with ZipFile(output) as archive:
         if any(archive.read(k) != v for k,v in entries.items()):
             raise ValueError("archive readback failed")
-    print(f"Verified {len(shared)} shared files, NitroFS and {len(entries)} archive members")
+    print(f"Verified {common} driver pairs, {len(shared)} shared files, NitroFS and {len(entries)} archive members")
 
 
 if __name__ == "__main__":
