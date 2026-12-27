@@ -141,6 +141,12 @@ inline constexpr MenuBuild builds[] = {
     {{974848,0xC0A3C3A3},"Shared pad"},
     {{1008640,0x3784ECAD},"AR codes"},
     {{1012224,0xAC7869EF},"DSi banks"},
+    {{1029120,0x987C7630},"Lab 18"},
+    {{1039360,0xEA45A229},"Lab 19"},
+    {{1042432,0x3E328E36},"Lab 20"},
+    {{1042944,0x0A85BC88},"Lab 21"},
+    {{1030144,0x2B4D5072},"Auto XOV"},
+    {{1030656,0x10E157E2},"Shared XOV"},
 };
 inline const MenuBuild *lookupBuild(nrio_file_id id) {
     for (const auto &build:builds) if (same(id,build.id)) return &build;

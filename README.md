@@ -4,7 +4,7 @@
 
 Inspect the cart, back up your saves, install XuluMenu, or recover a cart that boots to a white screen. Runs on Nintendo DS, DS Lite and DSi.
 
-[Download nrioTool 2.0](https://github.com/ApacheThunder/nrioTool/releases/tag/2.0) — choose **nrioTool.zip**. See the [full manual](MANUAL.md) for the current source build.
+[Download the latest nrioTool release](https://github.com/ApacheThunder/nrioTool/releases/latest) — choose **nrioTool.zip**. See the [full manual](MANUAL.md) for the current source build.
 
 ## List of Known Carts
 

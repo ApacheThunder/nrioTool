@@ -2,6 +2,8 @@
 """Check a matched pair of release builds and create a fresh SD archive."""
 import argparse
 import hashlib
+import posixpath
+import re
 from pathlib import Path
 import struct
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
@@ -59,6 +61,19 @@ def verify_driver(root, vendor):
     return len(paths)
 
 
+def verify_links(entries):
+    # Check Markdown file links in the actual ZIP layout, including case.
+    for name, data in entries.items():
+        if not name.endswith('.md'):
+            continue
+        for target in re.findall(r'\]\(([^) #]+)', data.decode('utf-8')):
+            if ':' in target:
+                continue
+            path = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
+            if path not in entries:
+                raise ValueError(f'Missing packaged link in {name}: {target}')
+
+
 def package(menu, output):
     vendor = ROOT / "XuluMenu"
     common = verify_driver(ROOT, vendor)
@@ -96,10 +111,20 @@ def package(menu, output):
             "save-banks.md":ROOT/"docs/save-banks.md",
             "library-checks.md":ROOT/"docs/library-checks.md"}
     docs["LICENSE-nds-bootstrap.txt"] = menu / "third_party/nds-bootstrap/LICENSE"
-    for name in ("data-overlays.md", "nand-saves.md", "dual-map.md", "native-retail.md", "cheats.md", "banked-ecc.md", "browser-plus.md", "bridge.md"):
+    docs["OFL.txt"] = menu / "assets/fonts/OFL.txt"
+    for name in ("save-recovery.md", "xmenu-colors.md", "recovery-review.md", "data-overlays.md", "nand-saves.md", "dual-map.md", "native-retail.md", "cheats.md", "banked-ecc.md", "browser-plus.md", "bridge.md"):
         docs[name] = menu / "docs" / name
     for name, path in docs.items():
         entries["SD/nrioFiles/docs/"+name] = path.read_bytes()
+    # The SD kit keeps guides and notices together, unlike the source tree.
+    folder = "SD/nrioFiles/docs/"
+    for name, old, new in (
+        ("bridge.md", "../USB-MOUNT-LICENSES.txt", "USB-MOUNT-LICENSES.txt"),
+        ("save-banks.md", "../README.md#read-only-save-snapshots", "save-recovery.md"),
+    ):
+        key = folder + name
+        entries[key] = entries[key].replace(old.encode(), new.encode())
+    verify_links(entries)
     entries["SHA256SUMS"] = "".join(f"{digest(data)}  {name}\n"
                                      for name, data in sorted(entries.items())).encode()
     with ZipFile(output, "x") as archive:

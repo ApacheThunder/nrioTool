@@ -177,6 +177,8 @@ print("PASS linked status menu, bundle failure, mount failure and read-only clos
 stubs["nrio_file_identify"] = 1
 recent = [(967680,0xc8806839), (968704,0xa71b9d02), (970240,0xe1b99490)]
 labels = [b"3d606f6", b"HB-save", b"DB+288"]
+recent.extend([(1030144,0x2b4d5072), (1030656,0x10e157e2)])
+labels.extend([b"Auto XOV", b"Shared XOV"])
 for i,status_bundle in enumerate(recent):
     for j,status_cart in enumerate(recent + [(970240,0xe1b99491)]):
         pages.clear()
@@ -190,7 +192,7 @@ for i,status_bundle in enumerate(recent):
         top = next(body for title,body,_ in pages if title == b"Menu versions and CRC32")
         assert b"Bundle\t%s  %08X" % (labels[i],status_bundle[1]) in top, top
         assert b"Cart\t%s  %08X" % ((labels+[b"unknown"])[j],status_cart[1]) in top, top
-        expected = (b"Different build, order unknown" if j==3 else b"Matches bundle" if i==j
+        expected = (b"Different build, order unknown" if j==len(recent) else b"Matches bundle" if i==j
                     else b"Update available" if i>j else b"Cart newer than bundle")
         assert pages[-1][1].startswith(expected), pages[-1]
 del status_cart, status_bundle, stubs["nrio_file_identify"]

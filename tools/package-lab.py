@@ -40,7 +40,7 @@ for stem in ('Direct-XuluDisk','Trace-Boot','Test-USB','Run-DSi','Run-1GiB','Run
     if (a.winbuild/name).read_bytes()!=data:
         raise ValueError('Rebuild stale '+name)
     items[name]=data
-for name in ('LAB21.md','map-report.py','LAB20.md','trace-review.py','LAB19.md','diagnose.py','WINDOWS.md','DSI.md','LAB12.md','LAB13.md','LAB15.md','LAB16.md','LAB18.md',
+for name in ('boot/README.md','banks/README.md','LAB21.md','map-report.py','LAB20.md','trace-review.py','LAB19.md','diagnose.py','WINDOWS.md','DSI.md','LAB12.md','LAB13.md','LAB15.md','LAB16.md','LAB18.md',
              'TIMING.md','import-cart.py','boot/captures.py','benchmark/README.md',
              'benchmark/measure-switch.py'):
     items[name]=(ncard/name).read_bytes()
@@ -59,6 +59,19 @@ echo Set up a virtual cart first. Move any old timing.log before recording.
 pause
 exit /b 1
 '''.replace('\n','\r\n').encode()
+items['README.md'] = b"""# N-Card Windows lab
+
+Start with [Windows setup](WINDOWS.md). Use a new folder for each virtual cart.
+Keep your original saves and NAND dumps separate.
+
+- [DSi mode](DSI.md)
+- [Virtual NAND saves](LAB20.md)
+- [Overlay verification and timing](LAB21.md)
+- [Boot tests](boot/README.md) and [save banks](banks/README.md)
+
+The source-based tests require the [development fork](https://github.com/nextcode4u/Melon-DS-N-card-DEV-EMU/tree/N-Card/tools/ncard).
+"""
+pack['verify_links'](items)
 items['SHA256SUMS']=''.join(f'{hashlib.sha256(data).hexdigest()}  {name}\n'
                             for name,data in sorted(items.items())).encode()
 with ZipFile(a.output,'x') as z:

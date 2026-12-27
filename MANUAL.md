@@ -108,6 +108,12 @@ file only, with no online lookup.
 | Shared pad | C0A3C3A3 | Map trimmed cartridge space to a shared verified FF block |
 | AR codes | 3784ECAD | Optional DS-mode Action Replay codes |
 | DSi banks | AC7869EF | Layout-based native 4 Mbit saves and per-game override |
+| Lab 18 | 987C7630 | Large-cart test builds |
+| Lab 19 | EA45A229 | Dual-map boot and save defaults |
+| Lab 20 | 3E328E36 | Native DSi dual maps |
+| Lab 21 | 0A85BC88 | Data overlays |
+| Auto XOV | 2B4D5072 | Automatic overlay cache |
+| Shared XOV | 10E157E2 | DS shared chunks and VLIP / VT3V save defaults |
 
 The labels identify exact menu images. A rebuild with a different checksum
 may show as unknown even if it includes the same features.
