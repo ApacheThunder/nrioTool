@@ -444,8 +444,8 @@ bool browserLaunchReview(const char *name, bool *dsOnce) {
     if (!warning && xulu_startup_review(name,b.gameCode)) {
         drawMenu("Check game copy","B Back    A Try anyway",nullptr);
         option(0,name,nullptr,false);
-        option(2,"Startup failed in testing",nullptr,true);
-        option(3,"This copy may freeze.",nullptr,false);
+        option(2,"Startup stalled in tests",nullptr,true);
+        option(3,"Direct boot also stalled.",nullptr,false);
         option(4,"Try another backup.",nullptr,false);
         option(5,"Save setup has not started.",nullptr,false);
         int answer;

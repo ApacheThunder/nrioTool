@@ -11,6 +11,18 @@ struct sdk5_layout {
     uint8_t startup_shift;
 };
 
+// Compact Thumb dispatchers share the relocation format only. They
+// must never be passed to the ARM 4 Mbit save or cheat adapters.
+static inline bool sdk5_compact_startup(const uint8_t *arm,uint32_t length)
+{
+    if (length!=0x22b40 && length!=0x22bcc) return false;
+    uint32_t hash=2166136261u;
+    for (unsigned i=0;i<length;i++)
+        hash=(hash^(i==0x5ec?0:arm[i]))*16777619u;
+    return length==0x22bcc ? hash==0x4b2de807u :
+        hash==0x77bb4a5du || hash==0xaa25a985u;
+}
+
 static inline const struct sdk5_layout *sdk5_layout_for(const uint8_t *arm,uint32_t length)
 {
     static const struct sdk5_layout layouts[]={
@@ -56,14 +68,14 @@ static inline uint32_t sdk5_call_word(const struct sdk5_layout *p,unsigned i,boo
 // The SDK5 startup loads two 16-byte records from ARM7i. Check the
 // actual destinations, initialized lengths and zero ranges before the
 // first save write. The loader advances the destination before zeroing.
-static inline bool sdk5_heap_space(const struct sdk5_layout *layout, const uint8_t *arm,const struct xulu_twl_segment *extra, uint32_t limit)
+static inline bool sdk5_relocation_space(const uint8_t *arm, const struct xulu_twl_segment *extra,
+                                         const uint8_t *data, uint32_t limit)
 {
-    arm+=layout->startup_shift;
     uint32_t begin=xulu_twl_word(arm+0x5bc), end=xulu_twl_word(arm+0x5c0);
     uint32_t src=xulu_twl_word(arm+0x5c4);
     if (begin<extra->target || end<begin || end-begin!=32 ||
         end-extra->target>extra->length || src<extra->target || src>begin) return false;
-    const uint8_t *p=(const uint8_t *)(uintptr_t)extra->staging+(begin-extra->target);
+    const uint8_t *p=data+(begin-extra->target);
     for (unsigned i=0;i<2;++i,p+=16) {
         uint32_t dest=xulu_twl_word(p), n=xulu_twl_word(p+4), zero=xulu_twl_word(p+12);
         const uint32_t low=i?0x02f88000:0x03000000, high=i?limit:0x03040000;
@@ -72,4 +84,19 @@ static inline bool sdk5_heap_space(const struct sdk5_layout *layout, const uint8
         src+=n;
     }
     return src==begin;
+}
+
+static inline bool sdk5_heap_space(const struct sdk5_layout *layout, const uint8_t *arm,
+                                   const struct xulu_twl_segment *extra, uint32_t limit)
+{
+    return sdk5_relocation_space(arm+layout->startup_shift,extra,
+                                 (const uint8_t *)(uintptr_t)extra->staging,limit);
+}
+
+static inline bool sdk5_startup_safe(const uint8_t *arm, uint32_t length,
+                                     const struct xulu_twl_segment *extra, const uint8_t *data)
+{
+    const struct sdk5_layout *layout=sdk5_layout_for(arm,length);
+    if (!layout && !sdk5_compact_startup(arm,length)) return true;
+    return sdk5_relocation_space(arm+(layout?layout->startup_shift:0),extra,data,0x02ffc000);
 }
