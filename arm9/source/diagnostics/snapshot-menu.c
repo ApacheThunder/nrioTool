@@ -216,6 +216,33 @@ static void review_sd(void)
     }
 }
 
+static void capture_raw_sram(void)
+{
+    consoleClear();
+    puts("Reading SRAM twice to SD...");
+    struct snapshot_result raw = {0};
+    bool ok = nrio_slot1_allowed() && nrio_snapshot_sram(&raw);
+    if (!nrio_slot1_allowed()) return;
+    if (*raw.folder) printf("%s\n", raw.folder);
+    if (!ok)
+        printf("Incomplete. Verified %u/2.\nCheck cart and SD.\n", raw.files);
+    else
+        puts(raw.stable_sram ? "SRAM reads match. SD verified." :
+                               "Reads differ. Both saved.");
+    puts("SRAM only. No cart writes.");
+}
+
+void nrio_raw_sram_menu(void)
+{
+    SelectBotConsole();
+    consoleClear();
+    puts("Back up SRAM (read only)\n\nReads 256 KiB twice.\nSaves both reads to SD.\nSkips FAT and NAND save banks.\n\nA  Capture   B  Cancel");
+    if (key(KEY_A | KEY_B) != KEY_A) return;
+    capture_raw_sram();
+    puts("\nA or B Back");
+    key(KEY_A | KEY_B);
+}
+
 void nrio_snapshot_menu(void)
 {
     SelectBotConsole();
@@ -234,8 +261,11 @@ void nrio_snapshot_menu(void)
         return;
     consoleClear();
     puts("Checking N-Card...");
-    if (nrioTool_check_cart_filesystem() != NRIO_CART_FS_READY || !nrioTool_mount_report_cart()) {
-        puts("Cannot mount N-Card.");
+    enum nrio_cart_filesystem fs = nrioTool_check_cart_filesystem();
+    if (fs == NRIO_CART_FS_NO_MAP && (k & KEY_A)) {
+        capture_raw_sram();
+    } else if (fs != NRIO_CART_FS_READY || !nrioTool_mount_report_cart()) {
+        puts(fs == NRIO_CART_FS_NO_MAP ? "No FAT map. Use A for SRAM." : "Cannot mount N-Card.");
     } else {
         char path[XULU_SAVE_PATH_BYTES];
         bool selected = (k & KEY_X) && pick_save(path);

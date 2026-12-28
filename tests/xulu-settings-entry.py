@@ -146,6 +146,24 @@ for presses, mounted, captures in [([2048, 2], 1, 0), ([2], 1, 0), ([1, 2], 0, 0
     assert events.count("nrio_snapshot") == events.count("nrioTool_unmount_setup_cart") == captures
 print("PASS linked snapshot menu cancel, mount failure, read-only capture entry and unmount")
 
+stubs.update(nrio_snapshot_sram=1, nrioTool_check_cart_filesystem=2)
+for entry, presses, captures in [
+    ("nrio_raw_sram_menu", [2], 0),
+    ("nrio_raw_sram_menu", [1,2], 1),
+    ("nrio_snapshot_menu", [1,2], 1),
+]:
+    events.clear()
+    keys[:] = presses
+    cpu.reg_write(UC_ARM_REG_SP, STOP-512)
+    cpu.reg_write(UC_ARM_REG_LR, STOP | 1)
+    cpu.emu_start(sym[entry] | 1, STOP, count=50000)
+    assert cpu.reg_read(UC_ARM_REG_PC) == STOP and not keys
+    assert events.count("nrio_snapshot_sram") == captures
+    assert events.count("nrioTool_check_cart_filesystem") == int(entry == "nrio_snapshot_menu")
+    assert not set(events).intersection(("nrioTool_mount_setup_cart", "nrioTool_mount_report_cart", "nrio_snapshot"))
+stubs["nrioTool_check_cart_filesystem"] = 0
+print("PASS direct SRAM, cancel and missing map fallback without a cart mount")
+
 # Host tests supply one common mount macro. Check the separate ARM9
 # translation units too, since the menu and nrioTool mount different drives.
 for obj in ("save-snapshot", "snapshot-bank-patch", "snapshot-banked"):

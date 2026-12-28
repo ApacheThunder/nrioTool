@@ -27,6 +27,19 @@ with tempfile.TemporaryDirectory() as temp:
                     native/'bank-patch.c',native/'save-record.c','-o','snap'],check=True)
     cart=Path('cart:')
     db=cart/'dsystem'
+    with tempfile.TemporaryDirectory() as raw:
+        dest = Path(raw)/'sd:'
+        dest.mkdir()
+        subprocess.run([Path.cwd()/'snap', 'raw'], cwd=raw, check=True)
+        for i in range(3):
+            folder = dest/f'SNAP{i:03}'
+            assert (folder/'SRAM0.BIN').read_bytes() == blank
+            assert not (folder/'EXPORT.SAV').exists()
+            assert ('Incomplete %d' % (i == 2)) in (folder/'REPORT.TXT').read_text()
+        assert (dest/'SNAP000/SRAM1.BIN').read_bytes() == blank
+        assert (dest/'SNAP001/SRAM1.BIN').read_bytes() == blank[:-1]+bytes(1)
+        assert not (dest/'SNAP002/SRAM1.BIN').exists()
+        print('PASS raw SRAM without cart filesystem')
     db.mkdir(parents=True)
     sd=Path('sd:')
     sd.mkdir()

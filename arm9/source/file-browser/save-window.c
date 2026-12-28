@@ -1,4 +1,5 @@
 #include "save-export.h"
+#include "cart/cart-probe.h"
 #include <nds.h>
 #include "cart/slot1-watch.h"
 #include "cart/cart-dldi.h"
@@ -24,9 +25,9 @@ static bool command(u8 opcode, u32 address, u32 timing, u8 *out)
     return nrio_wait_card_idle();
 }
 
-bool nrio_read_save_window(uint8_t *out)
+static bool read_window(uint8_t *out)
 {
-    if (!nrioTool_mounted_cart_sectors() || !nrio_slot1_allowed()) return false;
+    if (!nrio_slot1_allowed()) return false;
     const u16 owner = REG_EXMEMCNT;
     sysSetCardOwner(BUS_OWNER_ARM9);
     // Stock XMenu's standard SRAM read at 0200ADD8. No SRAM writes.
@@ -40,4 +41,19 @@ bool nrio_read_save_window(uint8_t *out)
     nrio_cached_logical_page = ~0u;
     REG_EXMEMCNT = owner;
     return closed && ok;
+}
+
+bool nrio_read_save_window(uint8_t *out)
+{
+    return nrioTool_mounted_cart_sectors() && read_window(out);
+}
+
+bool nrio_read_raw_window(uint8_t *out)
+{
+    struct nrio_raw_info info;
+    if (!nrio_slot1_allowed() || nrioTool_mounted_cart_sectors() || !nrio_open_cart_view(NRIO_RAW_MAIN_READ, &info))
+        return false;
+    bool ok = info.nand_id && info.nand_id != UINT32_MAX && read_window(out);
+    nrio_recovery_shutdown();
+    return ok;
 }

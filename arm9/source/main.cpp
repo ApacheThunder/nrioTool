@@ -854,6 +854,7 @@ static void RunColdRecovery() {
 }
 
 extern "C" void nrio_snapshot_menu(void);
+extern "C" void nrio_raw_sram_menu(void);
 extern "C" void nrio_retention_menu(void);
 extern "C" void nrio_bank_menu(void);
 void RunXuluSettings();
@@ -867,7 +868,7 @@ enum class MenuAction {
 	Back, CartChanged, MenuGroup, SaveGroup, CheckGroup, RecoveryGroup, ToolsGroup,
 	Utility, Dldi, FileBrowser,
 	DumpMain, DumpStage2, DumpUdisk, DumpFireline, DumpBanner, DumpCartRom, Dumps, QuickNandDump, FullNandDump, UdiskMapDump,
-	BootCart, BatchChecks, ReviewB7, XuluStatus, InstallFileMenu, RestoreStockMenu, BankSetup, SaveSnapshot, Retention, XuluSettings, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
+	BootCart, BatchChecks, ReviewB7, XuluStatus, InstallFileMenu, RestoreStockMenu, BankSetup, SaveSnapshot, RawSram, Retention, XuluSettings, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
 	CheckCart, ColdRecovery, ExportRecovery, ExportSupport, CompareC1, SaveBlock0, Advanced, BuildUpdate,
 	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, RepairBootPadding, ReplaceSafeMode, ConvertDirectBoot, PreviewConversion, UndoConversion, RepairUdisk, UdiskSetup, QuickFormat, FullFormat, Format32kTest,
 	DiskManager, DiskReview, DiskInstall, InstallUdisk, InstallCustomUdisk, SetupStockMenu, CopyXMenu, RemoveUpdater,
@@ -1236,6 +1237,7 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 			{MenuAction::ExportRecovery, "Export recovery bundle", raw},
 			{MenuAction::ColdRecovery, "Recover unbootable cart", cold},
 			{MenuAction::Advanced, "Advanced NAND tools", raw},
+			{MenuAction::RawSram, "Back up SRAM (read only)", wasDSi && sdMounted && !foreign && nrio_slot1_allowed()},
 		};
 		const MenuItem tools[] = {
 			{MenuAction::BootGm9, "Boot GodMode9Nrio", dsiToolsAvailable},
@@ -1301,6 +1303,7 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 			case MenuAction::InstallFileMenu: InstallXuluMenu(); break;
 			case MenuAction::RestoreStockMenu: RestoreStockMenu(); break;
 			case MenuAction::BankSetup: nrio_bank_menu(); break;
+			case MenuAction::RawSram: nrio_raw_sram_menu(); break;
 			case MenuAction::SaveSnapshot: nrio_snapshot_menu(); break;
             case MenuAction::Retention: nrio_retention_menu(); break;
 			case MenuAction::XuluSettings: RunXuluSettings(); break;

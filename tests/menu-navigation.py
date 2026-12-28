@@ -113,6 +113,10 @@ assert replay([B],dsi=False,sd=False,usb=True)[0][0][1]==['Check Cart','Mount US
 assert replay([B],emergency=True)[0][0][1]==['Check Cart','XuluDisk Manager','Diagnostics','Recovery']
 assert replay([B],foreign=True)[0][0][1]==['Check Cart','Diagnostics','Recovery','More tools']
 assert replay([B],sd=False)[0][0][1]==['Check Cart','XuluMenu','Saves','Diagnostics','More tools']
+raw_label = "Back up SRAM (read only)"
+assert raw_label in replay([UP,A,B,B],emergency=True)[0][-2][1]
+assert raw_label in replay([DOWN]*5+[A,B,B])[0][-2][1]
+assert raw_label not in replay([DOWN,DOWN,A,B,B],foreign=True)[0][-2][1]
 pages=replay([DOWN]*5+[A,DOWN,DOWN,A,RIGHT,LEFT,B,B,B])[0]
 assert any(t=='Advanced NAND tools' and pos==7 for t,_,pos in pages)
 print('PASS ARM9 menu groups, touch, paging, read-only review, DS, DSi, no SD, recovery and foreign cart')

@@ -108,7 +108,8 @@ static void capture_memory(struct capture *c, const struct bank_device *d,
     for (unsigned pass = 0; pass < 2; ++pass) {
         uint8_t *buf = pass ? c->second : c->first;
         states[pass] =
-            index == 2 ? (int)nrio_read_save_window(buf) : (int)bank_read(d, pair, index, buf);
+            index == 2 ? (int)(d ? nrio_read_save_window(buf) : nrio_read_raw_window(buf))
+                       : (int)bank_read(d, pair, index, buf);
         if (states[pass])
             keep(c, names[index][pass], buf, BANK_BYTES);
         else
@@ -239,7 +240,7 @@ static void collect(struct capture *c, const struct bank_device *d, const char *
     }
 }
 
-bool nrio_snapshot(struct snapshot_result *r, const struct bank_device *d, const char *comparison)
+static bool snapshot(struct snapshot_result *r, const struct bank_device *d, const char *comparison)
 {
     *r = (struct snapshot_result){0};
     struct capture *c = calloc(1, sizeof *c);
@@ -256,7 +257,14 @@ bool nrio_snapshot(struct snapshot_result *r, const struct bank_device *d, const
             break;
         }
         strcpy(r->folder, folder);
-        collect(c, d, comparison);
+        if (d) {
+            collect(c, d, comparison);
+        } else {
+            note(c, "Raw SRAM only", 1);
+            capture_memory(c, NULL, NULL, 2);
+            note(c, "Stable SRAM", r->stable_sram);
+            if (r->files != 2) c->failed = true;
+        }
         note(c, "EXPORT.SAV", r->exported);
         note(c, "Warnings", r->warnings);
         note(c, "Incomplete", c->failed);
@@ -265,6 +273,16 @@ bool nrio_snapshot(struct snapshot_result *r, const struct bank_device *d, const
     }
     free(c);
     return ok;
+}
+
+bool nrio_snapshot(struct snapshot_result *r, const struct bank_device *d, const char *comparison)
+{
+    return d && snapshot(r, d, comparison);
+}
+
+bool nrio_snapshot_sram(struct snapshot_result *r)
+{
+    return snapshot(r, NULL, NULL);
 }
 
 // Only called after the user confirms the reviewed candidate. No source

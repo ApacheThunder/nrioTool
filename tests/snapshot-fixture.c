@@ -30,9 +30,31 @@ bool nrio_read_save_window(uint8_t *data)
     return true;
 }
 
+static unsigned raw_reads;
+static bool fail_raw, mismatch;
+bool nrio_read_raw_window(uint8_t *data)
+{
+    assert(raw_reads < 2);
+    memset(data, 0xff, BANK_BYTES);
+    if (raw_reads++ && mismatch) data[BANK_BYTES-1] = 0;
+    return !fail_raw || raw_reads == 1;
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
+    if (!strcmp(argv[1], "raw")) {
+        struct snapshot_result r;
+        assert(nrio_snapshot_sram(&r) && r.stable_sram && r.files == 2 && !r.exported);
+        raw_reads = 0;
+        mismatch = true;
+        assert(nrio_snapshot_sram(&r) && !r.stable_sram && r.files == 2 && r.warnings);
+        raw_reads = 0;
+        fail_raw = true;
+        assert(!nrio_snapshot_sram(&r) && !r.stable_sram && r.files == 1);
+        assert(!reads[0] && !reads[1] && !reads[2]);
+        return 0;
+    }
     if (!strcmp(argv[1], "retention")) {
         char folder[48];
         assert(nrio_retention(true, folder) == RETAIN_UNIFORM);

@@ -418,6 +418,8 @@ Use **A** to capture the pending save. If the journal is missing, use **X**
 to choose a comparison `.SAV` or **A** to capture raw memory alone. A valid
 pending record takes precedence over the comparison file.
 
+When no FAT map is found, **A** captures SRAM alone. You can also [back up SRAM directly](docs/recover-a-bricked-cart.md#preserve-save-memory-before-repair) from **Utility Menu → Recovery** without scanning for FAT.
+
 Each run creates a new `sd:/SNAP000`, `SNAP001`, etc. Keep the entire folder.
 `REPORT.TXT` describes the capture. `SAVE00.BIN` and `SAVE01.BIN` are copies
 of the existing save and 4 Mbit backup when present. `LOW`, `HIGH` and

@@ -4,6 +4,10 @@
 
 Start nrioTool from the DSi SD card or writable Slot-2 storage. Hold **L** if the target prevents normal startup. Run [Check Cart](diagnose-and-back-up.md) and keep the latest report. Before choosing a repair, [export a recovery bundle](diagnose-and-back-up.md#export-a-recovery-bundle) to save the report and back up whatever block-0 data is still readable. The ROM dump is optional. Skip it if the cart can’t start a ROM session.
 
+## Preserve save memory before repair
+
+On DSi, hold **L** while starting nrioTool from SD and choose **Recovery → Back up SRAM (read only) → A**. This skips the FAT mount. The cart must still respond to identification and SRAM reads. Keep the entire new `sd:/SNAPnnn` folder, including `SRAM0.BIN`, `SRAM1.BIN` and `REPORT.TXT`. Both 256 KiB reads are saved even when they differ. Matching reads can still be blank or stale. This capture excludes NAND save banks and cannot identify the game on its own.
+
 ## Recover an unbootable cart from DSi SD
 
 1. Launch nrioTool from DSi SD. At the empty-slot startup screen, press **Y** to go straight to recovery. You can also press **B**, then open **Utility Menu → Recovery → Recover unbootable cart**.

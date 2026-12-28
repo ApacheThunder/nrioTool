@@ -16,6 +16,8 @@ struct snapshot_result {
 // An optional selection is only a comparison file, never evidence of ownership.
 bool nrio_snapshot(struct snapshot_result *result, const struct bank_device *device,
                    const char *comparison);
+bool nrio_snapshot_sram(struct snapshot_result *result);
+void nrio_raw_sram_menu(void);
 void nrio_snapshot_menu(void);
 
 enum retention_result { RETAIN_ERROR, RETAIN_UNSTABLE, RETAIN_UNIFORM, RETAIN_CAPTURED,
