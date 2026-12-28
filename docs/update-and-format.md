@@ -26,9 +26,10 @@ and verified after confirmation. A mismatch stops the install.
 The previous v0.6.2 build `38eff86923e5`, v0.6.1 build `ba1cd599742f`, v0.6 build `00aa2a77ebe5`, v0.5.5 build `cc1e3ba849dc`, v0.5.4 build `ad830c8b4195`, v0.5.3 build `c0555480eeae`, v0.5.2 build `035e6b582fe3`, v0.5.1 build `4b4ef64b65fb`, v0.5 build `702f59554020`, v0.4.1 build `5b38b2cee6d2` and v0.4 build `e935e9752c88` are supported upgrade sources.
 An older manager can still report that v0.4 is already installed because
 it compares against its own target before reading the SD candidate.
-It requires a recognized safe-mode route, the supported six-allocation
-map and a known complete image of Autoboot Compact, stock 1.45 or a
-supported XuluDisk build. Other builds stop. A self-built file may differ.
+The manager recognizes Autoboot Compact, stock 1.45, supported XuluDisk
+builds and older compact XuluMenu installations on a separate uDisk route.
+Keep the original firmware backup. A self-built target may differ from the
+reviewed image.
 
 The separate **Install / update XuluDisk** action checks the save journal,
 backs up affected erase blocks under a new `region-NNN` directory and
@@ -38,6 +39,30 @@ Each block is checked again as it is written. Leave the storage inserted
 and power connected until verification finishes. A failure after the
 first erase can still leave a partially written image.
 
+### Older XuluMenu in the uDisk area
+
+Use **Install XuluDisk** directly. There is no intermediate stock flash or
+format step. **Install XuluMenu** updates the separate file menu on the
+cart. Use that action as well if the root xmenu.dat is still stock.
+
+An older ExpressCard layout maps four 128 KiB allocations (32 entries).
+The installer checks the compact header, XuluMenu identification in the
+declared ARM9 image, the separate safe-mode route and the contiguous
+secondary table. The installer reads the current map twice and checks
+the additional space against known data or the live filesystem allocation
+table. It does not assume that the two extra allocations are empty.
+
+For that layout on a 128-page cart the backup covers four erase blocks.
+The installer stages the extra space first, verifies the remainder of the
+firmware, then extends the active table to 48 entries and its terminator.
+It preserves the primary boot area and secondary footer. The final check
+compares the whole table with the predicted result. A repeat install of
+the same verified firmware leaves the cart alone.
+
+The read-only review is optional. A replay of the ExpressCard main-area
+dump used simulated spare data and filesystem reservation checks. If the
+live check stops, keep the message and backup. Do not format the cart.
+
 ### Unfamiliar carts and boot tables
 
 Review can identify the secondary table and uDisk CRCs even when the
@@ -45,7 +70,7 @@ primary route is unfamiliar. An unverified route stays read-only. If a
 DSi reports stock safe mode, firmware identification alone does not
 establish that it can boot a replacement.
 
-For a supported primary route, the manager checks all 48 contiguous
+For a full-size map, the manager checks all 48 contiguous
 16 KiB entries and reads every map sector twice. Revision 2 and 3 tables may
 differ after the terminator if the footer is intact. Extended revision 1
 tables can have additional consecutive, in-range entries before their

@@ -16,6 +16,7 @@ case "${NRIO_TEST_DSI:-0}" in
     1) mode=-DNRIO_TEST_DSI ;;
     *) exit 2 ;;
 esac
+if [ -n "${NRIO_SHORT_MENU:-}" ]; then capture_short=$(realpath "$NRIO_SHORT_MENU"); fi
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
@@ -64,6 +65,12 @@ for pos, length, size, crc in struct.iter_unpack("<4I", bundle[12:108]):
 assert zlib.crc32(output) == 0x3dbef02e
 Path("stock.bin").write_bytes(output)
 PYTHON
+    mkdir synthetic-short
+    (cd synthetic-short && ../check --synthetic-short-menu "$safe" "$disk" ../stock.bin)
+    if [ -n "${capture_short:-}" ]; then
+        mkdir captured-short
+        (cd captured-short && ../check --short-menu "$capture_short" "$disk" ../stock.bin)
+    fi
     ./check --xuludisk "$safe" "$disk" stock.bin
     test "$(grep -cF 'Cannot read uDisk layout.' replay/ADVANCED.TXT)" -eq 2
     test "$(grep -cF 'Source firmware changed.' replay/ADVANCED.TXT)" -eq 8

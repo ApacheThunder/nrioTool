@@ -173,6 +173,8 @@ const struct nrio_udisk_archive *nrio_identify_archived_udisk(
         {{"XuluDisk 0.4 (1fbff4c0)", 0xa1240, false, {0xc2795ef7}}, 0x06f918f1, 0x6de5bcd3},
         {{"XuluDisk 0.3 (8d9c0fa2)", 0xa0640, false, {0x1818c963}}, 0xfbdb1d0a, 0x46b86bbd},
         {{"XuluDisk 0.3 (755b432b)", 0xa0640, false, {0x437e9ec8}}, 0x43dd8c78, 0x57e71667},
+        // Report only. The installer identifies the layout and image independently.
+        {{"Legacy XuluMenu (4 slots)", 0x66840, false, {0}}, 0x30c3bcdb, 0x832361f2},
         {{"uDisk 1.44", 0x91c40, false, {0x0703601d}}, 0x4d9daf2c, 0xc3ec801b},
     };
     uint8_t sector[SECTOR];

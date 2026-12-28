@@ -22,6 +22,7 @@ static struct nrio_raw_write_error error;
 static uint32_t pages, loaded, erase_order[12], erases;
 static bool backup_ready, fail_verify, allow_write, reservation_verified;
 static unsigned reservation_checks;
+static bool lose_reservation;
 static unsigned failed_stage, failed_page;
 static unsigned fail_final_lba;
 
@@ -150,6 +151,7 @@ static unsigned fault_chunk;
 bool nrio_confirm_write(void)
 {
     backup_ready = true;
+    if (lose_reservation) reservation_verified=false;
     if (change_after_confirm) {
         flash[change_after_confirm] ^= 1;
         change_after_confirm = 0;
@@ -268,8 +270,8 @@ static unsigned payload_address(unsigned index, bool installing)
     return 0x80000 + index*pages*PAGE_SIZE;
 }
 
-static void check_region_backup(const char *root, unsigned session, const struct nrio_raw_info *info,
-                                const uint8_t *original, bool installing)
+static void check_backup_order(const char *root, unsigned session, const struct nrio_raw_info *info,
+                               const uint8_t *original, bool installing, const unsigned *order)
 {
     char path[96];
     snprintf(path, sizeof path, "%s/region-%03u/blocks.bin", root, session);
@@ -279,7 +281,7 @@ static void check_region_backup(const char *root, unsigned session, const struct
     unsigned blocks = sizeof stock / (pages * PAGE_SIZE);
     assert(word(tag + 8) == blocks + 1);
     for (unsigned i = 0; i <= blocks; ++i) {
-        unsigned address = i == blocks ? 0x40000 : payload_address(i,installing);
+        unsigned address = order ? order[i] : i == blocks ? 0x40000 : payload_address(i,installing);
         uint32_t header[4];
         assert(fread(header, 1, sizeof header, f) == sizeof header);
         assert(header[0] == address / SECTOR_SIZE && header[1] == info->nand_id);
@@ -289,6 +291,12 @@ static void check_region_backup(const char *root, unsigned session, const struct
         assert(header[3] == nrio_update_crc32(UINT32_MAX, workspace, header[2]));
     }
     assert(fgetc(f) == EOF && !ferror(f) && !fclose(f));
+}
+
+static void check_region_backup(const char *root, unsigned session, const struct nrio_raw_info *info,
+                                const uint8_t *original, bool installing)
+{
+    check_backup_order(root,session,info,original,installing,NULL);
 }
 
 static int check_xuludisk(const char *safe, const char *disk, const char *payload)
@@ -1072,8 +1080,134 @@ static int check_map_variants(const char *safe, const char *disk, const char *fi
     return 0;
 }
 
+// A main-area capture has no spare data. Use erased spares and simulate
+// the independent live FTL check. The original dump is read-only.
+static bool read_short_sector(void *unused, uint32_t sector, uint8_t *data)
+{
+    (void)unused;
+    return nrio_recovery_read(sector,1,data);
+}
+static int short_menu(const char *capture,const char *disk,const char *payload, const char *safe)
+{
+    pages=capture ? 128 : 64;
+    const struct nrio_raw_info info={0x400000,pages*PAGE_RECORD_SIZE,0x2555d5ec};
+    load_fixture(payload,stock,sizeof stock);
+    unsigned marker = 0x59d8b;
+    if (capture) {
+        load_fixture(capture,main_dump,END);
+    } else {
+        // A different header, marker across a sector boundary and dirty
+        // expansion space. No private backup is needed for this regression.
+        memset(main_dump,255,END);
+        map_fixture(safe,0x8000,0x20000,0x20000);
+        uint32_t slots[UDISK_ALLOCATION_COUNT];
+        for (unsigned i=0;i<UDISK_ALLOCATION_COUNT;i++)
+            slots[i] = i<4 ? 0x80000 + i*UDISK_ALLOCATION_BYTES : UINT32_MAX;
+        udisk_build_secondary_chunk(slots,main_dump+0x40000);
+        main_dump[0x5fff8]=2;
+        uint8_t *h=main_dump+0x80000;
+        load_fixture(disk,h,512);
+        const uint32_t fields[]={0x200,0x02000000,0x02000000,0x62000,
+                                0x62400,0x02380000,0x02380000,0x1a00};
+        const uint32_t size=0x65840;
+        memcpy(h+0x20,fields,sizeof fields);
+        memcpy(h+0x80,&size,4);
+        uint16_t crc=nrio_safe_mode_crc16(h,0x15e);
+        memcpy(h+0x15e,&crc,2);
+        marker=0x403fc;
+        memcpy(h+marker,"==>> XuluMenu <<==",18);
+        memset(main_dump+0x100000,0xa5,0x40000);
+    }
+    assert(!mkdir("short",0777));
+    copy_image(disk,"short/XuluDisk.nds");
+    memset(before,255,sizeof before);
+    for (unsigned i=0;i<MAX_PAGES;i++)
+        memcpy(before+i*PAGE_RECORD_SIZE,main_dump+i*PAGE_SIZE,PAGE_SIZE);
+    reset(true,false);
+    if (capture) {
+        const struct nrio_udisk_archive *old=nrio_identify_archived_udisk(
+            read_short_sector,NULL,info.sectors,NRIO_RAW_SECONDARY_TABLE);
+        assert(old && !strcmp(old->name,"Legacy XuluMenu (4 slots)") && !old->image_crc[0]);
+    }
+    reservation_verified=true;
+    reservation_checks=0;
+    nrio_manage_xuludisk("short",&info,snapshot_buffer,true);
+    assert(reservation_checks && !backup_ready && !erases && !memcmp(before,flash,STORAGE) && !next_region("short"));
+    reset(false,false);
+    nrio_manage_xuludisk("short",&info,snapshot_buffer,false);
+    assert(backup_ready && !erases && !memcmp(before,flash,STORAGE));
+    reset(true,false);
+    reservation_verified=false;
+    nrio_manage_xuludisk("short",&info,snapshot_buffer,false);
+    assert(!backup_ready && !erases && !memcmp(before,flash,STORAGE));
+    reservation_verified=true;
+    reset(true,false);
+    lose_reservation=true;
+    nrio_manage_xuludisk("short",&info,snapshot_buffer,false);
+    assert(backup_ready && !erases && !memcmp(before,flash,STORAGE));
+    lose_reservation=false;
+    reservation_verified=true;
+    // A damaged map, missing footer or unknown compact ROM must stay untouched.
+    const unsigned invalid[]={0x40000+4,0x40000+32*4,0x5fffc,0x80000+marker};
+    for(unsigned i=0;i<sizeof invalid/sizeof *invalid;++i){
+        reset(true,false);
+        flash[raw_offset(invalid[i])]^=1;
+        nrio_manage_xuludisk("short",&info,snapshot_buffer,false);
+        flash[raw_offset(invalid[i])]^=1;
+        assert(!backup_ready && !erases && !memcmp(before,flash,STORAGE));
+    }
+    const unsigned changes[]={0x8008,0x40200,0x80000+0x1234,0x100008};
+    for(unsigned i=0;i<sizeof changes/sizeof *changes;++i){
+        reset(true,false);
+        change_after_confirm=raw_offset(changes[i]);
+        nrio_manage_xuludisk("short",&info,snapshot_buffer,false);
+        assert(backup_ready && !change_after_confirm && !erases);
+    }
+    const unsigned large[]={0x100000,0xc0000,0x80000,0x40000};
+    const unsigned small[]={0x100000,0x120000,0xa0000,0xc0000,0xe0000,0x80000,0x40000};
+    const unsigned *order=pages==128 ? large : small;
+    unsigned blocks=sizeof stock/(pages*PAGE_SIZE)+1;
+    for(unsigned i=0;i<blocks;i++){
+        reset(true,false);
+        failed_stage=NRIO_RAW_WRITE_ERASE;
+        failed_page=order[i]/PAGE_SIZE;
+        unsigned session=next_region("short");
+        nrio_manage_xuludisk("short",&info,snapshot_buffer,false);
+        assert(backup_ready && erases==i+1 && !memcmp(order,erase_order,erases*sizeof(unsigned)));
+        assert(!memcmp(before,flash,raw_offset(0x80000)));
+        check_backup_order("short",session,&info,before,true,order);
+    }
+    reset(true,false);
+    unsigned id=next_region("short");
+    nrio_manage_xuludisk("short",&info,snapshot_buffer,false);
+    assert(backup_ready && erases==blocks && !memcmp(order,erase_order,blocks*sizeof(unsigned)));
+    assert(!memcmp(before,flash,raw_offset(0x40000)));
+    check_backup_order("short",id,&info,before,true,order);
+    assert(nrio_recovery_read(0x40000/512,0x40000/512,main_dump));
+    for(unsigned i=0;i<48;i++)assert(word(main_dump+i*4)==0x80000+i*0x4000);
+    assert(word(main_dump+48*4)==UINT32_MAX);
+    for(unsigned i=49*4;i<0x40000;i++)
+        assert(main_dump[i]==before[raw_offset(0x40000+i)]);
+    assert(nrio_recovery_read(0x80000/512,sizeof stock/512,main_dump));
+    assert((nrio_update_crc32(UINT32_MAX,main_dump,sizeof stock)^UINT32_MAX)==NRIO_XULUDISK_CRC);
+    backup_ready=false;
+    nrio_manage_xuludisk("short",&info,snapshot_buffer,false);
+    assert(!backup_ready && erases==blocks && next_region("short")==id+1);
+    erases=0;
+    nrio_install_region("short",&info,snapshot_buffer,true,true);
+    assert(backup_ready && erases==blocks-1 && !memcmp(before,flash,raw_offset(0x40000)));
+    assert(nrio_recovery_read(0x80000/512,sizeof stock/512,main_dump));
+    assert(!memcmp(main_dump,stock,sizeof stock));
+    printf("PASS short XuluMenu map: preview, cancel, invalid routes, late changes, erase faults, backup, expansion, repeat and stock rollback (%u pages, region-%03u)\n",pages,id);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc==5 && !strcmp(argv[1],"--short-menu"))
+        return short_menu(argv[2],argv[3],argv[4],NULL);
+    if (argc==5 && !strcmp(argv[1],"--synthetic-short-menu"))
+        return short_menu(NULL,argv[3],argv[4],argv[2]);
     if (argc==6 && !strcmp(argv[1],"--map-variants"))
         return check_map_variants(argv[2],argv[3],argv[4],argv[5]);
     if (argc == 4 && !strcmp(argv[1], "--sunny-recovery"))

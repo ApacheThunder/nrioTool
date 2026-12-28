@@ -88,6 +88,7 @@ struct verified_source {
     bool sunny, compact_primary, preserve_map;
     uint32_t boot_crc;
     uint32_t map_crc;
+    uint32_t short_bytes, expanded_crc;
     struct nrio_boot_rom primary;
     uint32_t primary_map[SAFE_LIMIT / MAP_BYTES];
     const uint8_t *table;
@@ -451,8 +452,10 @@ result:
 
 // The active table, not the brand, establishes which sectors belong to
 // uDisk. Check each sector twice, and pin even unused bytes for rechecks.
-static bool disk_map(const struct nrio_raw_info *info, uint32_t *result)
+static bool inspect_disk_map(const struct nrio_raw_info *info, uint32_t *result,
+                             uint32_t *short_bytes)
 {
+    if (short_bytes) *short_bytes = 0;
     uint32_t crc = UINT32_MAX;
     static uint8_t sector[SECTOR], again[SECTOR];
     bool terminated = false;
@@ -474,11 +477,23 @@ static bool disk_map(const struct nrio_raw_info *info, uint32_t *result)
         crc = nrio_update_crc32(crc, sector, SECTOR);
     }
     *result = crc ^ UINT32_MAX;
-    if (!terminated || entries < UDISK_BYTES / MAP_BYTES ||
-        memcmp(sector + SECTOR - 4, "gao", 4)) return false;
+    if (!terminated || !entries || memcmp(sector + SECTOR - 4, "gao", 4)) return false;
     const uint32_t revision = word(sector + SECTOR - 8);
+    // Only the managed installer can expand a whole-allocation legacy map.
+    // The source ROM, unused tail and primary route are checked separately.
+    if (entries < UDISK_BYTES / MAP_BYTES) {
+        if (!short_bytes || entries % (UDISK_ALLOCATION_BYTES / MAP_BYTES) ||
+            (revision != 2 && revision != 3)) return false;
+        *short_bytes = entries * MAP_BYTES;
+        return true;
+    }
     // Revision 2 uses the same 48-entry table. Preserve its original footer.
     return entries == UDISK_BYTES / MAP_BYTES ? (revision == 2 || revision == 3) : revision == 1;
+}
+
+static bool disk_map(const struct nrio_raw_info *info, uint32_t *result)
+{
+    return inspect_disk_map(info, result, NULL);
 }
 
 static bool disk_source(const struct nrio_raw_info *info, bool sunny, uint32_t *result)
@@ -518,6 +533,15 @@ static bool disk_route_matches(const struct nrio_raw_info *info, uint32_t expect
                                    expected_crc == fire16_payload.image_crc) ?
                                    NRIO_BOOT_UDISK : NRIO_BOOT_COMPACT;
     return rom.address == UDISK_PAYLOAD_NAND_OFFSET && rom.kind == expected;
+}
+
+static bool original_disk_matches(const struct nrio_raw_info *info,
+                                  const struct verified_source *route, uint32_t crc)
+{
+    if (!route->short_bytes) return disk_route_matches(info, crc, route->map_crc);
+    uint32_t current, bytes;
+    return inspect_disk_map(info, &current, &bytes) && bytes == route->short_bytes &&
+           current == route->map_crc;
 }
 
 #define DISK_EMBEDDED "nitro:/XuluDisk-063.nds"
@@ -735,7 +759,7 @@ static bool unchanged_boot(const struct verified_source *route, const struct nri
 {
     uint32_t crc;
     if (route->sunny) return sunny_boot(info, snapshot);
-    return !route->compact_primary ||
+    return (!route->compact_primary && !route->short_bytes) ||
            (boot_snapshot(info, snapshot, &crc) && crc == route->boot_crc);
 }
 
@@ -957,6 +981,7 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
                  xulu->embedded ? "Built in" : "SD / storage",
                  (unsigned long)block_count,
                  route->sunny ? "Interrupted uDisk found" :
+                 route->short_bytes ? "Expand map. Safe mode kept." :
                  route->map_crc == STANDARD_DISK_MAP ? "Safe mode kept." : "Both boot maps kept.");
         nrio_disk_panel("Review passed", review, true);
         region_report("Review passed.\n%lu blocks reviewed.\nSafe mode kept. No writes.\n",
@@ -1026,9 +1051,10 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
 
     if (xulu && xulu->disk_route) {
         uint32_t current;
-        if (!unchanged_boot(xulu->disk_route, info, snapshot) ||
+        if ((reclaim_tail && !nrio_recovery_verify_udisk_reservation(UDISK_PAYLOAD_NAND_OFFSET + UDISK_BYTES)) ||
+            !unchanged_boot(xulu->disk_route, info, snapshot) ||
             !same_primary_route(xulu->disk_route, info->sectors) ||
-            !disk_route_matches(info, xulu->disk_crc, xulu->disk_route->map_crc) ||
+            !original_disk_matches(info, xulu->disk_route, xulu->disk_crc) ||
             !disk_source(info, xulu->disk_route->sunny, &current) || current != xulu->disk_crc) {
             region_report("Boot data changed. No writes.\n");
             goto done;
@@ -1156,7 +1182,8 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
         nrio_disk_panel("Final verification", "Checking boot routes and data.\n!Do not interrupt power.", false);
         if (!unchanged_boot(route, info, snapshot) ||
             !same_primary_route(route, info->sectors) ||
-            !disk_route_matches(info, expected, (xulu || route->preserve_map) ? route->map_crc : STANDARD_DISK_MAP) ||
+            !disk_route_matches(info, expected, route->short_bytes ? route->expanded_crc :
+                                (xulu || route->preserve_map) ? route->map_crc : STANDARD_DISK_MAP) ||
             !disk_source(info, route->sunny, &check) || check != expected) {
             nrio_region_screen("Final check failed");
             const char *failure = "Final verification failed.\nKeep backup. Run Check Cart.";
@@ -2464,6 +2491,32 @@ bool nrio_convert_direct_boot(const char *root, const struct nrio_raw_info *info
     return ok;
 }
 
+// Older XuluMenu installers wrote just enough 128 KiB allocations for
+// the compact image. Identify the family inside ARM9, independently of
+// cart ID and build CRC. Never treat an arbitrary compact SRL as a menu.
+static bool legacy_file_menu(struct nrio_boot_rom rom, uint32_t mapped)
+{
+    static const char marker[] = "==>> XuluMenu <<==";
+    uint8_t data[SECTOR];
+    if (rom.kind != NRIO_BOOT_COMPACT || rom.address != UDISK_PAYLOAD_NAND_OFFSET ||
+        rom.size < SECTOR || rom.size > mapped ||
+        !nrio_recovery_read(rom.address / SECTOR, 1, data) ||
+        word(data + 0x80) != rom.size || !replacement_header(data, rom.size)) return false;
+    const uint32_t start = word(data + 0x20), end = start + word(data + 0x2c);
+    unsigned matched = 0;
+    for (uint32_t at = start; at < end; ++at) {
+        if ((at == start || !(at % SECTOR)) &&
+            !nrio_recovery_read((rom.address + at) / SECTOR, 1, data)) return false;
+        uint8_t c = data[at % SECTOR];
+        if (c == marker[matched]) {
+            if (++matched == sizeof marker - 1) return true;
+        } else {
+            matched = c == marker[0];
+        }
+    }
+    return false;
+}
+
 /* A raw compact SRL, not a normal .nds or an updater with sector tags. */
 static void install_custom(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot,
                            bool managed, bool preview)
@@ -2543,8 +2596,8 @@ static void install_custom(const char *root, const struct nrio_raw_info *info, u
                 }
             route.primary_map[off/MAP_BYTES]=addr;
         }
-        puts("Checking six allocations...");
-        if (!disk_map(info, &route.map_crc)) {
+        puts("Checking uDisk map...");
+        if (!inspect_disk_map(info, &route.map_crc, safe ? &route.short_bytes : NULL)) {
             nrio_disk_panel("Map check stopped", "Cannot verify where uDisk fits.\nRun Check Cart before retrying.\nNo firmware changes.", true);
             puts("Map or read mismatch.");
             return;
@@ -2569,7 +2622,16 @@ static void install_custom(const char *root, const struct nrio_raw_info *info, u
             nrio_disk_panel("Cannot verify boot ROM", "Check the cart connection.\nRun Check Cart. No writes.", true);
             return;
         }
-        const char *source = sunny ? "Sunny Flash interrupted" :
+        const bool legacy = safe && !xuludisk_release(live_crc) &&
+            legacy_file_menu(current, route.short_bytes ? route.short_bytes : UDISK_BYTES);
+        if (route.short_bytes && (!legacy || !boot_snapshot(info, snapshot, &route.boot_crc))) {
+            nrio_disk_panel("Check short uDisk map", "Cannot verify the old menu.\nKeep the cart unchanged.", true);
+            return;
+        }
+        if (route.short_bytes)
+            printf("XuluMenu: %lu to 6 allocations.\n", (unsigned long)(route.short_bytes / UDISK_ALLOCATION_BYTES));
+        const char *source = legacy ? "Legacy XuluMenu" :
+            sunny ? "Sunny Flash interrupted" :
             live_crc == stock_payload.image_crc ? "Stock uDisk 1.45" :
             live_crc == fire16_payload.image_crc && current.kind == NRIO_BOOT_UDISK ? "Stock 1.45, Fire16 padding" :
             live_crc == 0xb7ccd565 ? "Autoboot Compact" : xuludisk_release(live_crc);
@@ -2693,6 +2755,7 @@ static void install_custom(const char *root, const struct nrio_raw_info *info, u
         }
     }
 
+    if (route.short_bytes) old_chunks = route.short_bytes / MAP_BYTES;
     input.mapped_bytes = old_chunks * MAP_BYTES;
     // The live contiguous firmware may be reached through either table.
     // If the primary boots the runtime directly, require an erased secondary.
@@ -2730,7 +2793,7 @@ static void install_custom(const char *root, const struct nrio_raw_info *info, u
         puts(input.embedded ? "Using built-in firmware." : "Using external firmware.");
         puts("Target " NRIO_XULUDISK_NAME);
     }
-    if (managed && (compact_primary || route.map_crc != STANDARD_DISK_MAP || live_crc == fire16_payload.image_crc)) {
+    if (managed && !route.short_bytes && (compact_primary || route.map_crc != STANDARD_DISK_MAP || live_crc == fire16_payload.image_crc)) {
         // The existing table already covers the entire target.
         // Never shorten it. Program the header block last.
         if (payload_sectors != blocks * block_sectors || chunks != 6) goto done;
@@ -2782,6 +2845,19 @@ static void install_custom(const char *root, const struct nrio_raw_info *info, u
         size_t changed_bytes = (entries + 1) * sizeof(uint32_t);
         memcpy(map + changed_bytes, before + changed_bytes, SECTOR - changed_bytes);
     }
+    if (route.short_bytes) {
+        // Only the first sector is changed. Bind final readback to the
+        // complete predicted map including its existing footer and padding.
+        if (!nrio_recovery_read(map_address / SECTOR + 1, UDISK_ALLOCATION_BYTES / SECTOR - 1,
+                                before + SECTOR) ||
+            (nrio_update_crc32(UINT32_MAX, before, UDISK_ALLOCATION_BYTES) ^ UINT32_MAX) != route.map_crc) {
+            puts("Boot map changed or unreadable.\nNo changes made.");
+            goto done;
+        }
+        uint32_t crc = nrio_update_crc32(UINT32_MAX, map, SECTOR);
+        route.expanded_crc = nrio_update_crc32(crc, before + SECTOR,
+                                               UDISK_ALLOCATION_BYTES - SECTOR) ^ UINT32_MAX;
+    }
     patches = malloc((payload_sectors + map_sectors) * sizeof(*patches));
     if (!patches) goto done;
     // Stage complete new erase blocks first. If staging stops early, the
@@ -2796,9 +2872,13 @@ static void install_custom(const char *root, const struct nrio_raw_info *info, u
     for (uint32_t i = first; i < payload_sectors; ++i)
         patches[planned++] = (struct nrio_sector_patch){UDISK_PAYLOAD_NAND_OFFSET / SECTOR + i,
             buffer + i % block_sectors * SECTOR, NULL};
-    for (uint32_t i = 0; i < first; ++i)
-        patches[planned++] = (struct nrio_sector_patch){UDISK_PAYLOAD_NAND_OFFSET / SECTOR + i,
-            buffer + i % block_sectors * SECTOR, NULL};
+    // When expanding a short menu, stage the new space first and leave
+    // the live header until the rest of the payload has verified.
+    for (uint32_t i = 0; i < first; ++i) {
+        uint32_t pos = route.short_bytes ? (i + block_sectors) % first : i;
+        patches[planned++] = (struct nrio_sector_patch){UDISK_PAYLOAD_NAND_OFFSET / SECTOR + pos,
+            buffer + pos % block_sectors * SECTOR, NULL};
+    }
     for (uint32_t i = 0; i < map_sectors; ++i)
         patches[payload_sectors + i] = (struct nrio_sector_patch){map_address / SECTOR + i,
             map + i * SECTOR, before + i * SECTOR};
@@ -2809,7 +2889,8 @@ static void install_custom(const char *root, const struct nrio_raw_info *info, u
         : seed_secondary
             ? "Write uDisk payload first.\nCreate second table at 0x40000."
             : "Write uDisk payload first.\nUpdate second table at 0x40000.\nOther map bytes are kept.";
-    if (managed) warning = "Replace hidden uDisk only.\nKeep safe mode and files.\nDo not interrupt power.";
+    if (route.short_bytes) warning = "Replace hidden XuluMenu.\nExpand map. Keep safe mode.\nDo not interrupt power.";
+    else if (managed) warning = "Replace hidden uDisk only.\nKeep safe mode and files.\nDo not interrupt power.";
     bool ok = run_plan(root, info, snapshot, patches, payload_sectors + map_sectors, title,
                        false, buffer, NULL, &input, warning, preview ? PLAN_PREVIEW : PLAN_WRITE, NULL);
     if (ok && managed && !preview) puts(NRIO_XULUDISK_LABEL " verified.");
