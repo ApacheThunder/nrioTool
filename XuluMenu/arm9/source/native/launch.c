@@ -125,7 +125,9 @@ static bool erase_slot_block(void *context, uint32_t block)
 extern void xulu_report_slot(uint32_t slot, uint32_t entries, bool reused);
 #endif
 
+#ifdef XULU_MENU
 uint32_t dual_upper_slot;
+#endif
 static uint32_t publish_game_map(const uint32_t *map, uint32_t entries)
 {
     // The stock launch window is separate from the live FTL and FAT data.
@@ -136,6 +138,7 @@ static uint32_t publish_game_map(const uint32_t *map, uint32_t entries)
         return 0;
     }
     const struct xulu_slot_io io = {NULL, read_slot_page, write_slot_page, erase_slot_block};
+#ifdef XULU_MENU
     dual_upper_slot=0;
     if (entries==32768) {
         uint32_t slots[2];
@@ -144,6 +147,7 @@ static uint32_t publish_game_map(const uint32_t *map, uint32_t entries)
         dual_upper_slot=slots[1];
         return slots[0];
     }
+#endif
     uint32_t preferred;
     bool matched;
     if (xulu_find_stock_slot(&io, erase_bytes, nrio_nand_data_base, nrio_nand_end,
@@ -433,9 +437,11 @@ static bool read_checked_chunk(uint32_t lba, void *buf, unsigned bytes)
 #endif
 #include "b7-verify.inc"
 
-#include "../../../dual/preflight.inc"
-#include "../../../dual/validate.h"
 #ifdef XULU_MENU
+#include "../../../dual/preflight.inc"
+#endif
+#ifdef XULU_MENU
+#include "../../../dual/validate.h"
 #include "b7-overlay.inc"
 #ifdef XULU_APFIX
 #include "b7-apfix.inc"
@@ -444,7 +450,13 @@ static bool read_checked_chunk(uint32_t lba, void *buf, unsigned bytes)
 
 static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mounted_nrio, unsigned banked, bool retail, bool native_dsi)
 {
+#ifdef XULU_MENU
+    _Static_assert(XULU_MAP_MAX == 32768, "Dual-map staging needs two complete tables");
     if (st->st_size > 0x10000000 && !retail) return 0;
+#else
+    // XuluDisk has one 256 MiB window. Reject larger files before any I/O.
+    if (st->st_size > XULU_ROM_MAX_BYTES) return 0;
+#endif
 #ifdef XULU_APFIX
     char autoCache[32]={0};
     if (retail && !ap_prepare(path,st->st_size,autoCache,(struct xov_policy){banked,native_dsi})) {
@@ -632,6 +644,7 @@ rebuild: ;
             if (pad && result.entries==needed)
                 while (result.entries<capacity) map[result.entries++]=pad;
 #endif
+#ifdef XULU_MENU
             if (bytes>0x10000000) {
                 if (result.entries!=32768 || !banked) {
                     puts("Cannot verify upper map padding.");
@@ -643,9 +656,11 @@ rebuild: ;
                 map[32766]=map[16384];
                 map[32767]=map[16385];
             }
+#endif
             stock_slot = publish_game_map(map, result.entries);
             if (!stock_slot) puts("No usable game map slot.\nRun Check Cart in nrioTool.");
             nrio_use_stock_map_transfers(false);
+#ifdef XULU_MENU
             if (stock_slot && bytes > 0x10000000) {
                 XULU_STEP("Checking both ROM maps...");
                 if (!verify_dual_window(map, stock_slot, dual_upper_slot)) {
@@ -653,6 +668,7 @@ rebuild: ;
                     puts("ROM bank read mismatch.\nPower off and retry.\nKeep the ROM and save.");
                 }
             }
+#endif
         } else free(logical);
         if (!mounted_nrio) DLDI_Shutdown();
     }
@@ -920,11 +936,13 @@ void xulu_launch_native_game(const char *path)
         goto prompt;
     }
     bytes = st.st_size;
+#ifdef XULU_MENU
     if(bytes>0x10000000) {
         const char *error=dual_validate(path,bytes,NULL);
         if(error){puts(error);goto prompt;}
         if(save_type!=4){puts("Large ROM needs Flash 4 Mbit.");goto prompt;}
     }
+#endif
     unsigned overlay=0;
     const enum xulu_stage_result saved = nand_id ? XULU_STAGE_READY : xulu_prepare_retail_save(path, save_type, false, &overlay);
     if (saved == XULU_STAGE_CANCELLED) return;
