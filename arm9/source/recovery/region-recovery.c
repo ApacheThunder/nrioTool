@@ -85,7 +85,7 @@ static bool verify_archive_source(const struct nrio_raw_info *info,
                                    uint8_t *snapshot);
 
 struct verified_source {
-    bool sunny, compact_primary, preserve_map;
+    bool sunny, compact_primary, preserve_map, linker;
     uint32_t boot_crc;
     uint32_t map_crc;
     uint32_t short_bytes, expanded_crc;
@@ -447,6 +447,17 @@ result:
 
 #define SUNNY_MIXED_CRC UINT32_C(0x4a9ec16c)
 
+// DS-Linker 1.23O has a zero-length wrapper and a revision-3 table.
+// Fingerprint the complete table and every byte of the three blocks
+// being replaced. The remaining 24 mapped chunks stay untouched.
+#define LINKER_MAP UINT32_C(0x270672b9)
+#define LINKER_PREFIX UINT32_C(0xf4d0da2a)
+static bool linker_geometry(const struct nrio_raw_info *info)
+{
+    return info->nand_id == 0x2555d5ec && info->sectors == 0x400000 &&
+           nrio_recovery_pages_per_block() == 128;
+}
+
 #define STANDARD_DISK_MAP UINT32_C(0xd9d5e30a)
 #define EXTENDED_DISK_MAP UINT32_C(0xaf0a3fdb)
 
@@ -487,6 +498,8 @@ static bool inspect_disk_map(const struct nrio_raw_info *info, uint32_t *result,
         *short_bytes = entries * MAP_BYTES;
         return true;
     }
+    if (entries == 72 && revision == 3 && *result == LINKER_MAP)
+        return linker_geometry(info);
     // Revision 2 uses the same 48-entry table. Preserve its original footer.
     return entries == UDISK_BYTES / MAP_BYTES ? (revision == 2 || revision == 3) : revision == 1;
 }
@@ -538,6 +551,10 @@ static bool disk_route_matches(const struct nrio_raw_info *info, uint32_t expect
 static bool original_disk_matches(const struct nrio_raw_info *info,
                                   const struct verified_source *route, uint32_t crc)
 {
+    if (route->linker) {
+        uint32_t map;
+        return crc == LINKER_PREFIX && disk_map(info, &map) && map == LINKER_MAP;
+    }
     if (!route->short_bytes) return disk_route_matches(info, crc, route->map_crc);
     uint32_t current, bytes;
     return inspect_disk_map(info, &current, &bytes) && bytes == route->short_bytes &&
@@ -759,7 +776,7 @@ static bool unchanged_boot(const struct verified_source *route, const struct nri
 {
     uint32_t crc;
     if (route->sunny) return sunny_boot(info, snapshot);
-    return (!route->compact_primary && !route->short_bytes) ||
+    return (!route->compact_primary && !route->short_bytes && !route->linker) ||
            (boot_snapshot(info, snapshot, &crc) && crc == route->boot_crc);
 }
 
@@ -977,7 +994,7 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
         snprintf(review, sizeof review,
                  "%s\nTarget\t" NRIO_XULUDISK_LABEL "\nSource\t%s\n"
                  "Blocks checked\t%lu\n%s\n#Next, return and select\nInstall / update XuluDisk",
-                 route->sunny ? "Sunny Flash recovery" : "No changes made.",
+                 route->linker ? "DS-Linker 1.23O" : route->sunny ? "Sunny Flash recovery" : "No changes made.",
                  xulu->embedded ? "Built in" : "SD / storage",
                  (unsigned long)block_count,
                  route->sunny ? "Interrupted uDisk found" :
@@ -2519,7 +2536,7 @@ static bool legacy_file_menu(struct nrio_boot_rom rom, uint32_t mapped)
 
 /* A raw compact SRL, not a normal .nds or an updater with sector tags. */
 static void install_custom(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot,
-                           bool managed, bool preview)
+                           bool managed, bool preview, bool missing_map)
 {
     const char *title = managed ? "Install " NRIO_XULUDISK_LABEL : "Install custom uDisk";
     if (!root) {
@@ -2561,7 +2578,15 @@ static void install_custom(const char *root, const struct nrio_raw_info *info, u
     const bool seed_secondary = safe && secondary.kind == NRIO_BOOT_ERASED;
     bool direct = (!safe && secondary.kind == NRIO_BOOT_ERASED) ||
                   (secondary.kind == NRIO_BOOT_UNKNOWN && primary.address == NRIO_RAW_SECONDARY_TABLE);
-    if ((!direct && !seed_secondary && !recognized_map(secondary)) || (direct && safe)) {
+    bool linker = managed && linker_geometry(info) && primary.kind == NRIO_BOOT_PATCHED &&
+        primary.address == 0x20000 && primary.size == 0x14e40 && primary.arm7_address == 0x34200 &&
+        secondary.kind == NRIO_BOOT_UNKNOWN && secondary.address == UDISK_PAYLOAD_NAND_OFFSET &&
+        secondary.size == 0;
+    if (missing_map && !linker) {
+        nrio_disk_panel("Save check stopped", "Cannot verify cart saves.\nNo firmware changes.", true);
+        return;
+    }
+    if ((!direct && !seed_secondary && !linker && !recognized_map(secondary)) || (direct && safe)) {
         puts("No usable custom uDisk route.\nActive safe mode is kept.");
         return;
     }
@@ -2607,6 +2632,19 @@ static void install_custom(const char *root, const struct nrio_raw_info *info, u
             puts("Firmware read mismatch.");
             return;
         }
+        if (linker) {
+            struct nrio_safe_mode_identity identity;
+            if (route.map_crc != LINKER_MAP || live_crc != LINKER_PREFIX ||
+                !nrio_safe_mode_identity(info->sectors, &primary, &identity) ||
+                identity.arm9_crc != 0x903b7b00 ||
+                !boot_snapshot(info, snapshot, &route.boot_crc)) {
+                nrio_disk_panel("Check DS-Linker", "Map or firmware mismatch.\nNo changes made.", true);
+                return;
+            }
+            route.linker = true;
+            // Limit the plan to the verified prefix, never the wrapper size.
+            current.size = UDISK_BYTES;
+        }
         if (compact_primary && live_crc == SUNNY_MIXED_CRC) {
             // Only the interrupted image needs the exact captured layout.
             if (secondary.kind != NRIO_BOOT_COMPACT || route.map_crc != EXTENDED_DISK_MAP ||
@@ -2622,7 +2660,7 @@ static void install_custom(const char *root, const struct nrio_raw_info *info, u
             nrio_disk_panel("Cannot verify boot ROM", "Check the cart connection.\nRun Check Cart. No writes.", true);
             return;
         }
-        const bool legacy = safe && !xuludisk_release(live_crc) &&
+        const bool legacy = safe && !linker && !xuludisk_release(live_crc) &&
             legacy_file_menu(current, route.short_bytes ? route.short_bytes : UDISK_BYTES);
         if (route.short_bytes && (!legacy || !boot_snapshot(info, snapshot, &route.boot_crc))) {
             nrio_disk_panel("Check short uDisk map", "Cannot verify the old menu.\nKeep the cart unchanged.", true);
@@ -2630,7 +2668,7 @@ static void install_custom(const char *root, const struct nrio_raw_info *info, u
         }
         if (route.short_bytes)
             printf("XuluMenu: %lu to 6 allocations.\n", (unsigned long)(route.short_bytes / UDISK_ALLOCATION_BYTES));
-        const char *source = legacy ? "Legacy XuluMenu" :
+        const char *source = linker ? "DS-Linker 1.23O" : legacy ? "Legacy XuluMenu" :
             sunny ? "Sunny Flash interrupted" :
             live_crc == stock_payload.image_crc ? "Stock uDisk 1.45" :
             live_crc == fire16_payload.image_crc && current.kind == NRIO_BOOT_UDISK ? "Stock 1.45, Fire16 padding" :
@@ -2810,6 +2848,7 @@ static void install_custom(const char *root, const struct nrio_raw_info *info, u
         run_plan(root, info, snapshot, patches, payload_sectors,
                  sunny ? "Sunny Flash recovery" : title,
                  false, buffer, NULL, &input,
+                 missing_map ? "Save journal unavailable.\nBack up SRAM first. Replaces\nfirmware only. No FAT repair." :
                  sunny ? "Interrupted uDisk. Replace only\nthree firmware blocks. Keep\nboth boot maps intact."
                        : "Preserve both boot maps.\nWrite verified firmware only.",
                  preview ? PLAN_PREVIEW : PLAN_WRITE, NULL);
@@ -2905,13 +2944,18 @@ done:
 
 void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot)
 {
-    install_custom(root,info,snapshot,false,false);
+    install_custom(root,info,snapshot,false,false,false);
 }
 
 void nrio_manage_xuludisk(const char *root, const struct nrio_raw_info *info,
                           uint8_t *snapshot, bool preview)
 {
-    install_custom(root,info,snapshot,true,preview);
+    install_custom(root,info,snapshot,true,preview,false);
+}
+
+void nrio_install_unmapped_linker(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot)
+{
+    install_custom(root,info,snapshot,true,false,true);
 }
 
 void nrio_install_region(const char *root, const struct nrio_raw_info *info,

@@ -276,7 +276,9 @@ static bool saveChecks(char *path, size_t capacity, const char *report, size_t b
 }
 
 DiskSave CheckDiskSave() {
-    if (nrioTool_check_cart_filesystem()!=NRIO_CART_FS_READY || !nrioTool_mount_report_cart())
+    auto fs = nrioTool_check_cart_filesystem();
+    if (fs == NRIO_CART_FS_NO_MAP) return DiskSave::NoMap;
+    if (fs != NRIO_CART_FS_READY || !nrioTool_mount_report_cart())
         return DiskSave::MountError;
     char owner[XULU_SAVE_PATH_BYTES];
     DiskSave state=filemenu::journalState(owner);

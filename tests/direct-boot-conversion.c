@@ -1202,8 +1202,73 @@ static int short_menu(const char *capture,const char *disk,const char *payload, 
     return 0;
 }
 
+static int linker_replay(const char *capture, const char *disk)
+{
+    pages = 128;
+    struct nrio_raw_info info = {0x400000, pages * PAGE_RECORD_SIZE, 0x2555d5ec};
+    assert(!mkdir("linker",0777));
+    copy_image(disk,"linker/XuluDisk.nds");
+    load_fixture(capture, main_dump, END);
+    memset(before,255,sizeof before);
+    for (unsigned i=0;i<MAX_PAGES;i++)
+        memcpy(before+i*PAGE_RECORD_SIZE,main_dump+i*PAGE_SIZE,PAGE_SIZE);
+    reset(true,false);
+    nrio_install_unmapped_linker("linker",&info,snapshot_buffer);
+    assert(!erases && !backup_ready);
+    uint32_t locations[2];
+    assert(prepare_live_safe_mode(pages,work,&error,locations));
+    assert(locations[0]==0x100 && locations[1]==0x1a1);
+    backup_ready=true;
+    assert(restore_safe_mode(pages,work,&error));
+    memcpy(before,flash,sizeof before);
+    reset(true,false);
+    nrio_manage_xuludisk("linker",&info,snapshot_buffer,true);
+    assert(!erases && !backup_ready && !next_region("linker"));
+    reset(false,false);
+    nrio_install_unmapped_linker("linker",&info,snapshot_buffer);
+    assert(backup_ready && !erases && !memcmp(before,flash,STORAGE));
+    unsigned changes[]={0x20240,0x40000+72*4,0x50400,0x80000,0x90000,0x13ffff};
+    for(unsigned i=0;i<sizeof changes/sizeof *changes;i++) {
+        reset(true,false);
+        flash[raw_offset(changes[i])] ^= 1;
+        nrio_install_unmapped_linker("linker",&info,snapshot_buffer);
+        assert(!erases && !backup_ready);
+        reset(true,false);
+        change_after_confirm=raw_offset(changes[i]);
+        nrio_install_unmapped_linker("linker",&info,snapshot_buffer);
+        assert(backup_ready && !erases && !change_after_confirm);
+    }
+    reset(true,false);
+    info.nand_id++;
+    nrio_install_unmapped_linker("linker",&info,snapshot_buffer);
+    assert(!erases && !backup_ready);
+    info.nand_id--;
+    const unsigned order[]={0xc0000,0x100000,0x80000};
+    for (unsigned i=0;i<3;i++) {
+        reset(true,false);
+        failed_stage=NRIO_RAW_WRITE_ERASE;
+        failed_page=order[i]/PAGE_SIZE;
+        nrio_install_unmapped_linker("linker",&info,snapshot_buffer);
+        assert(backup_ready && erases==i+1 && !memcmp(order,erase_order,erases*sizeof(unsigned)));
+        assert(!memcmp(before,flash,raw_offset(0x80000)));
+    }
+    reset(true,false);
+    nrio_install_unmapped_linker("linker",&info,snapshot_buffer);
+    assert(backup_ready && erases==3 && !memcmp(order,erase_order,sizeof order));
+    assert(!memcmp(before,flash,raw_offset(0x80000)));
+    assert(nrio_recovery_read(0x80000/512,sizeof stock/512,main_dump));
+    assert((nrio_update_crc32(UINT32_MAX,main_dump,sizeof stock)^UINT32_MAX)==NRIO_XULUDISK_CRC);
+    backup_ready=false;
+    nrio_manage_xuludisk("linker",&info,snapshot_buffer,true);
+    assert(!backup_ready && erases==3);
+    puts("PASS DS-Linker 1.23O patched safe mode, cancellation, fingerprints, late changes, erase faults and install");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc==4 && !strcmp(argv[1],"--linker"))
+        return linker_replay(argv[2],argv[3]);
     if (argc==5 && !strcmp(argv[1],"--short-menu"))
         return short_menu(argv[2],argv[3],argv[4],NULL);
     if (argc==5 && !strcmp(argv[1],"--synthetic-short-menu"))

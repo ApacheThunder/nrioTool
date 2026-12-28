@@ -39,6 +39,21 @@ Each block is checked again as it is written. Leave the storage inserted
 and power connected until verification finishes. A failure after the
 first erase can still leave a partially written image.
 
+### DS-Linker 1.23O with a missing FAT map
+
+For the tested dump layout, the manager can review a 72-entry revision-3
+table even when the outer ROM size is zero. It checks the NAND geometry,
+patched safe mode, safe-mode ARM9, table and all three firmware blocks.
+The expected review shows **DS-Linker 1.23O** and **3 blocks**. Only a
+software replay has been tested. A different fingerprint needs investigation.
+
+Back up SRAM separately before installing. When the map is missing the
+save journal cannot be checked. Only this specific layout can proceed
+after a clean missing-map check. A mount failure on a detected filesystem
+still stops installation. The update leaves both maps and the last 24
+chunks intact. It does not restore the filesystem or install XMenu files.
+Keep the original dump and the region backup. Do not format to test a mount.
+
 ### Older XuluMenu in the uDisk area
 
 Use **Install XuluDisk** directly. There is no intermediate stock flash or

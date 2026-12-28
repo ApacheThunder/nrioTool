@@ -27,6 +27,10 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
     arm9/source/diagnostics/fireline-layout.c arm9/source/udisk/updater.c \
     arm9/source/udisk/menu/udisk-upgrade-check.c arm9/source/dump-cart/srl-dump.c \
     arm9/source/recovery_nand/restore.c -Wl,--gc-sections -o "$tmp/check"
+if [ -n "${NRIO_LINKER_CAPTURE:-}" ]; then
+    linker=$(realpath "$NRIO_LINKER_CAPTURE")
+    (cd "$tmp" && ./check --linker "$linker" "$disk")
+fi
 report_tests="$PWD/tests/region-report.py"
 report_tool="$PWD/tools/region_report.py"
 if [ -n "${NRIO_ARCHIVE:-}" ]; then

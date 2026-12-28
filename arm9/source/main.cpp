@@ -1041,6 +1041,8 @@ static __attribute__((noinline)) void RunDiskInstall(const char *root, bool stoc
     if (!nrio_slot1_allowed()) return;
     if (state==DiskSave::Idle) {
         nrioTool_sd_recovery(stock ? 8 : NRIO_DISK_INSTALL,root);
+    } else if (!stock && state==DiskSave::NoMap && wasDSi && sdMounted) {
+        nrioTool_sd_recovery(NRIO_DISK_LINKER, root);
     } else if (state==DiskSave::Pending || state==DiskSave::Banked) {
         DoBootXMenu(true,stock);
     } else {

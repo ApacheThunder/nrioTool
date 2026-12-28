@@ -14,7 +14,7 @@ stop=0x023ff000
 A,B,UP,DOWN,LEFT,RIGHT,TOUCH=1,2,64,128,32,16,4096
 assert "debugMode" not in sym and "UpdateDebugText" not in sym
 
-def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,raw=True,mounted=True,idle=True,map_ok=True,cart_file=False,entry="utility",bundle=True):
+def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,raw=True,mounted=True,idle=True,map_ok=True,cart_file=False,fs=0,entry="utility",bundle=True):
     c=Uc(UC_ARCH_ARM,UC_MODE_ARM)
     c.mem_map(0x02000000,0x1000000)
     c.mem_write(base,rom[offset:offset+size])
@@ -88,7 +88,7 @@ def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,
                _ZL19RecoveryStorageRootv=root,_ZL17UsbMountAvailablev=usb,
                _ZL18ServiceSlot1Changev=0,_Z13nrioMenuClickv=0)
     stubs.update(_Z15InstallXuluMenuv=0,OperationPage=0, TopDebugOverlayBegin=0, TopDebugOverlayEnd=0,
-                 keysHeld=0, nrioTool_check_cart_filesystem=0, nrioTool_mount_report_cart=mounted,
+                 keysHeld=0, nrioTool_check_cart_filesystem=fs, nrioTool_mount_report_cart=mounted,
                  nrioTool_unmount_setup_cart=0, _ZN8filemenu12journalStateERA256_c=save,
                  _ZN8filemenu8saveIdleEv=idle, _ZL20InitSlotForXMenuBootv=0,
                  nrioTool_prepare_xmenu_via_udisk=0 if map_ok else stop+128,
@@ -125,6 +125,10 @@ print('PASS ARM9 menu groups, touch, paging, read-only review, DS, DSi, no SD, r
 for stock in (False,True):
     select=[DOWN,DOWN,A,DOWN,DOWN]+([DOWN] if stock else [])+[A]
     assert replay(select+[B,B])[1]==[8 if stock else 21]
+    if not stock:
+        assert replay(select+[B,B],fs=2)[1]==[22]
+    else:
+        assert not replay(select+[A,B,B],fs=2)[1]
     for pending in (1,2):
         for choice in (B,A|B):
             views,calls=replay(select+[choice,B,B],save=pending)
@@ -138,7 +142,7 @@ for stock in (False,True):
         assert calls==['map'] and any(title=='Cart menu unavailable' for title,_,_ in views)
         views,calls=replay(select+[B,B,B],save=pending,raw=False)
         assert not calls and any(title=='Boot the N-Card normally' for title,_,_ in views)
-    for blocked in (dict(save=3),dict(save=4),dict(save=5),dict(mounted=False),dict(idle=False)):
+    for blocked in (dict(fs=1),dict(save=3),dict(save=4),dict(save=5),dict(mounted=False),dict(idle=False)):
         views,calls=replay(select+[A,B,B],**blocked)
         assert not calls and any(title=='Save check stopped' for title,_,_ in views)
 print('PASS pending and banked save prompts, held A, back, cart launch, map failure, unavailable boot and blocked writes')

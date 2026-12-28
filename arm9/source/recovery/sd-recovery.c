@@ -1120,7 +1120,7 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
 {
     struct nrio_raw_info info;
     // Retired XuluMenu firmware actions must never fall through to safe mode.
-    const bool disk = action == NRIO_DISK_REVIEW || action == NRIO_DISK_INSTALL;
+    const bool disk = action == NRIO_DISK_REVIEW || action == NRIO_DISK_INSTALL || action == NRIO_DISK_LINKER;
     if (!disk && (action < 0 || action > 17 || action == 10)) return NRIO_FOLLOWUP_NONE;
     disk_result = false;
     const bool show_log = disk || action == 7 || action == 8 || action == 11;
@@ -1134,6 +1134,14 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
     consoleClear();
     if (action == 5) return check_cart(root);
     enum nrio_recovery_followup next = NRIO_FOLLOWUP_NONE;
+    if (action == NRIO_DISK_LINKER) {
+        struct nrio_fat_check check = {0};
+        if (nrioTool_check_report_filesystem(&check) != NRIO_CART_FS_NO_MAP ||
+            check.markers || check.rejected || check.read_errors) {
+            nrio_disk_panel("Save check stopped", "Cannot verify missing map.\nNo changes made.", true);
+            goto finish_action;
+        }
+    }
     enum nrio_raw_mode mode = (action == 1 || action == 3)
         ? NRIO_RAW_SD_BANNER_INSTALL : NRIO_RAW_SAFE_MODE_INSTALL;
     if (action == 2) mode = NRIO_RAW_MAIN_READ;
@@ -1168,6 +1176,8 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
         repair_boot_padding(root, &info);
     } else if (action == 12) {
         patch_main_marker(root, &info);
+    } else if (action == NRIO_DISK_LINKER) {
+        nrio_install_unmapped_linker(root, &info, restore_image);
     } else if (disk) {
         nrio_manage_xuludisk(root, &info, restore_image, action == NRIO_DISK_REVIEW);
     } else if (action == 11) {
@@ -1187,6 +1197,7 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
     } else {
         install_safe_mode(root, &info);
     }
+finish_action:
     nrio_recovery_shutdown();
     if (disk_panel_active) {
         OperationPage(false, disk_title, disk_result ? disk_body : "See the result on the top screen.\nKeep your backups.",

@@ -38,6 +38,7 @@ bool nrio_safe_mode_identity(uint32_t sectors, const struct nrio_boot_rom *rom,
 const char *nrio_boot_kind_name(enum nrio_boot_kind kind);
 void nrio_install_region(const char *root, const struct nrio_raw_info *info,
                          void *snapshot, bool udisk, bool bios);
+void nrio_install_unmapped_linker(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot);
 void nrio_manage_xuludisk(const char *root, const struct nrio_raw_info *info,
                           uint8_t *snapshot, bool preview);
 void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot);
