@@ -131,6 +131,9 @@ bool udisk_format_volume(const struct udisk_format_io *io, uint32_t sectors,
             workspace[0] = workspace[1] = workspace[2] = workspace[3] = 0;
         }
     }
+    // Match the BPB label in the first root entry as in the 32 KiB layout.
+    for (size_t i = 0; i < 11; ++i) workspace[i] = boot_sector[43 + i];
+    workspace[11] = 0x08;
     return io->write_sectors(io->context, root, CHUNK_SECTORS, workspace) &&
            io->write_sectors(io->context, 0, 1, boot_sector);
 }

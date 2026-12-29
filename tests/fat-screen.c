@@ -105,8 +105,10 @@ int main(void)
     first_fat=volume[0][14];
     second_fat=first_fat+volume[0][22];
     unsigned root=second_fat+volume[0][22];
-    memcpy(volume[root],"GAME    SAV",11);
-    volume[root][26]=2;volume[root][28]=3;
+    assert(!memcmp(volume[root],volume[0]+43,11) && volume[root][11]==8);
+    uint8_t *entry=volume[root]+32;
+    memcpy(entry,"GAME    SAV",11);
+    entry[26]=2;entry[28]=3;
     volume[second_fat][4]=volume[second_fat][5]=255;
     run(KEY_B,"Check filesystem");
     run(KEY_X,"Check saves first");assert(!accepts && !written);

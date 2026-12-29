@@ -458,7 +458,20 @@ bool browserLaunchReview(const char *name, bool *dsOnce,bool graphics) {
     int review=incompleteReview(name,kind,dsOnce,true);
     if (review) return review>0;
     if (dualCandidate(b,view->fileBytes)) {
-        if(dsOnce)*dsOnce=!isDSiMode() || forceDS(name);
+        bool useDS=!isDSiMode() || forceDS(name);
+        if (!useDS && dsOnce && kind==XULU_NDS_TWL_ENHANCED && !memcmp(b.gameCode,"IRDO",4)) {
+            drawMenu("White 2 launch mode","A  DS once    X  DSi    B  Back",nullptr);
+            option(0,"English White 2, revision 0",nullptr,false);
+            option(2,"DSi may freeze after naming",nullptr,true);
+            option(3,"your rival. DS is recommended.",nullptr,false);
+            option(5,prefs.value[SeparateDSiSaves]?"DS uses the separate DS save.":"Both modes share your save.",nullptr,false);
+            option(6,"Set DS in Game Info to skip.",nullptr,false);
+            int answer;
+            do { answer=input(KEY_X)&(KEY_A|KEY_X|KEY_B); } while (!answer);
+            if (answer!=KEY_A && answer!=KEY_X) return false;
+            useDS=answer==KEY_A;
+        }
+        if(dsOnce)*dsOnce=useDS;
         return true;
     }
     if (kind==XULU_NDS_HOMEBREW) return true;
@@ -574,7 +587,8 @@ const char *browserLaunchMode(const char *name) {
     for (;;) {
         bool enhanced=only?candidate:canChoose && !ds;
         unsigned type=dsType;
-        const char *warning=dual?(type==4?nullptr:"Needs Flash 4 Mbit"):gameWarning(view->fileBytes,only,b.nand,enhanced,type,bw,name);
+        const char *warning=dual?(type!=4?"Needs Flash 4 Mbit":
+            enhanced && !memcmp(b.gameCode,"IRDO",4)?"DS recommended for White 2":nullptr):gameWarning(view->fileBytes,only,b.nand,enhanced,type,bw,name);
         strcpy(save,name);
         char *ext=strrchr(save,'.');
         if (!ext) return "Invalid filename";
