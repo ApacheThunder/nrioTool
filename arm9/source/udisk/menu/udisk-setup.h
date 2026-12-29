@@ -14,6 +14,9 @@ enum nrio_udisk_setup_action {
     NRIO_UDISK_REMOVE_UPDATER,
 };
 
+enum nrio_map_status { NRIO_MAP_READY, NRIO_MAP_LEGACY, NRIO_MAP_UNKNOWN, NRIO_MAP_ERROR, NRIO_MAP_CANCEL };
+enum nrio_map_status nrio_game_maps(const char *backup_root);
+bool nrio_current_menu(void);
 bool nrioTool_quick_format(const char *backup_root);
 bool nrioTool_full_format(const char *backup_root);
 bool nrioTool_test_32k_format(const char *backup_root);

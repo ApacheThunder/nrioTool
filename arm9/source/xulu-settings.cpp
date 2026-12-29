@@ -7,6 +7,7 @@
 #include "udisk/menu/udisk-setup.h"
 #include "ui/ui.h"
 #include "ui/picker.h"
+#include "ui/layout-help.h"
 #include "xulu-file-restore.h"
 #include "diagnostics/journal-status.h"
 #include "diagnostics/library-report.h"
@@ -67,7 +68,9 @@ void RunXuluSettings() {
     TopDebugOverlayBegin();
     OperationPage(false,"XuluMenu settings","Checking N-Card...","Please wait",nullptr);
     const char *message="Cannot open cart files.\nRun Check Cart. Do not format.\nNo menu changes.";
-    if (nrioTool_check_cart_filesystem()==NRIO_CART_FS_READY && nrioTool_mount_setup_cart()) {
+    const auto fs=nrioTool_check_cart_filesystem();
+    if (fs==NRIO_CART_FS_NO_MAP) message=NRIO_MENU_NO_MAP;
+    if (fs==NRIO_CART_FS_READY && nrioTool_mount_setup_cart()) {
         message=editSettings();
         nrioTool_unmount_setup_cart();
     }
@@ -115,7 +118,8 @@ void filemenu::showStep(const char *message) {
     OperationPage(false,operationTitle,stepText,"Keep power connected",nullptr);
 }
 
-void InstallXuluMenu() {
+bool InstallXuluMenu() {
+    bool verified=false;
     FileScreen screen("Install XuluMenu");
     OperationPage(true,"File installation","#Target\ncart:/xmenu.dat\n#Stock backup\n"
                   "cart:/DSYSTEM/XMENU.BAK\n#SD backup\nsd:/nrioFiles/",
@@ -126,13 +130,16 @@ void InstallXuluMenu() {
     if (nrio_asset_expand(NRIO_ASSET_XULU_MANIFEST,&manifest,sizeof(manifest)) &&
         manifest.menu_bytes>=0x4000 && manifest.menu_bytes<=filemenu::limit) {
         message="Cannot open cart files.\nRun Check Cart. Do not format.\nNo menu changes.";
-        if (nrioTool_check_cart_filesystem()==NRIO_CART_FS_READY && nrioTool_mount_setup_cart()) {
-            message=filemenu::install({manifest.menu_bytes,manifest.menu_crc});
+        const auto fs=nrioTool_check_cart_filesystem();
+        if (fs==NRIO_CART_FS_NO_MAP) message=NRIO_MENU_NO_MAP;
+        if (fs==NRIO_CART_FS_READY && nrioTool_mount_setup_cart()) {
+            message=filemenu::install({manifest.menu_bytes,manifest.menu_crc},&verified);
             nrioTool_unmount_setup_cart();
         }
     }
     OperationPage(true,"Installation steps",stepText,"uDisk and saves unchanged",nullptr);
     fileResult(message);
+    return verified;
 }
 
 // The status action never changes the mounted files or boot priority.
@@ -146,8 +153,9 @@ void XuluStatus() {
         fileResult("Cannot verify bundled menu.");
         return;
     }
-    if (nrioTool_check_cart_filesystem()!=NRIO_CART_FS_READY || !nrioTool_mount_report_cart()) {
-        fileResult("Cannot mount N-Card.");
+    const auto fs=nrioTool_check_cart_filesystem();
+    if (fs!=NRIO_CART_FS_READY || !nrioTool_mount_report_cart()) {
+        fileResult(fs==NRIO_CART_FS_NO_MAP ? NRIO_MENU_NO_MAP : "Cannot mount N-Card.");
         return;
     }
     static XuluConfig config{};
@@ -211,7 +219,9 @@ static bool approveStockRestore(const filemenu::RestorePlan &plan) {
 static const char *restoreWithReview() {
     using namespace filemenu;
     RestorePlan plan{};
-    if (nrioTool_check_cart_filesystem()!=NRIO_CART_FS_READY || !nrioTool_mount_report_cart())
+    const auto fs=nrioTool_check_cart_filesystem();
+    if (fs==NRIO_CART_FS_NO_MAP) return NRIO_MENU_NO_MAP;
+    if (fs!=NRIO_CART_FS_READY || !nrioTool_mount_report_cart())
         return "Cannot read N-Card.";
     const char *message=reviewRestore(plan);
     bool confirmed=!message && nrio_slot1_allowed() && approveStockRestore(plan);

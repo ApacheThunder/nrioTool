@@ -21,7 +21,7 @@ Tested carts include **DS Fire Link** and **DS-Linker** (8 and 16 Gbit), and **E
 
 Press **↑ / ↓** to select, **A** to open and **B** to go back. On the touchscreen, tap once to select and again to open.
 
-**Start with Check Cart.** It reads the NAND, boot tables and filesystem without writing. If normal startup is blocked, hold **L** while launching nrioTool from separate storage to enter recovery.
+**On DSi, start with Check Cart → A Next.** [Guided Setup](docs/update-and-format.md#guided-setup) offers backups first, then the steps your cart needs. For an unfamiliar N-Card, choose [Manual setup / recovery](docs/update-and-format.md#manual-setup-and-recovery) after backing up. Press **B** to leave the report. Hold **L** during startup for recovery if the cart prevents normal startup.
 
 ## Features
 
@@ -33,11 +33,11 @@ Press **↑ / ↓** to select, **A** to open and **B** to go back. On the touchs
 | **Diagnostics** | [Check NAND health](docs/diagnose-and-back-up.md), review the boot layout and export a [library report](docs/library-checks.md). |
 | **Recovery** | [Export a recovery bundle](docs/diagnose-and-back-up.md#export-a-recovery-bundle) or [restore an unbootable cart](docs/recover-a-bricked-cart.md). |
 
-### Install XuluMenu
+### Install XuluMenu and XuluDisk
 
-Finish pending saves and back up the cart first. On DSi, **Install XuluMenu** installs or updates `xmenu.dat` and backs up stock XMenu. [File installation and restoration](MANUAL.md#install-or-update-the-file-menu)
+**Both use the uDisk 1.45 filesystem layout.** On a compatible cart, **Install XuluMenu** updates `xmenu.dat` and backs up stock XMenu. XuluDisk is optional.
 
-**Install XuluDisk** changes firmware. It is optional for a menu update. Check the [firmware guide](docs/update-and-format.md) first and keep power connected through verification.
+**Older cart?** [Back up files and saves to SD](docs/diagnose-and-back-up.md#back-up-older-n-cards) and check the copies. Guided Setup can offer stock **uDisk 1.45** or **XuluDisk**, depending on the layout. If legacy FAT remains, format after the upgrade, install XuluMenu, then restore your files. **Formatting erases cart files and saves.**
 
 ### Read-only save snapshots
 

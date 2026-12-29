@@ -20,6 +20,7 @@
 #include "cart/nrio_card.h"
 #include "common/assets/bundle-assets.h"
 #include "ui/button-legend.h"
+#include "ui/check-cart-view.h"
 #include "nand-health.h"
 #include "nand-capacity-probe.h"
 #include "recovery_nand/raw_nand.h"
@@ -29,7 +30,7 @@
 #include "udisk/menu/udisk-upgrade-check.h"
 #include "udisk/menu/xulu-install.h"
 
-enum { PAGE_COUNT = 7, REPORT_LINES = 20, VISIBLE_LINES = 13, LINE_BYTES = 32, SECTOR = 512 };
+enum { PAGE_COUNT = 7, REPORT_LINES = 20, LINE_BYTES = 64, SECTOR = 512 };
 struct report_page { char line[REPORT_LINES][LINE_BYTES]; unsigned count; };
 enum menu_file { NOT_CHECKED, MISSING, VALID_HEADER, UNKNOWN_HEADER, READ_ERROR };
 enum early_state { NO_READ, UNSTABLE_MAIN, ERASED, KNOWN_HEADER, UNKNOWN_MAIN };
@@ -239,19 +240,20 @@ static bool boot_tail_changed(struct nrio_boot_rom primary, bool has_gao)
 static enum nrio_report_action show_report(const struct report_page *pages, bool backup_available,
                                             bool scan_available, const char *root, bool has_next)
 {
-    unsigned selected = 0, offset = 0;
+    unsigned selected = 0, offset = 0, held = 0;
     for (;;) {
         consoleClear();
-        printf("Check Cart  %u/%u\n\n", selected + 1, PAGE_COUNT);
         const struct report_page *p = &pages[selected];
-        const unsigned max_offset = p->count > VISIBLE_LINES ? p->count - VISIBLE_LINES : 0;
-        for (unsigned i = 0; i < VISIBLE_LINES; ++i)
-            puts(i + offset < p->count ? p->line[i + offset] : "");
-        // Leave one blank row above the box and one at the bottom of the screen.
-        putchar('\n');
-        nrio_button_legend_centered(!selected && has_next ? "A Next  B Back  L Help  R Retry" :
+        struct cart_window window = {0};
+        for (unsigned i=1;i<p->count;++i) cart_wrap(&window,offset,p->line[i]);
+        const unsigned max_offset = window.count > CART_ROWS ? window.count - CART_ROWS : 0;
+        printf("%u/%u  %s\n",selected+1,PAGE_COUNT,p->line[0]);
+        for (unsigned i=0;i<CART_ROWS;++i) puts(window.text[i]);
+        char scroll[32];
+        snprintf(scroll,sizeof scroll,"Up/Dn %u-%u/%u  <> Page",offset+1,offset+CART_ROWS,window.count);
+        nrio_button_legend_centered(!selected && has_next ? "A Next B Back L Help R Try" :
                                 "L Help  R Retry  A/B Back",
-                                max_offset ? "Up/Dn Scroll Left/Right Pg" : "Left/Right Page",
+                                max_offset ? scroll : "Left/Right Page",
                                 backup_available ? "X Backup  Y Scan  SEL 4GiB" :
                                 scan_available ? "Y Scan  SEL 4GiB" : "SEL 4GiB probe");
         for (;;) {
@@ -266,6 +268,9 @@ static enum nrio_report_action show_report(const struct report_page *pages, bool
             if (backup_available && (key & KEY_X)) return NRIO_REPORT_BACKUP;
             if (scan_available && (key & KEY_Y)) { nrio_nand_health_ui(root); break; }
             if (key & KEY_SELECT) { nrio_capacity_probe_ui(root); break; }
+            unsigned direction=keysHeld() & (KEY_UP | KEY_DOWN);
+            if (!direction || (key & (KEY_UP | KEY_DOWN))) held=0;
+            else if (++held>=18 && (held-18)%5==0) key|=direction;
             if ((key & KEY_UP) && offset) { --offset; break; }
             if ((key & KEY_DOWN) && offset < max_offset) { ++offset; break; }
             if (key & KEY_LEFT) { selected = (selected + PAGE_COUNT - 1) % PAGE_COUNT; offset = 0; break; }
@@ -356,9 +361,15 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
         line(files, "Not checked.");
         line(spare, "NAND unavailable.");
         line(survivors, "NAND unavailable.");
+        const bool manual=next && root && isDSiMode() && !strncmp(root,"sd:/",4) &&
+                          probe!=NRIO_CART_PROBE_FOREIGN && nrio_slot1_allowed();
+        if (manual) {
+            *next=NRIO_FOLLOWUP_MANUAL;
+            line(summary,"A  Recovery and setup");
+        }
         const bool saved = write_report(root, pages);
         if (save_only) return saved ? NRIO_REPORT_BACK : NRIO_REPORT_SAVE_FAILED;
-        return show_report(pages, false, false, root, false);
+        return show_report(pages, false, false, root, manual);
     }
 
     uint32_t erase_pages = nrio_recovery_pages_per_block();
@@ -512,7 +523,7 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
     if (unstable_tail) line(nand, "Page 0xF main reads differ.");
 
     enum fat_state fat;
-    struct nrio_fat_check map;
+    struct nrio_fat_check map = {0};
     line(files, "Driver: NRIO C (read only)");
     enum menu_file menu = NOT_CHECKED, autorun = NOT_CHECKED;
     bool dsystem = false, dsystem_missing = false, bundled_menu = false;
@@ -561,6 +572,20 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
             line(files, "%lu MiB free", (unsigned long)(free >> 20));
         }
         nrioTool_unmount_setup_cart();
+    }
+    if (fat == MOUNTED && !save_only) {
+        puts("Checking game map space...");
+        enum nrio_map_status maps=nrio_game_maps(NULL);
+        const char *status=maps==NRIO_MAP_READY ? "Game map space available." :
+            maps==NRIO_MAP_LEGACY ? "Old data in game map space." :
+            maps==NRIO_MAP_ERROR ? "Game map read failed." : "Game map space unverified.";
+        line(summary,"%s",status);
+        line(files,"%s",status);
+        if (maps==NRIO_MAP_LEGACY) {
+            line(summary,"Guided Setup: prepare maps.");
+            line(help,"Prepare game maps in setup.");
+            line(help,"No format needed.");
+        }
     }
     if (fat != MOUNTED) line(files, "%s", fat_failure(fat, &map));
     if (fat != PROBE_LOST) {
@@ -624,8 +649,16 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
                           first.kind == NRIO_BOOT_XULU,
         .fat_mounted = fat == MOUNTED, .menu_files_missing = menu == MISSING || dsystem_missing,
         .autorun = autorun_name != NULL,
+        .guide_available = root && !strncmp(root,"sd:/",4) && isDSiMode(),
+        .read_error = first.kind==NRIO_BOOT_READ_ERROR || second.kind==NRIO_BOOT_READ_ERROR ||
+                      udisk==NRIO_UDISK_LAYOUT_READ_ERROR || fat==PROBE_LOST ||
+                      map.read_errors || map.rejected || menu==READ_ERROR || autorun==READ_ERROR,
+        .menu_unknown = menu==UNKNOWN_HEADER || (fat==MOUNTED && !dsystem && !dsystem_missing),
     });
     switch (suggested) {
+        case NRIO_FOLLOWUP_GUIDE: line(summary, "A  Guided Setup: check layout"); break;
+        case NRIO_FOLLOWUP_READY: line(summary, "A  Guided Setup: keep files"); break;
+        case NRIO_FOLLOWUP_MANUAL: line(summary, "A  Recovery and setup"); break;
         case NRIO_FOLLOWUP_PADDING: line(summary, "Next: Repair boot padding."); break;
         case NRIO_FOLLOWUP_CONVERT: line(summary, "Next: Review cart conversion."); break;
         case NRIO_FOLLOWUP_FORMAT: line(summary, "Next: Review Quick Format."); break;

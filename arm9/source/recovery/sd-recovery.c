@@ -476,13 +476,13 @@ void nrio_show_write_error(void)
     printf("%s", message);
 }
 
-static void install_safe_mode(const char *root, const struct nrio_raw_info *info)
+static bool install_safe_mode(const char *root, const struct nrio_raw_info *info)
 {
     uint32_t sectors[2];
     if (!nrio_recovery_prepare_safe_mode(sectors)) {
         puts("Unsupported stock safe-mode ROM.");
         nrio_show_write_error();
-        return;
+        return false;
     }
     char path[56];
     snprintf(path, sizeof(path), "%s/safe-mode.nds", root);
@@ -492,23 +492,24 @@ static void install_safe_mode(const char *root, const struct nrio_raw_info *info
         if (fclose(input)) valid = false;
         if (!valid) {
             puts("safe-mode.nds does not match\nthis cart and the supported patch.");
-            return;
+            return false;
         }
         puts("Using verified safe-mode.nds.");
     } else if (errno != ENOENT) {
         puts("Could not open safe-mode.nds.");
-        return;
+        return false;
     }
     printf("Safe-mode sectors %lX and %lX.\n", (unsigned long)sectors[0], (unsigned long)sectors[1]);
     if (!save_backup(root, true, info)) {
         puts("Could not save the block-0 backup.");
-        return;
+        return false;
     }
     if (nrio_confirm_write()) {
         puts("Rewriting and verifying block 0.");
-        if (nrio_recovery_install_safe_mode()) puts("Safe-mode install verified.");
+        if (nrio_recovery_install_safe_mode()) { puts("Safe-mode install verified."); return true; }
         else nrio_show_write_error();
     }
+    return false;
 }
 
 static void install_banner(const char *root, const struct nrio_raw_info *info)
@@ -1116,7 +1117,8 @@ done:
     do { swiWaitForVBlank(); scanKeys(); } while (!(keysDown() & (KEY_A | KEY_B)));
 }
 
-enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
+static enum nrio_recovery_followup recovery_action(int action, const char *root, bool guided,
+                                                    struct nrio_disk_review *manual)
 {
     struct nrio_raw_info info;
     // Retired XuluMenu firmware actions must never fall through to safe mode.
@@ -1134,7 +1136,7 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
     consoleClear();
     if (action == 5) return check_cart(root);
     enum nrio_recovery_followup next = NRIO_FOLLOWUP_NONE;
-    if (action == NRIO_DISK_LINKER) {
+    if (action == NRIO_DISK_LINKER || (manual && manual->missing)) {
         struct nrio_fat_check check = {0};
         if (nrioTool_check_report_filesystem(&check) != NRIO_CART_FS_NO_MAP ||
             check.markers || check.rejected || check.read_errors) {
@@ -1176,17 +1178,23 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
         repair_boot_padding(root, &info);
     } else if (action == 12) {
         patch_main_marker(root, &info);
+    } else if (manual) {
+        const bool preview=action==NRIO_DISK_REVIEW;
+        if (nrio_reviewed_xuludisk(root,&info,restore_image,manual,preview,manual->missing))
+            next=preview ? NRIO_FOLLOWUP_REVIEWED : NRIO_FOLLOWUP_VERIFIED;
     } else if (action == NRIO_DISK_LINKER) {
-        nrio_install_unmapped_linker(root, &info, restore_image);
+        if (nrio_install_unmapped_linker(root, &info, restore_image) && guided) next=NRIO_FOLLOWUP_VERIFIED;
     } else if (disk) {
-        nrio_manage_xuludisk(root, &info, restore_image, action == NRIO_DISK_REVIEW);
+        if (nrio_manage_xuludisk(root, &info, restore_image, action == NRIO_DISK_REVIEW) && guided)
+            next=action==NRIO_DISK_REVIEW ? NRIO_FOLLOWUP_REVIEWED : NRIO_FOLLOWUP_VERIFIED;
     } else if (action == 11) {
         nrio_install_custom_udisk(root, &info, restore_image);
     } else if (action == 9) {
         nrio_bypass_safe_mode(root, &info, restore_image, save_snapshot_block0);
     } else if (action >= 6 && action <= 8) {
         safe_panels_enabled = action == 6;
-        nrio_install_region(root, &info, restore_image, action >= 7, action == 8);
+        if (nrio_install_region(root, &info, restore_image, action >= 7, action == 8) && guided)
+            next=NRIO_FOLLOWUP_VERIFIED;
         safe_panels_enabled = false;
     } else if (action == 4) {
         restore_saved_block0(root, &info);
@@ -1195,13 +1203,13 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
     } else if (action == 1) {
         install_banner(root, &info);
     } else {
-        install_safe_mode(root, &info);
+        if (install_safe_mode(root, &info) && guided) next=NRIO_FOLLOWUP_VERIFIED;
     }
 finish_action:
     nrio_recovery_shutdown();
     if (disk_panel_active) {
         OperationPage(false, disk_title, disk_result ? disk_body : "See the result on the top screen.\nKeep your backups.",
-                      "A / B   Back", NULL);
+                      guided && next!=NRIO_FOLLOWUP_NONE ? "A   Continue    B   Exit" : "A / B   Back", NULL);
     } else puts(next == NRIO_FOLLOWUP_NONE ? "\nA or B Back" : "\nA Setup options  B Back");
     for (;;) {
         swiWaitForVBlank();
@@ -1222,4 +1230,28 @@ finish_action:
         TopDebugOverlayEnd();
     }
     return next;
+}
+
+enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
+{
+    return recovery_action(action,root,false,NULL);
+}
+
+enum nrio_recovery_followup nrio_guided_recovery(int action, const char *root)
+{
+    if (action!=0 && action!=8 && action!=NRIO_DISK_REVIEW && action!=NRIO_DISK_LINKER)
+        return NRIO_FOLLOWUP_NONE;
+    return recovery_action(action,root,true,NULL);
+}
+
+enum nrio_recovery_followup nrio_manual_disk(const char *root, struct nrio_disk_review *review,
+                                            bool preview, bool missing)
+{
+    if (!review || !root) return NRIO_FOLLOWUP_NONE;
+    if (preview) *review=(struct nrio_disk_review){.missing=missing};
+    if (review->missing!=missing || (!preview && !review->valid)) return NRIO_FOLLOWUP_NONE;
+    enum nrio_recovery_followup result=recovery_action(
+        preview ? NRIO_DISK_REVIEW : NRIO_DISK_INSTALL,root,true,review);
+    if (result!=NRIO_FOLLOWUP_REVIEWED) review->valid=false;
+    return result;
 }

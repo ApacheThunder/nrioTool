@@ -4,6 +4,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+void nrio_backup_browser(void);
 void nrio_file_browser(bool sd, bool slot2, bool slot1_fat);
 #ifdef __cplusplus
 }

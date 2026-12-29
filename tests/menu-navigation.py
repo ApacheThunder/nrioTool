@@ -14,7 +14,11 @@ stop=0x023ff000
 A,B,UP,DOWN,LEFT,RIGHT,TOUCH=1,2,64,128,32,16,4096
 assert "debugMode" not in sym and "UpdateDebugText" not in sym
 
-def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,raw=True,mounted=True,idle=True,map_ok=True,cart_file=False,fs=0,entry="utility",bundle=True):
+def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,raw=True,mounted=True,idle=True,map_ok=True,cart_file=False,fs=0,entry="utility",bundle=True,
+           guide=6,targets=(),results=(),formatted=True,installed=True,removed=False,fs_checks=(),maps=0,prepared=0,current=False,snapshot=True,finish=True,after_save=0):
+    fs_checks=iter(fs_checks)
+    targets=iter(targets)
+    results=iter(results)
     c=Uc(UC_ARCH_ARM,UC_MODE_ARM)
     c.mem_map(0x02000000,0x1000000)
     c.mem_write(base,rom[offset:offset+size])
@@ -30,15 +34,39 @@ def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,
     c.mem_write(stop+32,b'sd:/nrioFiles\0')
     c.reg_write(UC_ARM_REG_SP,stop-256)
     c.reg_write(UC_ARM_REG_LR,stop|1)
-    c.reg_write(UC_ARM_REG_R0,root if emergency or entry=="disk" else 0)
-    c.reg_write(UC_ARM_REG_R1,0)
+    c.reg_write(UC_ARM_REG_R0,root if emergency or entry in ("disk","guide") else 0)
+    c.reg_write(UC_ARM_REG_R1,guide if entry=="guide" else 0)
     views=[]
     calls=[]
     def text_at(ptr):
         return bytes(c.mem_read(ptr,64)).split(b'\0')[0].decode()
     def hook(u,pc,size,name):
         result=stubs[name]
-        if name=="DrawPicker":
+        if name=="nrio_review_pending":
+            c.mem_write(c.reg_read(UC_ARM_REG_R1),b"sd:/SNAP002\0")
+            c.mem_write(c.reg_read(UC_ARM_REG_R2),b"/Mario Kart DS.SAV\0")
+        elif name=="nrio_finish_reviewed":
+            calls.append("finish save")
+            stubs["_ZN8filemenu12journalStateERA256_c"]=after_save
+        elif name=="nrio_game_maps":
+            if c.reg_read(UC_ARM_REG_R0):
+                calls.append("prepare maps")
+                result=prepared
+        elif name=="nrio_manual_disk":
+            calls.append("preview" if c.reg_read(UC_ARM_REG_R2) else "commit")
+            result=next(results)
+        elif name=="nrioTool_check_report_filesystem":
+            result=next(fs_checks,2)
+        elif name=="nrio_setup_target_for":
+            result=next(targets)
+        elif name=="nrio_guided_recovery":
+            calls.append(c.reg_read(UC_ARM_REG_R0))
+            result=next(results)
+        elif name in ("nrio_backup_browser","nrio_file_browser","nrio_snapshot_menu","nrioTool_export_recovery",
+                      "_ZL8DumpNand12NandDumpMode","nrioTool_quick_format","_Z7DoErrorPKcb"):
+            calls.append(name)
+            if removed: stubs["nrio_slot1_changed"]=1
+        elif name=="DrawPicker":
             title=text_at(c.reg_read(UC_ARM_REG_R0))
             ptr=c.reg_read(UC_ARM_REG_R1)
             total=c.reg_read(UC_ARM_REG_R2)
@@ -93,9 +121,15 @@ def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,
                  _ZN8filemenu8saveIdleEv=idle, _ZL20InitSlotForXMenuBootv=0,
                  nrioTool_prepare_xmenu_via_udisk=0 if map_ok else stop+128,
                  _Z7SetSCFGv=0, runLaunchEngine=0,launchCartXuluMenu=0)
+    if entry=="guide":
+        stubs.update(nrio_review_pending=snapshot,nrio_finish_reviewed=finish,nrio_manual_disk=0,nrio_setup_target_for=0,nrio_guided_recovery=0,nrio_file_browser=0,nrio_backup_browser=0,
+                     nrio_snapshot_menu=0,nrioTool_export_recovery=0,_ZL8DumpNand12NandDumpMode=0,
+                     nrioTool_quick_format=formatted,nrio_game_maps=maps,nrio_current_menu=current,_Z7DoErrorPKcb=0,
+                     nrioTool_check_report_filesystem=2,nrio_open_cart_view=1,nrio_recovery_shutdown=0,
+                     _Z15InstallXuluMenuv=installed)
     for name in stubs:
         c.hook_add(UC_HOOK_CODE,hook,name,begin=sym[name],end=sym[name])
-    start={"utility":"_ZL14RunUtilityMenuPKc","main":"_ZL8MainMenuv",
+    start={"guide":"_ZL13RunSetupGuidePKc22nrio_recovery_followup","utility":"_ZL14RunUtilityMenuPKc","main":"_ZL8MainMenuv",
            "menu":"_ZL15MainInstallMenuv","disk":"_ZL14RunDiskInstallPKcb"}[entry]
     c.emu_start(sym[start]|1,stop,count=500000)
     assert not keys and c.reg_read(UC_ARM_REG_PC)==stop,(views,keys)
@@ -106,6 +140,10 @@ assert replay([B])[0][0][1]==home
 for i,name in enumerate(home[1:],1):
     views,calls=replay([DOWN]*i+[A,B,B])
     assert not calls and views[-2][0]==name and views[-1][0]=="Utility Menu",views
+    if name in ("XuluMenu","XuluDisk Manager"):
+        assert any(title=="XuluMenu and XuluDisk" and "uDisk 1.45" in body and
+                   "Back up files" in body and "erases files and saves" in body
+                   for title,body,_ in views)
 assert replay([TOUCH,TOUCH,B,B])[0][-2][0]=="XuluMenu"
 assert replay([DOWN,DOWN,A,A,B,B])[1]==[20]
 assert replay([UP,A,B,B])[0][-2][0]=="More tools"
@@ -152,7 +190,9 @@ assert replay([B],entry="main")[0][0][1]==setup+['Utility Menu','Dump Cart Data'
 for absent in (dict(foreign=True),dict(sd=False)):
     labels=replay([B],entry="main",**absent)[0][0][1]
     assert labels[0]=='Check Cart' and not set(labels).intersection(setup[1:])
-assert replay([A],entry="menu")[1]==["install"]
+info,calls=replay([A],entry="menu")
+assert calls==["install"]
+assert "uDisk 1.45" in info[0][1] and "No firmware update needed" in info[-1][1]
 for key in [B,A|B]:
     assert not replay([key],entry="menu")[1]
 assert not replay([A],entry="menu",bundle=False)[1]
@@ -161,3 +201,61 @@ for state in range(1,6):
     assert not replay([B],entry="disk",save=state)[1]
 assert not replay([],entry="disk",foreign=True)[1]
 print("PASS main setup order, missing media, menu confirmation, disk install and save protection")
+
+# Replay the actual ARM9 guide and mock only physical operations and input.
+guide_next=[DOWN]*4+[A]
+browser="nrio_file_browser"
+format_cart="nrioTool_quick_format"
+def guided(presses,**options):
+    return replay(presses,entry="guide",**options)
+for i,tool in enumerate(("nrio_backup_browser","nrio_snapshot_menu","nrioTool_export_recovery","_ZL8DumpNand12NandDumpMode")):
+    assert guided([DOWN]*i+[A,B],guide=7)[1]==[tool]
+assert guided([A],guide=7,removed=True)[1]==["nrio_backup_browser"]
+assert guided([],sd=False)[1]==[]
+assert guided([],foreign=True)[1]==[]
+for flags in [dict(guide=8),dict(targets=[0])]:
+    screens,ops=guided([B],**flags)
+    assert not ops and "Manual setup / recovery" in screens[-1][1]
+    screens,ops=guided(guide_next+[B],**flags)
+    assert not ops and screens[-1][0]=="Manual setup"
+    assert {"Advanced NAND tools","Recover unbootable cart","XuluDisk Manager",
+            "Manual XuluDisk review","uDisk setup / format","Install XuluMenu",
+            "Restore with File Browser"} <= set(screens[-1][1])
+manual=guide_next+[DOWN]*3+[A]
+assert guided(manual+[B],guide=8,results=[0])[1]==["preview"]
+assert guided(manual+[B,B],guide=8,results=[10])[1]==["preview"]
+assert guided(manual+[A],guide=8,fs=2,results=[10,9])[1]==["preview","commit"]
+assert guided(manual+[A,B],guide=8,results=[10,0])[1]==["preview","commit"]
+assert guided(manual+[B,B],guide=8,save=1)[1]==[]
+assert guided(guide_next+[DOWN]*5+[A,A,B,B],guide=8)[1]==["install"]
+assert guided(guide_next+[DOWN]*6+[A,B],guide=8)[1]==[browser]
+print("PASS manual access, firmware review, cancellation, save protection, menu and file restoration")
+assert guided(guide_next+[A,A,A],guide=7)[1]==["install",browser]
+assert guided(guide_next+[A,B],guide=7)[1]==[]
+assert guided(guide_next+[A,A],guide=7,installed=False)[1]==["install"]
+assert guided(guide_next+[B],guide=7,save=1)[1]==[]
+assert guided(guide_next+[A,A],guide=7,maps=1,current=True)[1]==["prepare maps",browser]
+assert guided(guide_next+[B],guide=7,maps=1)[1]==[]
+assert guided(guide_next+[A],guide=7,maps=1,prepared=4)[1]==["prepare maps"]
+assert guided(guide_next+[A,B],guide=7,maps=1,save=1)[1]==[]
+assert guided(guide_next+[A,A,A,A,A],targets=[4,4],maps=1)[1]==[format_cart,"prepare maps","install",browser]
+assert guided(guide_next+[A,A,A,A],targets=[4,4])[1]==[format_cart,"install",browser]
+assert guided(guide_next+[A],targets=[4,4],formatted=False)[1]==[format_cart]
+assert guided(guide_next+[A],targets=[4,0])[1]==["_Z7DoErrorPKcb"]
+assert guided(guide_next+[A],targets=[3,3],results=[0])[1]==[20]
+assert guided(guide_next+[A,B],targets=[3,3],results=[10])[1]==[20]
+assert guided(guide_next+[A,A],targets=[3,3,3],results=[10,0])[1]==[20,22]
+assert guided(guide_next+[A,B],targets=[2,2,4],results=[9])[1]==[8]
+assert guided(guide_next+[A,A,A,A],targets=[2,2],results=[9],fs_checks=[2,2,0])[1]==[8,"install",browser]
+assert guided(guide_next+[A],targets=[4],fs_checks=[2,0])[1]==["_Z7DoErrorPKcb"]
+assert guided(guide_next+[A]*7,targets=[1,1,3,3,3,4,4],results=[9,10,9])[1]==[0,20,22,format_cart,"install",browser]
+print('PASS ARM9 guided backup, safe-mode patch, disk review, stock update, format, menu, restore and safe exits')
+for pending in (1,2):
+    flags=dict(guide=7,save=pending,maps=1,current=True)
+    steps=guide_next+[A]
+    assert guided(steps+[B],**flags)[1]==[]
+    assert guided(steps+[B],snapshot=False,**flags)[1]==[]
+    assert guided(steps+[A,B],finish=False,**flags)[1]==["finish save"]
+    assert guided(steps+[A,B],after_save=pending,**flags)[1]==["finish save"]
+    assert guided(steps+[A,B],**flags)[1]==["finish save","prepare maps"]
+print("PASS standard and banked finish, cancel, backup failure and rechecking journal before game maps")

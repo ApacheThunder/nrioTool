@@ -36,10 +36,20 @@ struct nrio_safe_mode_identity {
 bool nrio_safe_mode_identity(uint32_t sectors, const struct nrio_boot_rom *rom,
                              struct nrio_safe_mode_identity *identity);
 const char *nrio_boot_kind_name(enum nrio_boot_kind kind);
-void nrio_install_region(const char *root, const struct nrio_raw_info *info,
+enum nrio_setup_target {
+    NRIO_SETUP_UNKNOWN, NRIO_SETUP_PATCH, NRIO_SETUP_STOCK, NRIO_SETUP_LINKER,
+    NRIO_SETUP_FORMAT, NRIO_SETUP_MOUNTED
+};
+// Read-only recommendation. Installers always repeat their own checks.
+enum nrio_setup_target nrio_setup_target_for(const struct nrio_raw_info *info);
+
+bool nrio_install_region(const char *root, const struct nrio_raw_info *info,
                          void *snapshot, bool udisk, bool bios);
-void nrio_install_unmapped_linker(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot);
-void nrio_manage_xuludisk(const char *root, const struct nrio_raw_info *info,
+bool nrio_install_unmapped_linker(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot);
+struct nrio_disk_review;
+bool nrio_reviewed_xuludisk(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot,
+                             struct nrio_disk_review *review, bool preview, bool missing);
+bool nrio_manage_xuludisk(const char *root, const struct nrio_raw_info *info,
                           uint8_t *snapshot, bool preview);
 void nrio_install_custom_udisk(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot);
 bool nrio_convert_direct_boot(const char *root, const struct nrio_raw_info *info, uint8_t *snapshot, bool preview);
@@ -51,7 +61,7 @@ void nrio_bypass_safe_mode(const char *root, const struct nrio_raw_info *info,
 void nrio_region_screen(const char *heading);
 // Keep the console diagnostics visible while the lower screen shows the
 // action, backup path and controls. Host replays have no graphics hardware.
-#ifdef ARM9
+#if defined(ARM9) || defined(NRIO_TEST_DISK_PANEL)
 void nrio_disk_panel(const char *title, const char *text, bool final);
 #else
 static inline void nrio_disk_panel(const char *title, const char *text, bool final)

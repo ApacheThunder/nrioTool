@@ -18,6 +18,8 @@
 #include "ui/ui.h"
 #include "ui/picker.h"
 #include "ui/disk-save-view.h"
+#include "diagnostics/finish-save.h"
+#include "ui/guided-setup.h"
 #include "ui/menu-sound.h"
 #include "cart/nrio_card.h"
 #include "my_sd.h"
@@ -858,7 +860,7 @@ extern "C" void nrio_raw_sram_menu(void);
 extern "C" void nrio_retention_menu(void);
 extern "C" void nrio_bank_menu(void);
 void RunXuluSettings();
-void InstallXuluMenu();
+bool InstallXuluMenu();
 void RestoreStockMenu();
 void XuluStatus();
 void RunCartChecks();
@@ -871,7 +873,7 @@ enum class MenuAction {
 	BootCart, BatchChecks, ReviewB7, XuluStatus, InstallFileMenu, RestoreStockMenu, BankSetup, SaveSnapshot, RawSram, Retention, XuluSettings, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
 	CheckCart, ColdRecovery, ExportRecovery, ExportSupport, CompareC1, SaveBlock0, Advanced, BuildUpdate,
 	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, RepairBootPadding, ReplaceSafeMode, ConvertDirectBoot, PreviewConversion, UndoConversion, RepairUdisk, UdiskSetup, QuickFormat, FullFormat, Format32kTest,
-	DiskManager, DiskReview, DiskInstall, InstallUdisk, InstallCustomUdisk, SetupStockMenu, CopyXMenu, RemoveUpdater,
+	ContinueSetup, ManualSetup, ManualDisk, DiskManager, DiskReview, DiskInstall, InstallUdisk, InstallCustomUdisk, SetupStockMenu, CopyXMenu, RemoveUpdater,
 	DumpFatSector, RestoreFatSector, DumpFatImage, FormatHelp,
 };
 
@@ -956,19 +958,304 @@ static bool CanFormatCart() {
 	                       !wasDSi && GetSlot2Storage(), fatMounted);
 }
 
+static bool MainInstallMenu();
+
+template <size_t N>
+static MenuAction SetupChoice(const char *title, const char *body, const MenuItem (&items)[N]) {
+    CartMenuScreen screen;
+    OperationPage(true,"Guided Setup",body,"B   Exit setup",nullptr);
+    return PickAction(title,items);
+}
+
+static bool SetupCartPresent() {
+    return wasDSi && sdMounted && nrio_slot1_allowed() &&
+           !nrio_slot1_changed() && !nrio_cart_probe_is_foreign();
+}
+
+// Read-only detection is advisory. Never carry a format recommendation
+// through a backup, firmware change or media change without checking again.
+static __attribute__((noinline)) nrio_setup_target SetupTarget() {
+    if (!SetupCartPresent()) return NRIO_SETUP_UNKNOWN;
+    CartMenuScreen screen;
+    OperationPage(false,"Guided Setup","Checking firmware and FAT...","Please wait",nullptr);
+    nrio_fat_check check{};
+    const auto fs=nrioTool_check_report_filesystem(&check);
+    if (check.read_errors || check.rejected) return NRIO_SETUP_UNKNOWN;
+    if (fs==NRIO_CART_FS_READY && nrioTool_mount_report_cart()) {
+        nrioTool_unmount_setup_cart();
+        return NRIO_SETUP_MOUNTED;
+    }
+    if (fs!=NRIO_CART_FS_NO_MAP || check.markers) return NRIO_SETUP_UNKNOWN;
+    nrio_raw_info info{};
+    if (!nrio_open_cart_view(NRIO_RAW_MAIN_READ,&info)) return NRIO_SETUP_UNKNOWN;
+    const auto result=nrio_setup_target_for(&info);
+    nrio_recovery_shutdown();
+    return SetupCartPresent() ? result : NRIO_SETUP_UNKNOWN;
+}
+
+// Never carry approval for a save across to a map or firmware change.
+static bool SetupSaveReady(DiskSave state) {
+    if (state==DiskSave::Idle) return true;
+    CartMenuScreen screen;
+    if (state!=DiskSave::Pending && state!=DiskSave::Banked) {
+        diskview::blocked(state);
+        CartMenuAccept();
+        return false;
+    }
+    char folder[48]={}, owner[256]={}, body[224];
+    OperationPage(true,"Pending game save","Reading the save twice.\nBacking up files to SD.",
+                  "Keep power connected",nullptr);
+    OperationPage(false,"Guided Setup","Game maps remain unchanged.","Please wait",nullptr);
+    if (!nrio_review_pending(state==DiskSave::Banked,folder,owner)) {
+        if (SetupCartPresent()) {
+            OperationPage(false,"Save backup failed","Could not verify the save.\nNo cart changes. Check SD\nspace and Save snapshot.",
+                          "A or B   Back",nullptr);
+            CartMenuAccept();
+        }
+        return false;
+    }
+    if (!SetupCartPresent()) return false;
+    const char *name=strrchr(owner,'/');
+    name=name ? name+1 : owner;
+    snprintf(body,sizeof body,"#Pending save\n%.29s\n%s\n#Verified SD backup\n%s",
+             name,state==DiskSave::Banked ? "Banked save" : "Standard save",folder);
+    OperationPage(true,"Save snapshot",body,"Keep the backup",nullptr);
+    OperationPage(false,"Finish pending save","Write back the recorded save.\nVerify it before releasing\nthe pending save record.\nSetup will recheck the cart.\nMap changes are separate.",
+                  "A  Finish save","B  Cancel");
+    if (!CartMenuAccept() || !SetupCartPresent()) return false;
+    OperationPage(false,"Finishing save","Checking files and save data.\nPlease wait.","Keep power connected",nullptr);
+    if (!nrio_finish_reviewed() || !SetupCartPresent() || CheckDiskSave()!=DiskSave::Idle) {
+        if (SetupCartPresent()) {
+            OperationPage(false,"Save not verified","Setup stopped. Keep the SD\nbackup and cart files.\nNo game maps changed.\nCheck the save before retry.",
+                          "A or B   Back",nullptr);
+            CartMenuAccept();
+        }
+        return false;
+    }
+    return SetupCartPresent();
+}
+
+static void SetupMenuAndRestore(const char *root, bool ask=true) {
+    if (!SetupCartPresent()) return;
+    const MenuItem items[]={
+        {MenuAction::InstallFileMenu,"Install XuluMenu"},
+        {MenuAction::Back,"Exit setup"},
+    };
+    OperationPage(false,"Game launch setup","Checking game map space...","Please wait",nullptr);
+    auto maps=nrio_game_maps(nullptr);
+    if (!SetupCartPresent()) return;
+    if (maps==NRIO_MAP_LEGACY) {
+        const MenuItem repair[]={
+            {MenuAction::ContinueSetup,"Prepare game maps"},
+            {MenuAction::Back,"Exit setup"},
+        };
+        if (SetupChoice("Game launch setup",guided::mapText,repair)!=MenuAction::ContinueSetup) return;
+    }
+    if (!SetupCartPresent()) return;
+    const DiskSave state=CheckDiskSave();
+    if (!SetupCartPresent()) return;
+    if (!SetupSaveReady(state)) return;
+    if (maps==NRIO_MAP_LEGACY) {
+        OperationPage(false,"Game launch setup","Checking boot maps and\nbacking up old data to SD...","Keep power connected",nullptr);
+        maps=nrio_game_maps(root);
+        if (!SetupCartPresent() || maps==NRIO_MAP_CANCEL) return;
+        if (maps==NRIO_MAP_READY && CheckDiskSave()!=DiskSave::Idle) {
+            DoError("Check saves before setup.\nRun Check Cart again.",false);
+            return;
+        }
+    }
+    if (!SetupCartPresent()) return;
+    if (maps==NRIO_MAP_UNKNOWN) {
+        const MenuItem fallback[]={
+            {MenuAction::Back,"Keep files / exit"},
+            {MenuAction::InstallFileMenu,"Menu files only"},
+        };
+        if (SetupChoice("Check game maps","!Game maps unverified\nKeep backups. Do not format.\nMenu files can be installed.\nGame launch may still fail.",fallback)==MenuAction::InstallFileMenu &&
+            SetupCartPresent()) MainInstallMenu();
+        return;
+    }
+    if (maps!=NRIO_MAP_READY) {
+        DoError("Game maps not verified.\nKeep backups. Do not format.\nRun Check Cart again.",false);
+        return;
+    }
+    if (!ask || !nrio_current_menu()) {
+        if (ask && SetupChoice("Menu files",guided::installText,items)!=MenuAction::InstallFileMenu) return;
+        if (!SetupCartPresent() || !MainInstallMenu() || !SetupCartPresent()) return;
+    }
+    const MenuItem restore[]={
+        {MenuAction::FileBrowser,"Restore with File Browser"},
+        {MenuAction::Back,"Finish setup"},
+    };
+    if (SetupChoice("Setup complete",guided::restoreText,restore)==MenuAction::FileBrowser &&
+        SetupCartPresent()) nrio_file_browser(true,false,false);
+}
+
+static void RunAdvancedMenu(const char *root);
+static void RunUdiskSetupMenu(const char *root);
+static void RunDiskManager(const char *root);
+
+// This explicit review is separate from the automatic update path. An
+// unfamiliar firmware version never silently opts into replacement.
+static bool ManualDiskInstall(const char *root) {
+    if (!SetupCartPresent()) return false;
+    DiskSave state=CheckDiskSave();
+    if (!SetupCartPresent()) return false;
+    if (state!=DiskSave::NoMap) {
+        if (!SetupSaveReady(state)) return false;
+        state=DiskSave::Idle;
+    }
+    nrio_disk_review review{};
+    const bool missing=state==DiskSave::NoMap;
+    if (nrio_manual_disk(root,&review,true,missing)!=NRIO_FOLLOWUP_REVIEWED ||
+        !SetupCartPresent()) return false;
+    const MenuItem choices[]={
+        {MenuAction::DiskInstall,"Prepare XuluDisk install"},
+        {MenuAction::Back,"Cancel"},
+    };
+    if (SetupChoice("Manual review",guided::manualDiskText,choices)!=MenuAction::DiskInstall ||
+        !SetupCartPresent()) return false;
+    if (CheckDiskSave()!=state || !SetupCartPresent()) {
+        if (SetupCartPresent()) DoError("Save status changed.\nReview again. No writes.",false);
+        return false;
+    }
+    return nrio_manual_disk(root,&review,false,missing)==NRIO_FOLLOWUP_VERIFIED;
+}
+
+static __attribute__((noinline)) bool ManualSetup(const char *root) {
+    const MenuItem choices[]={
+        {MenuAction::Advanced,"Advanced NAND tools"},
+        {MenuAction::ColdRecovery,"Recover unbootable cart",SCFGUnlocked},
+        {MenuAction::DiskManager,"XuluDisk Manager"},
+        {MenuAction::ManualDisk,"Manual XuluDisk review"},
+        {MenuAction::UdiskSetup,"uDisk setup / format"},
+        {MenuAction::InstallFileMenu,"Install XuluMenu"},
+        {MenuAction::FileBrowser,"Restore with File Browser"},
+        {MenuAction::CheckCart,"Recheck cart"},
+        {MenuAction::Back,"Exit setup"},
+    };
+    while (SetupCartPresent() && !ErrorState) {
+        const auto action=SetupChoice("Manual setup",guided::manualText,choices);
+        if (!SetupCartPresent()) return false;
+        switch (action) {
+            case MenuAction::Advanced: RunAdvancedMenu(root); break;
+            case MenuAction::ColdRecovery: RunColdRecovery(); break;
+            case MenuAction::DiskManager: RunDiskManager(root); break;
+            case MenuAction::ManualDisk:
+                if (ManualDiskInstall(root)) return true;
+                break;
+            case MenuAction::UdiskSetup: RunUdiskSetupMenu(root); break;
+            case MenuAction::InstallFileMenu: SetupMenuAndRestore(root,false); break;
+            case MenuAction::FileBrowser: nrio_file_browser(true,false,false); break;
+            case MenuAction::CheckCart: return true;
+            default: return false;
+        }
+    }
+    return false;
+}
+
+static __attribute__((noinline)) bool RunSetupGuide(const char *root, nrio_recovery_followup step) {
+    if (!root || strncmp(root,"sd:/",4) || !SetupCartPresent()) return false;
+    auto target=step==NRIO_FOLLOWUP_GUIDE ? SetupTarget() : NRIO_SETUP_UNKNOWN;
+    const bool mounted=step==NRIO_FOLLOWUP_READY;
+    const bool manual=step==NRIO_FOLLOWUP_MANUAL || target==NRIO_SETUP_MOUNTED;
+    const bool automatic=!manual && (mounted || target!=NRIO_SETUP_UNKNOWN);
+    const MenuItem backups[]={
+        {MenuAction::FileBrowser,"Copy files to SD"},
+        {MenuAction::SaveSnapshot,"Save snapshot"},
+        {MenuAction::ExportRecovery,"Export recovery bundle"},
+        {MenuAction::FullNandDump,"Full NAND dump to SD"},
+        {MenuAction::ContinueSetup,"Continue after backup",automatic},
+        {MenuAction::ManualSetup,"Manual setup / recovery"},
+        {MenuAction::Back,"Exit setup"},
+    };
+    for (;;) {
+        if (!SetupCartPresent()) return false;
+        const auto action=SetupChoice("Back up first",guided::backupText(target,mounted,manual),backups);
+        if (!SetupCartPresent()) return false;
+        if (action==MenuAction::ManualSetup) return ManualSetup(root);
+        if (action==MenuAction::ContinueSetup && automatic) break;
+        switch (action) {
+            case MenuAction::FileBrowser: nrio_backup_browser(); break;
+            case MenuAction::SaveSnapshot: nrio_snapshot_menu(); break;
+            case MenuAction::FullNandDump: DumpNand(NandDumpMode::Full); break;
+            case MenuAction::ExportRecovery:
+                LoadTopScreen(true);
+                SelectBotConsole();
+                nrioTool_export_recovery(root);
+                LoadTopScreen(WarningPosted);
+                break;
+            default: return false;
+        }
+    }
+    if (mounted) { SetupMenuAndRestore(root); return false; }
+
+    while (SetupCartPresent()) {
+        const MenuItem actions[]={
+            {MenuAction::PatchSafeMode,"Review DSi safe-mode patch",target==NRIO_SETUP_PATCH},
+            {MenuAction::DiskReview,"Review XuluDisk",target==NRIO_SETUP_LINKER},
+            {MenuAction::InstallUdisk,"Review stock uDisk 1.45",target==NRIO_SETUP_STOCK},
+            {MenuAction::QuickFormat,"Review Quick Format 64 KiB",target==NRIO_SETUP_FORMAT},
+            {MenuAction::Back,"Exit setup"},
+        };
+        auto action=SetupChoice("Guided Setup",guided::stepText(target),actions);
+        if (action==MenuAction::Back || !SetupCartPresent()) return false;
+        if (SetupTarget()!=target) break;
+        if (action==MenuAction::QuickFormat) {
+            if (!CanFormatCart()) break;
+            if (nrioTool_quick_format(root)) SetupMenuAndRestore(root);
+            return false;
+        }
+        int code;
+        if (action==MenuAction::DiskReview) {
+            if (nrio_guided_recovery(NRIO_DISK_REVIEW,root)!=NRIO_FOLLOWUP_REVIEWED ||
+                !SetupCartPresent()) return false;
+            const MenuItem install[]={
+                {MenuAction::DiskInstall,"Install XuluDisk"},
+                {MenuAction::Back,"Exit without installing"},
+            };
+            if (SetupChoice("Firmware",guided::stepText(target),install)!=MenuAction::DiskInstall ||
+                !SetupCartPresent()) return false;
+            if (SetupTarget()!=target) break;
+            code=NRIO_DISK_LINKER;
+        } else if (action==MenuAction::PatchSafeMode) code=0;
+        else if (action==MenuAction::InstallUdisk) code=8;
+        else return false;
+        if (nrio_guided_recovery(code,root)!=NRIO_FOLLOWUP_VERIFIED || !SetupCartPresent()) return false;
+        const auto next=SetupTarget();
+        if (next==NRIO_SETUP_MOUNTED) { SetupMenuAndRestore(root); return false; }
+        if (next==NRIO_SETUP_UNKNOWN || next==target ||
+            (target!=NRIO_SETUP_PATCH && next!=NRIO_SETUP_FORMAT)) break;
+        target=next;
+    }
+    if (SetupCartPresent()) DoError("Layout changed or unsupported.\nRun Check Cart again.\nDo not format to test it.",false);
+    return false;
+}
+
 static void OfferMenuFiles(const char *root) {
 	const MenuItem items[] = {
+        {MenuAction::InstallFileMenu,"XuluMenu and restore files",wasDSi && sdMounted && nitroFSMounted},
 		{MenuAction::SetupStockMenu, "Set up stock XMenu"},
 		{MenuAction::Back, "Keep files / exit"},
 	};
-	if (!nrio_slot1_changed() && PickAction("Menu files", items) == MenuAction::SetupStockMenu)
-		nrioTool_udisk_setup(NRIO_UDISK_STOCK_MENU, root);
+    if (nrio_slot1_changed()) return;
+    const auto action=PickAction("Menu files",items);
+    if (action==MenuAction::InstallFileMenu) SetupMenuAndRestore(root,false);
+    else if (action==MenuAction::SetupStockMenu)
+        nrioTool_udisk_setup(NRIO_UDISK_STOCK_MENU,root);
 }
 
 static void RunGuidedSetup(const char *root, nrio_recovery_followup step) {
 	while (root && step != NRIO_FOLLOWUP_NONE && !nrio_slot1_changed()) {
 		switch (step) {
-			case NRIO_FOLLOWUP_PADDING: {
+			case NRIO_FOLLOWUP_GUIDE:
+            case NRIO_FOLLOWUP_READY:
+            case NRIO_FOLLOWUP_MANUAL:
+                // Re-enter through Check Cart after manual installation or
+                // an explicit recheck, without recursive menu calls.
+                step=RunSetupGuide(root,step) && SetupCartPresent()
+                     ? nrioTool_sd_recovery(5,root) : NRIO_FOLLOWUP_NONE;
+                break;
+            case NRIO_FOLLOWUP_PADDING: {
 				const MenuItem items[] = {
 					{MenuAction::RepairBootPadding, "Review padding repair"},
 					{MenuAction::Back, "Exit without writing"},
@@ -1052,6 +1339,14 @@ static __attribute__((noinline)) void RunDiskInstall(const char *root, bool stoc
     }
 }
 
+// Keep the setup guidance visible while navigating either menu.
+template <size_t N>
+static MenuAction PickXuluAction(const char *title, const MenuItem (&items)[N]) {
+    CartMenuScreen screen;
+    diskview::layout();
+    return PickAction(title,items);
+}
+
 static void RunDiskManager(const char *root) {
     if (!root) return;
     const MenuItem items[] = {
@@ -1059,11 +1354,13 @@ static void RunDiskManager(const char *root) {
         {MenuAction::SaveBlock0, "Back up block 0"},
         {MenuAction::DiskInstall, "Install / update XuluDisk"},
         {MenuAction::InstallUdisk, "Return to stock uDisk 1.45"},
+        {MenuAction::ManualDisk, "Manual XuluDisk review", SetupCartPresent()},
     };
     for (;;) {
-        MenuAction action=PickAction("XuluDisk Manager",items);
+        MenuAction action=PickXuluAction("XuluDisk Manager",items);
         switch (action) {
             case MenuAction::DiskReview: nrioTool_sd_recovery(NRIO_DISK_REVIEW,root); break;
+            case MenuAction::ManualDisk: ManualDiskInstall(root); break;
             case MenuAction::SaveBlock0: nrioTool_sd_recovery(2,root); break;
             case MenuAction::DiskInstall:
             case MenuAction::InstallUdisk: {
@@ -1248,7 +1545,7 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 		};
 		MenuAction action;
 		switch (group) {
-			case MenuAction::MenuGroup: action=PickAction("XuluMenu",menus); break;
+			case MenuAction::MenuGroup: action=PickXuluAction("XuluMenu",menus); break;
 			case MenuAction::SaveGroup: action=PickAction("Saves",saves); break;
 			case MenuAction::CheckGroup: action=PickAction("Diagnostics",diagnostics); break;
 			case MenuAction::RecoveryGroup: action=PickAction("Recovery",recovery); break;
@@ -1501,8 +1798,8 @@ static __attribute__((noinline)) MenuAction MainMenu() {
 	return PickAction("Main Menu", items, true);
 }
 
-static __attribute__((noinline)) void MainInstallMenu() {
-	if (!wasDSi || !sdMounted || !nrio_slot1_allowed() || nrio_cart_probe_is_foreign()) return;
+static __attribute__((noinline)) bool MainInstallMenu() {
+	if (!wasDSi || !sdMounted || !nrio_slot1_allowed() || nrio_cart_probe_is_foreign()) return false;
 	{
 		CartMenuScreen screen;
 		if (!nitroFSMounted) {
@@ -1510,15 +1807,16 @@ static __attribute__((noinline)) void MainInstallMenu() {
 			              "Place nrioTool.nds at the\nroot of the SD card.\nLaunch it from there.",
 			              "A or B  Back",nullptr);
 			CartMenuAccept();
-			return;
+			return false;
 		}
+		diskview::layout();
 		OperationPage(false,"Install XuluMenu",
 		              "Install or update xmenu.dat.\nKeep stock menu backups on\nthe cart and SD card.\n"
-		              "Game saves stay in place.\n#After success\nChoose Install XuluDisk.",
+		              "Game saves stay in place.\n#On uDisk 1.45\nNo firmware update needed.",
 		              "A  Install","B  Cancel");
-		if (!CartMenuAccept() || nrio_slot1_changed()) return;
+		if (!CartMenuAccept() || nrio_slot1_changed()) return false;
 	}
-	InstallXuluMenu();
+	return InstallXuluMenu();
 }
 
 void vblankHandler (void) {

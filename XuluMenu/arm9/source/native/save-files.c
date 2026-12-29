@@ -21,7 +21,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define JOURNAL_PATH "fat:/dsystem/lastsave.sdb"
+// nrioTool mounts the same cart under cart: while SD stays accessible.
+#ifndef XULU_SAVE_DEVICE
+#define XULU_SAVE_DEVICE "fat:"
+#endif
+#define JOURNAL_PATH XULU_SAVE_DEVICE "/dsystem/lastsave.sdb"
 static const char journal[] = JOURNAL_PATH;
 
 // Stock can leave padding beyond the three record copies. Bind the
@@ -291,8 +295,8 @@ static bool load_save(void *p, void *out, size_t bytes)
 {
     const struct save_context *c = p;
     if (bytes != XULU_STOCK_SRAM_BYTES) return false;
-    char target[XULU_SAVE_PATH_BYTES + 4];
-    snprintf(target, sizeof(target), "fat:%s", c->path);
+    char target[XULU_SAVE_PATH_BYTES + sizeof(XULU_SAVE_DEVICE) - 1];
+    snprintf(target, sizeof(target), XULU_SAVE_DEVICE "%s", c->path);
     bool exists;
     if (!recover_previous(target, &exists)) return false;
     memset(out, 0xff, bytes);
@@ -366,8 +370,8 @@ static bool mark_pending(void *p)
 static bool publish_save(void *p, const void *data, size_t bytes)
 {
     const struct save_context *c = p;
-    char target[XULU_SAVE_PATH_BYTES + 4];
-    snprintf(target, sizeof(target), "fat:%s", c->path);
+    char target[XULU_SAVE_PATH_BYTES + sizeof(XULU_SAVE_DEVICE) - 1];
+    snprintf(target, sizeof(target), XULU_SAVE_DEVICE "%s", c->path);
     if (!same_record(c)) return false;
     // Do not replace an existing disk save with an erased SRAM image
     // after a dead battery or a loss of power to the save chip.
@@ -453,7 +457,7 @@ static enum save_game game_code(const uint8_t *code)
 // sibling header, including for renamed ROMs. Do not trust a stale overlay.
 static bool pending_game(const char *path, enum save_game *game)
 {
-    char rom[XULU_SAVE_PATH_BYTES+4];
+    char rom[XULU_SAVE_PATH_BYTES+sizeof(XULU_SAVE_DEVICE)-1];
     strcpy(rom,path);
     const char *ext[]={".NDS",".DSI",".APP",".SRL"};
     for (unsigned i=0; i<sizeof(ext)/sizeof(ext[0]); ++i) {
@@ -470,8 +474,8 @@ static bool pending_game(const char *path, enum save_game *game)
         return true;
     }
     // Preserve checks for the original test files even after ROM removal.
-    *game=!strcasecmp(path,"fat:/BANKTEST/BYC2P.SAV") ? SAVE_CITY :
-          !strcasecmp(path,"fat:/BANKTEST/BADAE.SAV") ? SAVE_DIAMOND : SAVE_GENERIC;
+    *game=!strcasecmp(path,XULU_SAVE_DEVICE "/BANKTEST/BYC2P.SAV") ? SAVE_CITY :
+          !strcasecmp(path,XULU_SAVE_DEVICE "/BANKTEST/BADAE.SAV") ? SAVE_DIAMOND : SAVE_GENERIC;
     return true;
 }
 
@@ -488,14 +492,14 @@ static bool check_image(enum save_game game, const uint8_t *data, struct diamond
     return false;
 }
 
-static bool finish_banked(struct save_context *c)
+static bool finish_banked(struct save_context *c, const char *reviewed)
 {
     XULU_STEP("Saving both banks...");
     struct bank_device d;
     struct bank_pair pair;
     if (!open_banks(&d,&pair)) return false;
-    char path[XULU_SAVE_PATH_BYTES+4], backup[XULU_SAVE_PATH_BYTES+24];
-    snprintf(path,sizeof(path),"fat:%s",c->path);
+    char path[XULU_SAVE_PATH_BYTES+sizeof(XULU_SAVE_DEVICE)-1], backup[XULU_SAVE_PATH_BYTES+24];
+    snprintf(path,sizeof(path),XULU_SAVE_DEVICE "%s",c->path);
     snprintf(backup,sizeof(backup),"%s.xulu-4m-bak",path);
     uint8_t *data=malloc(BANK_SAVE_BYTES), *check=malloc(BANK_SAVE_BYTES);
     int active,repeat;
@@ -505,6 +509,7 @@ static bool finish_banked(struct save_context *c)
     // An erased half implies a worker switched banks. Only trust SRAM
     // when the worker also agrees with the registered physical pair.
     if (ok && active>=0) ok=verified_overlay(&pair);
+    if (ok && reviewed) ok=matches_file(reviewed,data,BANK_SAVE_BYTES,NULL);
     if (!ok) { puts("Cannot verify both save banks."); goto done; }
     enum save_game game;
     struct diamond_slot next[2]={0};
@@ -1119,7 +1124,7 @@ enum xulu_stage_result xulu_stage_launch_save(const char *rom, const struct xulu
         }
     }
     if (banked) {
-        if (unmatched || !finish_banked(&c)) {
+        if (unmatched || !finish_banked(&c,NULL)) {
             puts("4 Mbit save still pending.");
             return XULU_STAGE_ERROR;
         }

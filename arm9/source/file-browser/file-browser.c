@@ -18,6 +18,7 @@
 #include "b7-cache.h"
 #include "../../../XuluMenu/dual/profiles.h"
 #include "file-browser.h"
+#include "diagnostics/legacy-browser.h"
 #include "file-transfer.h"
 #include "transfer-eta.h"
 #include "../../nrio-driver/ftl/state.h"
@@ -367,26 +368,29 @@ static void check_rom_file(const char *path, const struct volume *volume)
 enum action { CANCEL, COPY, COPY_FOLDER, CUT, PASTE, CLEAR_CLIPBOARD, RENAME, DELETE, CHECK_LAUNCH, COPY_PENDING };
 
 static enum action item_menu(const struct BrowserView *view, const struct entry *item,
-                             const struct clipboard *clip, bool cart)
+                             const struct clipboard *clip, bool cart, bool backup)
 {
     struct action_item { enum action value; const char *label; } actions[ACTION_ROWS];
     unsigned count = 0, selected = 0;
+    bool can_cut = !backup && !view->readOnly;
+    for (unsigned i=0; i<clip->count; ++i)
+        if (!strncmp(clip->paths[i], "legacy:/", 8)) can_cut=false;
     bool marked = clip->count && clip->mode == PICKING;
     bool queued = clip->count && clip->mode != PICKING;
     if (marked || (!queued && item && !item->dir)) {
         actions[count++] = (struct action_item){COPY, marked ? "Copy marked files" : "Copy"};
-        actions[count++] = (struct action_item){CUT, marked ? "Cut marked files" : "Cut"};
+        if (can_cut) actions[count++] = (struct action_item){CUT, marked ? "Cut marked files" : "Cut"};
     }
     if (!clip->count && item && item->dir)
         actions[count++] = (struct action_item){COPY_FOLDER, "Copy folder"};
-    if (queued && view->opened) actions[count++] = (struct action_item){PASTE, "Paste here"};
+    if (queued && view->opened && !view->readOnly) actions[count++] = (struct action_item){PASTE, "Paste here"};
     if (clip->count) actions[count++] = (struct action_item){CLEAR_CLIPBOARD,
                             queued ? "Cancel clipboard" : "Clear marks"};
     if (cart && !clip->count)
         actions[count++] = (struct action_item){COPY_PENDING, "Copy pending save"};
-    if (item && !item->dir && nds_name(item->name))
+    if (!view->readOnly && item && !item->dir && nds_name(item->name))
         actions[count++] = (struct action_item){CHECK_LAUNCH, "Check ROM launch"};
-    if (item) {
+    if (item && !view->readOnly) {
         actions[count++] = (struct action_item){RENAME, "Rename"};
         actions[count++] = (struct action_item){DELETE, "Delete"};
     }
@@ -756,6 +760,7 @@ static bool paste_folder(const char *dir, const char *label, struct clipboard *c
 static bool paste_items(const struct volume *volumes, unsigned count, unsigned vol,
                         const char *dir, struct clipboard *clip)
 {
+    if (!strncmp(dir,"legacy:/",8)) return false;
     nrio_indexed_chunks = 0;
     return clip->folder ? paste_folder(dir, volumes[vol].label, clip) :
                           paste(volumes, count, vol, dir, clip);
@@ -803,16 +808,27 @@ static void parent(char *dir)
     else *slash = 0;
 }
 
-static const char *try_mount_cart(void)
+static const char *try_mount_cart(struct volume *target, bool allow_legacy, bool backup)
 {
     BrowserHelp("File Browser", "Please wait", NULL, NULL, "Checking N-Card", NULL);
     BrowserDialog("File Browser","Checking N-Card filesystem...","Please wait",0,-1);
     switch (nrioTool_check_cart_filesystem()) {
         case NRIO_CART_FS_PROBE_FAILED: return "N-Card NAND did not respond.";
-        case NRIO_CART_FS_NO_MAP: return "No usable N-Card FAT map.";
+        case NRIO_CART_FS_NO_MAP:
+            if (allow_legacy) {
+                BrowserDialog("File Browser","Checking legacy NRIO map...","Please wait",0,-1);
+                const char *label=nrio_legacy_mount();
+                if (label) {
+                    *target=(struct volume){"legacy:/",label};
+                    return NULL;
+                }
+            }
+            return "No usable N-Card FAT map.";
         default: break;
     }
-    return nrioTool_mount_setup_cart() ? NULL : "N-Card FAT mount failed.";
+    *target=(struct volume){"cart:/","N-Card"};
+    bool ok=backup ? nrioTool_mount_report_cart() : nrioTool_mount_setup_cart();
+    return ok ? NULL : "N-Card FAT mount failed.";
 }
 
 static bool toolbar_hit(enum browser_button id, unsigned x, unsigned y)
@@ -822,7 +838,7 @@ static bool toolbar_hit(enum browser_button id, unsigned x, unsigned y)
 }
 
 static void browse(struct volume *volumes, unsigned count, const char *cart_problem,
-                   bool *mounted_here)
+                   bool *mounted_here, bool backup)
 {
     struct listing list = {0};
     /* Browser paths are only used on the main thread and can share scratch. */
@@ -835,14 +851,17 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
     if (path_join(path, volumes[0].root, "nrioFiles") &&
         stat(path, &st) == 0 && S_ISDIR(st.st_mode))
         strcpy(dirs[0], path);
-    unsigned vol = 0, selected = 0;
+    unsigned vol = count>1 && (backup || !strcmp(volumes[1].root,"legacy:/")) ? 1 : 0, selected = 0;
     bool reload = true, opened = false, space_ok = false;
     uint64_t free = 0;
     for (;;) {
         char *dir = dirs[vol];
+        const bool legacy=!strcmp(volumes[vol].root,"legacy:/");
+        const bool read_only=legacy || (backup && !strcmp(volumes[vol].root,"cart:/"));
         if (reload) {
             opened = read_dir(dir, &list);
-            free = free_bytes(volumes[vol].root, &space_ok);
+            space_ok = false;
+            free = read_only ? 0 : free_bytes(volumes[vol].root, &space_ok);
             if (names[vol][0]) {
                 for (unsigned i = 0; i < list.size; ++i)
                     if (!strcasecmp(list.items[i].name, names[vol])) { selected = i; break; }
@@ -853,7 +872,7 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
         const unsigned start = (selected / LIST_ROWS) * LIST_ROWS;
         const bool queued = clip.count && clip.mode != PICKING;
         const unsigned tabs = count + (cart_problem ? 1 : 0);
-        const bool paste_available = queued && opened;
+        const bool paste_available = queued && opened && !read_only;
         const bool at_root = !strcmp(dir, volumes[vol].root);
         static char status[320];
         if (clip.count == 1) {
@@ -863,6 +882,8 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
             snprintf(status,sizeof status,"%u files %s",clip.count,
                      clip.mode == CUTTING ? "queued to move" : queued ? "queued to copy" : "marked");
         } else if (cart_problem) strcpy(status,"N-Card offline    L/R to retry");
+        else if (legacy && nrio_legacy_used_one_fat()) strcpy(status,"Single FAT copy   Verify backup");
+        else if (read_only) snprintf(status,sizeof status,"Read only    %u / %u", list.size ? selected+1 : 0,list.size);
         else if (list.incomplete) strcpy(status,"Listing limited");
         else {
             char space[48] = "";
@@ -876,7 +897,7 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
         struct BrowserView view = {
             .path=dir, .status=status, .tab=vol, .tabCount=tabs, .total=list.size,
             .selected=selected, .retry=cart_problem!=NULL, .opened=opened, .atRoot=at_root,
-            .queued=queued, .actions=list.size || clip.count
+            .queued=queued, .actions=list.size || clip.count, .readOnly=read_only
         };
         for (unsigned i=0;i<tabs;++i)
             view.tabs[i]=i==count ? "N-Card !" : volumes[i].label;
@@ -912,7 +933,7 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
             }
             if (!at_root && toolbar_hit(BROWSE_UP, x, y)) key = KEY_B;
             if (view.actions && toolbar_hit(BROWSE_ACTIONS, x, y)) key = KEY_X;
-            if (opened && toolbar_hit(BROWSE_NEW_PASTE, x, y)) {
+            if (opened && !read_only && toolbar_hit(BROWSE_NEW_PASTE, x, y)) {
                 if (paste_available) touch_paste = true;
                 else key = KEY_START;
             }
@@ -937,13 +958,12 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
             else names[vol][0] = 0;
             if (cart_problem && (target == count || target == tabs)) {
                 WorkspaceEnd();
-                cart_problem = try_mount_cart();
+                cart_problem = try_mount_cart(&volumes[count],!strcmp(volumes[0].root,"sd:/"),backup);
                 if (cart_problem) {
                     message(cart_problem);
                     continue;
                 }
                 *mounted_here = true;
-                volumes[count] = (struct volume){"cart:/", "N-Card"};
                 strcpy(dirs[count], volumes[count].root);
                 vol = count++;
             } else if (count > 1) {
@@ -958,7 +978,7 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
                 if (mark >= 0) drop_pick(&clip, (unsigned)mark);
                 else add_pick(&clip, path);
             }
-        } else if (key & KEY_START && opened) {
+        } else if (key & KEY_START && opened && !read_only) {
             char name[256] = "";
             if (nrio_edit_name("New folder", name)) {
                 bool valid = path_join(path, dir, name);
@@ -968,7 +988,7 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
         } else if (key & KEY_X) {
             const struct entry *item = list.size ? &list.items[selected] : NULL;
             if (item && !path_join(path, dir, item->name)) item = NULL;
-            enum action action = item_menu(&view, item, &clip, !strncmp(dir, "cart:/", 6) && !strcmp(volumes[0].root, "sd:/"));
+            enum action action = item_menu(&view, item, &clip, !strncmp(dir, "cart:/", 6) && !strcmp(volumes[0].root, "sd:/"),backup);
             switch (action) {
                 case COPY_PENDING: {
                     char owner[NRIO_SAVE_NAME];
@@ -1059,7 +1079,7 @@ static void browse(struct volume *volumes, unsigned count, const char *cart_prob
     clear_picks(&clip);
 }
 
-void nrio_file_browser(bool sd, bool slot2, bool slot1_fat)
+static void run_browser(bool sd, bool slot2, bool slot1_fat, bool backup)
 {
     nrio_browser_ecc = true;
     nrio_reads = (struct nrio_read_stats){0};
@@ -1073,14 +1093,25 @@ void nrio_file_browser(bool sd, bool slot2, bool slot1_fat)
     if (slot2) volumes[count++] = (struct volume){"fat:/", "Slot-2"};
     if (slot1_fat) volumes[count++] = (struct volume){"fat:/", "N-Card"};
     else {
-        cart_problem = try_mount_cart();
+        cart_problem = try_mount_cart(&volumes[count],sd && !slot2,backup);
         mounted_here = cart_problem == NULL;
-        if (mounted_here) volumes[count++] = (struct volume){"cart:/", "N-Card"};
+        if (mounted_here) ++count;
     }
-    if (count) browse(volumes, count, cart_problem, &mounted_here);
+    if (count) browse(volumes, count, cart_problem, &mounted_here, backup);
     else message(cart_problem ? cart_problem : "No mounted storage.");
-    if (mounted_here) nrioTool_unmount_setup_cart();
+    if (count && !strcmp(volumes[count-1].root,"legacy:/")) nrio_legacy_unmount();
+    else if (mounted_here) nrioTool_unmount_setup_cart();
     nrio_browser_ecc = false;
     WorkspaceEnd();
     TopDebugOverlayEnd();
+}
+
+void nrio_backup_browser(void)
+{
+    run_browser(true,false,false,true);
+}
+
+void nrio_file_browser(bool sd, bool slot2, bool slot1_fat)
+{
+    run_browser(sd,slot2,slot1_fat,false);
 }

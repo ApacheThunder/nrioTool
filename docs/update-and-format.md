@@ -7,20 +7,89 @@ any files you want to keep to separate storage. Hidden uDisk or XuluMenu
 firmware and the `xmenu.dat` menu file are different things. If the
 firmware works and only the files are missing, skip the firmware install.
 
+## Guided Setup
+
+Start nrioTool from the DSi SD. Choose **Check Cart** and press **A Next** on the summary when offered. The report is read-only. **B** exits the report. Direct-boot conversions and boot padding repairs keep their separate reviews.
+
+### Back up first
+
+Choose any backup option and return to the guide afterward.
+
+| Option | What to keep |
+| --- | --- |
+| **Copy files to SD** | The cart opens read-only. Use **X → Copy** or **Copy folder**, switch to SD with **L/R**, then **X → Paste here**. Press **Y** to return. |
+| **Save snapshot** | Keep the entire `SNAPnnn` folder, including both SRAM reads and any [legacy saves](diagnose-and-back-up.md#back-up-older-n-cards). |
+| **Export recovery bundle** | Keep the boot data and report. This does not include the complete game library. |
+| **Full NAND dump to SD** | Optional raw archive. Let the dump finish if you need a complete image. |
+
+Verify the copies on a PC. You can exit and run **Check Cart** again after checking them. **Continue after backup** is your decision. nrioTool cannot verify that you copied everything you need.
+
+### Follow the detected route
+
+- **Compatible filesystem** — Keep the firmware and skip formatting. Follow [Game launch setup](#game-launch-setup), then select **Install XuluMenu** if offered.
+- **Supported older firmware** — Review the DSi safe-mode patch if offered. Then review the recommended **stock uDisk 1.45** update or **XuluDisk** installation. XuluDisk has a separate read-only review before the installer. Keep power connected. Press **A** after a verified step to continue. The guide rechecks the layout.
+- **Firmware ready, no compatible FAT map** — **Review Quick Format 64 KiB** is for confirmed legacy or empty filesystems only. **Formatting erases all cart files and saves.** Missing files or a mount error alone do not mean it is safe to format. After a successful format, follow the game map and XuluMenu checks.
+- **Unfamiliar layout or startup override** — Select **Manual setup / recovery** on the backup screen. Check the report before choosing the next step. If reads failed, reseat the cart and recheck it.
+
+Firmware writes and formatting retain their own **L + R + A** confirmations. Cancelling a review or a failed check stops progression. During game launch setup or manual XuluDisk review, use **Finish pending save** if offered. Other firmware actions may still direct you to the cart menu.
+
+After XuluMenu verifies, choose **Restore with File Browser** to copy games and saves from SD to the cart. Keep the new `xmenu.dat`. Do not restore old firmware updaters or launcher overrides. Power off, boot normally, then test a game and save retention.
+
+### Game launch setup
+
+If XuluMenu says **No usable game map slot**, run **Check Cart → A Next → Continue after backup**. Do not format again. The launcher stores game maps separately from the filesystem. Old data can remain there after a successful format.
+
+After a format or on a mounted cart, Guided Setup checks the space for game maps. If prompted, choose **Prepare game maps**. On a migrated 2 GiB DS-Linker, nrioTool verifies the boot routes, checks saves and copies up to two complete legacy blocks to a new `sd:/nrioFiles/MAPSnnn` folder. Each file is named by its NAND byte address and includes spare bytes. Keep that backup.
+
+If a launch stopped after recording save ownership, nrioTool can finish the save here. It reads save memory twice and makes a verified backup in a new `sd:/SNAPnnn` folder. Check the save name before pressing **A** on **Finish pending save**. Press **B** to leave the cart unchanged. An erased SRAM window preserves an existing populated file. The tool remounts the cart and checks that the save journal is idle before continuing. If verification fails, keep the snapshot and cart files. Do not delete `LASTSAVE.SDB` or format the cart.
+
+Press **B** to cancel or **L + R + A** to clear the reviewed legacy blocks. nrioTool rechecks the backup and cart before erasing, verifies the erased blocks and scans the map space again. Unrecognized blocks stay untouched. If the menu already matches, continue to **Setup complete**. Otherwise follow **Install XuluMenu**. Use **Restore with File Browser** to copy games or **Finish setup** if they are already on the cart.
+
+### Manual setup and recovery
+
+On DSi with SD access, choose **Check Cart → A Next → Manual setup / recovery**. You can use this route even when nrioTool has no firmware recommendation. Start with the backup options. The cart model does not have to be in the known-carts list.
+
+| What you need | Choose |
+| --- | --- |
+| A cart that no longer boots | **Recover unbootable cart** when available, or **Advanced NAND tools** for safe mode, boot-region backups and restore. Use a verified backup from this cart. |
+| A recognized firmware update | **XuluDisk Manager** for the standard installer or **uDisk setup / format** for stock uDisk 1.45 and custom uDisk. |
+| An unfamiliar firmware version | **Manual XuluDisk review**. This also appears in **XuluDisk Manager**. Review is read-only. |
+| A new filesystem after upgrading a confirmed old layout | **uDisk setup / format → Quick Format 64 KiB**. Formatting erases files and saves. Never use it to test a failed mount. |
+| A working compatible filesystem | **Install XuluMenu**, then **Restore with File Browser** to copy your files from SD. |
+| New readings after recovery | **Recheck cart** to update the recommendations. |
+
+**Manual XuluDisk review** checks the NAND geometry, N-Card header, primary boot area and secondary firmware map. It can replace an unlisted firmware image when the map identifies a separate, contiguous 768 KiB target at `0x80000`. It leaves both boot maps intact. A passing review establishes where the firmware fits. Boot compatibility on a new board still needs testing.
+
+Check the block count and the map and firmware CRCs. Choose **Prepare XuluDisk install** to back up the affected blocks to SD. If the modern filesystem is absent, the save journal may be unavailable. Verify your file and SRAM backups before confirming with **L + R + A**. A changed cart, failed backup or changed firmware stops the operation. After verification, Check Cart runs again.
+
+If a tool cannot establish the geometry or locate its target, use the recovery tools to inspect or restore the boot layout and recheck. Do not guess the block size or flash another cart's backup. A failed read does not mean a block is empty.
+
+## Older carts
+
+XuluMenu and XuluDisk target the filesystem layout used by **uDisk 1.45**. A working 1.45 layout needs no format for a menu update. A missing map alone can also indicate damaged data or a read error.
+
+1. Run **Check Cart**. On a DSi, [copy the old files and take a save snapshot](diagnose-and-back-up.md#back-up-older-n-cards). Verify the SD copies on a PC. A firmware backup alone does not include your games and saves.
+2. Open **Utility Menu → Recovery → Advanced NAND tools → uDisk setup → Install stock uDisk 1.45** if your layout supports the stock upgrade. Alternatively, use **Utility Menu → XuluDisk Manager → Review / verify (read only)** to check for a supported direct XuluDisk installation. Keep power connected through verification. For an unfamiliar layout, see [Manual setup and recovery](#manual-setup-and-recovery). Stop on read errors and recheck the cart.
+3. Run **Check Cart** again. Firmware installation does not convert a legacy filesystem. If you upgraded from a confirmed legacy layout and still need a new filesystem, return to **uDisk setup → Quick Format 64 KiB**. **Formatting erases all cart files and saves.** Only proceed after verifying the backups. If the compatible filesystem already mounts, skip formatting.
+4. Choose **Install XuluMenu** and restore your games and saves. Keep the new `xmenu.dat` and avoid copying old firmware updaters or launch overrides back onto the cart.
+
 ## XuluDisk Manager
 
 Use independent storage for backups. A standalone build with XuluDisk
 included needs only `nrioTool.nds` on the SD, plus any required backup
 files. The manager uses the built-in image first, even if an old copy
-remains on the SD. Builds without that image need the matching release
-at `nrioFiles/XuluDisk.nds`. Keep the DSi preview separate.
+remains on the SD. Builds without that image read `nrioFiles/XuluDisk.nds` from SD. Keep the DSi preview separate.
 Open **Utility Menu → XuluDisk Manager → Review / verify (read only)**.
 The review checks the installed image, safe-mode route, secondary map and
 six padded allocations. On matching installations it stops after checking
 the live image. Otherwise it checks the candidate and simulates the block plan.
 A review creates no backup and makes no changes to NAND.
 
-The manager targets XuluDisk v0.6.3, SHA-256 prefix `cc2e50b2d88c`.
+The manager accepts the reviewed XuluDisk v0.6.3 release (SHA-256 prefix
+`cc2e50b2d88c`) and [local builds](../MANUAL.md#standalone-xuludisk-manager-build)
+with the versioned XULUDISK marker. The first line of review and write confirmation shows **Target CRC**.
+Check that the two values match. **Installed CRC** in manual review refers to the old firmware. Rebuild older development files with the current Makefile.
+Only install trusted files. The marker and checksum do not prove who built them.
 The review screen shows the selected source. The same source is reopened
 and verified after confirmation. A mismatch stops the install.
 The previous v0.6.2 build `38eff86923e5`, v0.6.1 build `ba1cd599742f`, v0.6 build `00aa2a77ebe5`, v0.5.5 build `cc1e3ba849dc`, v0.5.4 build `ad830c8b4195`, v0.5.3 build `c0555480eeae`, v0.5.2 build `035e6b582fe3`, v0.5.1 build `4b4ef64b65fb`, v0.5 build `702f59554020`, v0.4.1 build `5b38b2cee6d2` and v0.4 build `e935e9752c88` are supported upgrade sources.
@@ -44,15 +113,29 @@ first erase can still leave a partially written image.
 For the tested dump layout, the manager can review a 72-entry revision-3
 table even when the outer ROM size is zero. It checks the NAND geometry,
 patched safe mode, safe-mode ARM9, table and all three firmware blocks.
-The expected review shows **DS-Linker 1.23O** and **3 blocks**. Only a
-software replay has been tested. A different fingerprint needs investigation.
+The expected review shows **DS-Linker 1.23O** and **3 blocks**. On one 2 GiB DS-Linker (NAND ID `2555D5EC`), the owner verified XuluDisk
+installation, an update before formatting, recovery access and normal boot.
+Quick Format verified 64 KiB clusters and skipped 43 blocks on this cart.
+Guided Setup finished a pending save and prepared game maps. Mario Kart DS
+then launched and retained progress after reboot. The skipped block count
+is specific to this cart. Other layouts still need separate verification.
 
 Back up SRAM separately before installing. When the map is missing the
-save journal cannot be checked. Only this specific layout can proceed
-after a clean missing-map check. A mount failure on a detected filesystem
+save journal cannot be checked. On this layout, **Install / update XuluDisk** also works if you already
+installed XuluDisk and have yet to format the cart. The installer verifies
+the existing XuluDisk image, the original DS-Linker map and the patched
+safe mode. A missing map must be confirmed without read errors or rejected
+markers. Verify file and SRAM backups before confirming the update. A mount failure on a detected filesystem
 still stops installation. The update leaves both maps and the last 24
 chunks intact. It does not restore the filesystem or install XMenu files.
 Keep the original dump and the region backup. Do not format to test a mount.
+
+On a 2 GiB DS-Linker, all four modern map locations can still hold old
+filesystem data. Quick Format checks every legacy tag in that area before
+erasing data and checks the destination again before writing the map.
+It skips data blocks with unrecognized tags. A preflight stop means no
+NAND writes occurred. The displayed page is the physical block being checked.
+Keep the report and backups if the check fails. Full Format is not a workaround.
 
 ### Older XuluMenu in the uDisk area
 
@@ -165,13 +248,12 @@ a previous custom build. Both operations still need physical validation.
 
 ## First XuluMenu setup
 
-Use this checklist on a working N-Card. If recent progress is missing,
+Use this checklist on a cart with a working uDisk 1.45 layout. For legacy filesystems, follow [Older carts](#older-carts) first. If recent progress is missing,
 start with [save recovery](../XuluMenu/docs/save-recovery.md) before
 booting the cart again.
 
 1. **Preserve the cart.** Launch `nrioTool.nds` from the DSi SD in DSi
-   mode. Run **Utility Menu → Check Cart**. Stop on an unsupported layout
-   or read errors. [Back up block 0](diagnose-and-back-up.md#make-a-recovery-backup)
+   mode. Run **Utility Menu → Check Cart**. Use [manual setup](#manual-setup-and-recovery) for an unfamiliar layout. Stop on read errors. [Back up block 0](diagnose-and-back-up.md#make-a-recovery-backup)
    and copy the files and saves you want to keep off the cart separately.
 2. **Check the starting state.** In **Utility Menu → Diagnostics → Run checks (read only)**,
    note the boot files and save state. A first install may have no
@@ -189,7 +271,7 @@ booting the cart again.
 5. **Test a cold boot.** Power off fully and start the N-Card normally.
    Confirm XuluMenu opens without launching nrioTool. If another program
    opens, compare the first file for your firmware with `xmenu.dat` and
-   check Auto XMenu on replacement firmware. Leave working uDisk in place.
+   check Auto XMenu on replacement firmware. Keep working uDisk 1.45 firmware in place.
 
 ### If a backup check fails during a menu update
 
@@ -284,7 +366,7 @@ boots firmware directly, [restore the compatible safe-mode route](safe-mode.md)
 first. On DSi, the stock updater also requires the recognized DSi
 safe-mode patch before it upgrades. An archived version appearing in
 Check Cart does not guarantee it can be upgraded. For example, DS Fire
-Link / Ultra N-Card 1.23o recognition is read-only. See the
+Link / Ultra N-Card 1.23o recognition alone does not qualify for the stock upgrade. XuluDisk Manager checks the specific DS-Linker layout separately. See the
 [Fire Card archive audit](fire-card-archive-audit.md) for the sampled builds.
 
 **uDisk setup → Repair stock uDisk** is separate from **Install stock uDisk 1.45**.
@@ -366,8 +448,7 @@ image or physical NAND block 0.
 After a verified direct-boot conversion, **A** opens setup options. If
 nrioTool finds an existing FAT map, it offers to keep the files. It only
 offers Quick Format in this guided flow when it found no map and had no
-map read errors or rejected markers. Formatting and XMenu file setup each
-still ask for their own confirmation.
+map read errors or rejected markers. After formatting, choose XuluMenu on DSi or review stock XMenu setup. Each operation has its own confirmation.
 
 Quick Format can create a filesystem even if FAT and its NAND map are
 missing. Launch nrioTool from independent storage. A fresh direct-boot

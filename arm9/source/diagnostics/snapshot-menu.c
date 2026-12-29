@@ -6,6 +6,8 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include "save-snapshot.h"
+#include "legacy-browser.h"
+#include "file-browser/folder-copy.h"
 #include "bank-setup.h"
 #include "cart/slot1-watch.h"
 #include "udisk/menu/udisk-setup.h"
@@ -216,7 +218,14 @@ static void review_sd(void)
     }
 }
 
-static void capture_raw_sram(void)
+static bool backup_continue(void *context)
+{
+    (void)context;
+    scanKeys();
+    return nrio_slot1_allowed() && !(keysHeld() & KEY_B);
+}
+
+static void capture_raw_sram(bool include_files)
 {
     consoleClear();
     puts("Reading SRAM twice to SD...");
@@ -229,7 +238,37 @@ static void capture_raw_sram(void)
     else
         puts(raw.stable_sram ? "SRAM reads match. SD verified." :
                                "Reads differ. Both saved.");
-    puts("SRAM only. No cart writes.");
+    if (!include_files || !*raw.folder) {
+        puts("SRAM only. No cart writes.");
+        return;
+    }
+    puts("Checking legacy SAV folder...");
+    swiWaitForVBlank();
+    const char *label=nrio_legacy_mount();
+    if (!label) {
+        puts("Legacy files unavailable.");
+        return;
+    }
+    char dest[64];
+    snprintf(dest,sizeof dest,"%s/SAV",raw.folder);
+    struct nrio_folder_stats stats;
+    puts("Copying SAV. Hold B to stop.");
+    swiWaitForVBlank();
+    enum nrio_folder_result result=nrio_folder_copy("legacy:/SAV",dest,&stats,
+                                                   backup_continue,NULL,NULL,NULL);
+    bool candidate=nrio_legacy_used_one_fat();
+    nrio_legacy_unmount();
+    printf("%s SAV copies %u\n",label,stats.copied);
+    if (result!=NRIO_FOLDER_OK || stats.skipped) puts("SAV missing or incomplete.");
+    if (candidate) puts("One FAT copy only. Check saves.");
+    snprintf(dest,sizeof dest,"%s/LEGACY.TXT",raw.folder);
+    FILE *log=fopen(dest,"w");
+    if (log) {
+        int n=fprintf(log,"Source %s\nVerified files %u\nSkipped %u\nComplete %u\nSingle FAT candidate %u\n",
+            label,stats.copied,stats.skipped,result==NRIO_FOLDER_OK && !stats.skipped,candidate);
+        if (fclose(log) || n<0) puts("Legacy report failed.");
+    } else puts("Legacy report failed.");
+    puts("No cart writes.");
 }
 
 void nrio_raw_sram_menu(void)
@@ -238,7 +277,7 @@ void nrio_raw_sram_menu(void)
     consoleClear();
     puts("Back up SRAM (read only)\n\nReads 256 KiB twice.\nSaves both reads to SD.\nSkips FAT and NAND save banks.\n\nA  Capture   B  Cancel");
     if (key(KEY_A | KEY_B) != KEY_A) return;
-    capture_raw_sram();
+    capture_raw_sram(false);
     puts("\nA or B Back");
     key(KEY_A | KEY_B);
 }
@@ -251,7 +290,7 @@ void nrio_snapshot_menu(void)
         "Save snapshot / read only\n\nWrites a new folder to SD.\nNo N-Card changes.\n\nA  Capture "
         "pending save\nX  Select comparison .SAV\nY  Review SD captures\nB  Cancel\n\nWithout a "
         "pending record,\nA "
-        "captures raw memory only.\nA pending record takes priority\nover a comparison file.");
+        "captures raw memory only.\nA pending record takes priority\nover a comparison file.\nOn old carts A also tries SAV.");
     unsigned k = key(KEY_A | KEY_B | KEY_X | KEY_Y);
     if (k & KEY_Y) {
         review_sd();
@@ -263,7 +302,7 @@ void nrio_snapshot_menu(void)
     puts("Checking N-Card...");
     enum nrio_cart_filesystem fs = nrioTool_check_cart_filesystem();
     if (fs == NRIO_CART_FS_NO_MAP && (k & KEY_A)) {
-        capture_raw_sram();
+        capture_raw_sram(true);
     } else if (fs != NRIO_CART_FS_READY || !nrioTool_mount_report_cart()) {
         puts(fs == NRIO_CART_FS_NO_MAP ? "No FAT map. Use A for SRAM." : "Cannot mount N-Card.");
     } else {

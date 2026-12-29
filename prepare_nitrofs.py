@@ -6,7 +6,7 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
-from struct import pack
+from struct import pack, unpack_from
 import zlib
 
 
@@ -14,6 +14,18 @@ def pack_gm9(raw):
     if not 512 <= len(raw) < 0x200000:
         raise ValueError("Unexpected GodMode9Nrio size.")
     return b"NRIOGM01" + pack("<2I", len(raw), zlib.crc32(raw)) + zlib.compress(raw, 9)
+
+
+def check_disk(image):
+    if hashlib.sha256(image).hexdigest() == "cc2e50b2d88c00cb86310b288a1c3cca95215d9a631c9fcda33a2e40c1560b30":
+        return
+    if not (512 <= len(image) <= 0xc0000 and image[0x12] == 0 and
+            unpack_from("<II", image, 0x80) == (len(image), 512) and
+            image[0x170:0x17c] == b"XULUDISK" + pack("<I", 1)):
+        raise ValueError("Expected XuluDisk firmware. Rebuild XuluDisk.nds with the latest XuluMenu Makefile.")
+    data = image[:0x17c] + image[0x180:]
+    if zlib.crc32(data.ljust(0xc0000 - 4, b"\xff")) != unpack_from("<I", image, 0x17c)[0]:
+        raise ValueError("XuluDisk checksum mismatch. Rebuild XuluDisk.nds.")
 
 
 def stage(root):
@@ -32,12 +44,11 @@ def stage(root):
                     {n for n in names if n.lower() in ("xulumenu.nds", "xulumenu.bin", "udisk-replacement.nds", "udisk-bridge.nds", "xuludisk-051.nds", "xuludisk-052.nds", "xuludisk-053.nds", "xuludisk-054.nds", "xuludisk-055.nds", "xuludisk-060.nds", "xuludisk-061.nds", "xuludisk-062.nds", "xuludisk-063.nds")
                      or (Path(folder) == source and n == "GM9Nrio.nds")})
     (output / "GM9Nrio.z").write_bytes(packed)
-    # Only stage the tested release. Never bundle a cart backup as firmware.
+    # Accept the original release or a self-checked XuluDisk build.
     disk = os.environ.get("NRIO_XULUDISK_FILE")
     if disk:
         image = Path(disk).read_bytes()
-        if hashlib.sha256(image).hexdigest() != "cc2e50b2d88c00cb86310b288a1c3cca95215d9a631c9fcda33a2e40c1560b30":
-            raise ValueError("Expected the approved XuluDisk 0.6.3 image")
+        check_disk(image)
         (output / "XuluDisk-063.nds").write_bytes(image)
     for name in ("xulumenu.dsi", "xmenu.dat"):
         shutil.copyfile(root / "XuluMenu" / name, output / name)

@@ -26,6 +26,7 @@ c.reg_write(UC_ARM_REG_R2,0)
 down,up,right,a,b,r,touch,y=128,64,16,1,2,256,4096,2048
 x=1024
 steps=iter([right,down,x,down,down,down,b,(90,176),(200,12),a,b,r,r,(48,45),(48,45),b,(230,14),y])
+legacy=False
 views=[]
 menus=[]
 heap=volumes+4096
@@ -37,7 +38,7 @@ def intercept(u,pc,size,name):
     out=0
     if name=="opendir":
         path=string(p)
-        entry=iter([b"Dir%d"%i for i in range(9)] if path==b"sd:/" else [])
+        entry=iter([b"Dir%d"%i for i in range(9)] if path==b"sd:/" or path==b"legacy:/" else [])
         out=1
     elif name=="readdir":
         leaf=next(entry,None)
@@ -58,7 +59,7 @@ def intercept(u,pc,size,name):
         if menu:
             labels=struct.unpack("<7I",c.mem_read(menu,28))
             count,focus=struct.unpack("<II",c.mem_read(menu+28,8))
-            assert [string(ptr) for ptr in labels[:count]]==[b"Copy folder",b"Rename",b"Delete"]
+            assert [string(ptr) for ptr in labels[:count]]==([b"Copy folder"] if legacy else [b"Copy folder",b"Rename",b"Delete"])
             assert selected==7
             menus.append(focus)
         else:
@@ -80,3 +81,33 @@ assert views==[root(0),root(6),root(7),root(7),root(7),(b"sd:/Dir7",0,0,0),root(
 assert menus==[0,1,2,0,0],menus
 assert c.reg_read(UC_ARM_REG_PC)==stop
 print("PASS ARM9 browser paging, folder entry, parent cursor, drive switch, touch and exit")
+
+# The recovery tab shares paging and folders, with no mutating actions.
+legacy=True
+c.mem_write(volumes+24,b"legacy:/\0Snapshot\0")
+c.mem_write(volumes+12,struct.pack("<I",volumes+33))
+for reg,val in [(UC_ARM_REG_SP,stop-256),(UC_ARM_REG_LR,stop|1),(UC_ARM_REG_R0,volumes),
+                (UC_ARM_REG_R1,2),(UC_ARM_REG_R2,0)]:
+    c.reg_write(reg,val)
+views.clear()
+menus.clear()
+steps=iter([right,down,x,b,8,(150,176),a,b,r,r,y])
+c.emu_start(sym["browse"]|1,stop,count=500000)
+assert c.reg_read(UC_ARM_REG_PC)==stop
+assert menus==[0],menus
+assert views[0]==(b"legacy:/",1,9,0) and views[-2]==root(0),views
+assert (b"legacy:/Dir7",1,0,0) in views and views[-1]==(b"legacy:/",1,9,7),views
+print('PASS legacy tab, read-only folder menu, blocked New, SD switching and cursor')
+
+# The fifth browse argument requests a read-only backup of a modern cart.
+c.mem_write(volumes+24,b"cart:/\0N-Card\0")
+c.mem_write(volumes+12,struct.pack("<I",volumes+31))
+c.mem_write(stop-256,struct.pack("<I",1))
+for reg,val in [(UC_ARM_REG_SP,stop-256),(UC_ARM_REG_LR,stop|1),(UC_ARM_REG_R0,volumes),
+                (UC_ARM_REG_R1,2),(UC_ARM_REG_R2,0)]:
+    c.reg_write(reg,val)
+views.clear()
+steps=iter([8,(150,176),r,y])
+c.emu_start(sym["browse"]|1,stop,count=500000)
+assert c.reg_read(UC_ARM_REG_PC)==stop and views[0]==cart and views[-1]==root(0),views
+print("PASS guided backup opens the cart read only, blocks New and switches to SD")

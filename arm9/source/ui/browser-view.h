@@ -28,7 +28,7 @@ struct BrowserView {
     const char *tabs[3], *path, *status;
     struct BrowserRow rows[BROWSER_ROWS];
     unsigned tab, tabCount, total, selected;
-    bool retry, opened, atRoot, queued, actions;
+    bool retry, opened, atRoot, queued, actions, readOnly;
 };
 static inline unsigned browser_width(unsigned count) { return count>BROWSER_ROWS ? 216 : 244; }
 static inline unsigned browser_tab_width(unsigned tabs) { return 244/tabs; }

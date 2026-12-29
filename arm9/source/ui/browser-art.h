@@ -188,9 +188,9 @@ struct Canvas {
         }
         hint(13,122,"D-pad","Move");
         if (v.tabCount>1) hint(135,122,"L/R",v.retry?"Retry":"Drive");
-        else if (item.name && v.opened) hint(135,122,"START","New");
+        else if (item.name && v.opened && !v.readOnly) hint(135,122,"START","New");
         if (item.name) hint(13,143,"A",item.folder?"Open":"Details");
-        else if (v.opened) hint(13,143,"START","New");
+        else if (v.opened && !v.readOnly) hint(13,143,"START","New");
         hint(135,143,"B",v.atRoot?"Exit":"Up");
         if (v.actions) hint(13,164,"X","Actions");
         if (item.name && !item.folder && !v.queued)
@@ -262,7 +262,7 @@ struct Canvas {
         shade(6,151,244,16);
         text(p,12,151,232,v.status,v.queued?Title:Normal);
         const char *buttons[]={"Up","Actions",v.queued?"Paste":"New","Exit"};
-        const bool visible[]={!v.atRoot,v.actions,v.opened,true};
+        const bool visible[]={!v.atRoot,v.actions,v.opened && !v.readOnly,true};
         for(int i=0;i<4;++i)
             if (visible[i]) button(toolbar[i].x,BAR_Y,toolbar[i].w,BAR_H,buttons[i],i==2 && v.queued);
     }

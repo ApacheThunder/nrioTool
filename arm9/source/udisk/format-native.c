@@ -110,15 +110,34 @@ struct format_metadata {
     uint32_t begin, end, bytes;
     uint8_t marker;
     const uint8_t *data;
+    bool legacy;
 };
 
 enum metadata_slot { SLOT_SKIP, SLOT_OK, SLOT_STOP };
+
+// Old NRIO uses the modern metadata area for ordinary 16 KiB chunks.
+// A spare byte alone cannot distinguish these pages from bad blocks.
+static enum metadata_slot legacy_block(const struct udisk_native_format_io *io,
+    struct format_work *w, uint32_t first, bool stable)
+{
+    uint32_t tag = 0;
+    for (unsigned i = 0; i < 128; ++i) {
+        if (!io->read(io->context, first+i, w->verify)) return SLOT_STOP;
+        const uint8_t *s = w->verify + PAGE;
+        if (!udisk_legacy_record(s, first+i, &tag)) return SLOT_SKIP;
+        if (stable && (!io->read(io->context, first+i, w->page) ||
+                       memcmp(w->page+PAGE, s, UDISK_NATIVE_SPARE))) return SLOT_STOP;
+    }
+    return SLOT_OK;
+}
 
 static enum metadata_slot check_metadata_slot(const struct udisk_native_format_io *io,
     struct format_work *w, uint32_t page, uint32_t pages, const struct format_metadata *m,
     bool *active)
 {
     *active = false;
+    // A changed legacy record invalidates the plan. Never publish behind it.
+    if (m->legacy) return legacy_block(io, w, page, true) == SLOT_OK ? SLOT_OK : SLOT_STOP;
     for (uint32_t i = 0; i < pages; ++i) {
         if (!io->read(io->context, page + i, w->verify)) return SLOT_STOP;
         int mark = spare_marker(w->verify + PAGE);
@@ -133,7 +152,7 @@ static enum metadata_slot check_metadata_slot(const struct udisk_native_format_i
 }
 
 static bool metadata_space_available(const struct udisk_native_format_io *io, struct format_work *w,
-                                     const struct format_metadata *m, uint32_t step,
+                                     struct format_metadata *m, uint32_t step, bool allow_legacy,
                                      struct udisk_native_format_report *r)
 {
     for (uint32_t at = m->begin; at < m->end; at += step) {
@@ -142,7 +161,15 @@ static bool metadata_space_available(const struct udisk_native_format_io *io, st
         enum metadata_slot result = check_metadata_slot(io, w, r->page, step / PAGE, m, &active);
         if (result != SLOT_SKIP) return result == SLOT_OK;
     }
-    return false;
+    // Only fall back if every normal slot was occupied. Require the entire
+    // region to match before the first erase, then recheck at publication.
+    if (!allow_legacy || step != 128*PAGE) return false;
+    for (uint32_t at = m->begin; at < m->end; at += step) {
+        r->page = at / PAGE;
+        if (legacy_block(io, w, r->page, true) != SLOT_OK) return false;
+    }
+    m->legacy = true;
+    return true;
 }
 
 static bool publish_metadata(const struct udisk_native_format_io *io, struct format_work *w,
@@ -274,14 +301,15 @@ static bool format(const struct udisk_native_format_io *io, uint32_t chip_sector
         }
     }
 
-    const struct format_metadata bitmap = {
-        metadata.bad_block_begin, metadata.physical_table_begin, sizeof(w->bitmap), 0xaa, w->bitmap
+    struct format_metadata bitmap = {
+        metadata.bad_block_begin, metadata.physical_table_begin, sizeof(w->bitmap), 0xaa, w->bitmap, false
     };
-    const struct format_metadata map = {
-        metadata.physical_table_begin, metadata.data_begin, sizeof(w->table), 0xab, w->table
+    struct format_metadata map = {
+        metadata.physical_table_begin, metadata.data_begin, sizeof(w->table), 0xab, w->table, false
     };
-    if (!metadata_space_available(io, w, &map, erase_bytes, r) ||
-        (full && !metadata_space_available(io, w, &bitmap, erase_bytes, r))) goto done;
+    const bool legacy_geometry = chip_sectors == 0x400000 && erase_pages == 128;
+    if (!metadata_space_available(io, w, &map, erase_bytes, legacy_geometry, r) ||
+        (full && !metadata_space_available(io, w, &bitmap, erase_bytes, legacy_geometry, r))) goto done;
 
     progress(io, r, UDISK_FORMAT_BITMAP, 0, 0);
     if (!read_bad_bitmap(io, w, &metadata, erase_bytes, full)) goto done;
@@ -298,7 +326,13 @@ static bool format(const struct udisk_native_format_io *io, uint32_t chip_sector
             r->page = page;
             if (!io->read(io->context, page, w->page) ||
                 !io->read(io->context, last, w->verify)) goto done;
-            if (spare_marker(w->page + PAGE) == -2 || spare_marker(w->verify + PAGE) == -2) {
+            bool unknown = spare_marker(w->page + PAGE) == -2 || spare_marker(w->verify + PAGE) == -2;
+            if (unknown && legacy_geometry && (map.legacy || bitmap.legacy)) {
+                enum metadata_slot state = legacy_block(io, w, page, false);
+                if (state == SLOT_STOP) goto done;
+                unknown = state != SLOT_OK;
+            }
+            if (unknown) {
                 w->bitmap[i / 8] |= bit;
                 ++r->known_bad_blocks;
             } else if (full) {
@@ -315,7 +349,7 @@ static bool format(const struct udisk_native_format_io *io, uint32_t chip_sector
             }
         }
         if (w->bitmap[i / 8] & bit) ++r->bad_blocks;
-        if ((i + 1) % (full ? 8 : 64) == 0 || i + 1 == blocks)
+        if ((i + 1) % (full || map.legacy ? 8 : 64) == 0 || i + 1 == blocks)
             progress(io, r, block_stage, i + 1, blocks);
     }
 

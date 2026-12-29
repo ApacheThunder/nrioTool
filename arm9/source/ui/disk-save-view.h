@@ -1,8 +1,14 @@
 #pragma once
 #include "../diagnostics/disk-save.h"
 #include "ui.h"
+#include "layout-help.h"
 
 namespace diskview {
+inline void layout() {
+    OperationPage(true,"XuluMenu and XuluDisk",NRIO_LAYOUT_HELP,
+                  "Run Check Cart before updating",nullptr);
+}
+
 inline void pending(bool canBoot, bool stock) {
     OperationPage(true,"Finish the pending save",
                   "!Save pending on the N-Card\n"
@@ -20,6 +26,13 @@ inline void pending(bool canBoot, bool stock) {
 }
 
 inline void blocked(DiskSave state) {
+    if (state==DiskSave::NoMap) {
+        layout();
+        OperationPage(false,"No usable FAT map",
+                      "Cannot verify cart saves.\nRun Check Cart first.\nNo firmware changes.",
+                      "A or B  Back",nullptr);
+        return;
+    }
     const char *issue=state==DiskSave::MountError ? "Cannot mount the N-Card." :
         state==DiskSave::Interrupted ? "Unfinished save file swap." :
         state==DiskSave::Unknown ? "Unrecognized save record." : "Cannot verify the save record.";

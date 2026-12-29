@@ -8,19 +8,14 @@ working cart filesystem over USB with a Slot-2 writer.
 
 ## First setup on DSi
 
-With the bundled build, put `nrioTool.nds` at the root of the SD card.
-Open the first three Main Menu actions in order.
+Put `nrioTool.nds` at the root of the DSi SD and open **Check Cart**. On the summary, press **A Next** for [Guided Setup](docs/update-and-format.md#guided-setup) when offered. **B** leaves the report.
 
-1. **Check Cart** inspects the cart. Return with B after checking the report.
-2. **Install XuluMenu** backs up the stock menu and installs or updates `xmenu.dat`.
-3. **Install XuluDisk** checks for pending saves, verifies the firmware and
-   makes a backup before asking for write confirmation. Keep power connected
-   until verification finishes.
+1. Copy files to SD, take a save snapshot and export a recovery bundle. Check the copies on a PC before choosing **Continue after backup**.
+2. Follow the recommendation for the detected layout. A compatible filesystem goes straight to XuluMenu. On a supported older layout the guide offers a firmware review first. If your cart is unfamiliar, choose [Manual setup / recovery](docs/update-and-format.md#manual-setup-and-recovery) to review boot repair, firmware, formatting and menu installation options.
+3. **Formatting erases the cart’s files and saves.** Review Quick Format only for a confirmed legacy or empty filesystem after verifying backups. Keep power connected until verification finishes.
+4. Choose **Install XuluMenu**, then **Restore with File Browser** if needed. Copy games and saves from SD. Power off and test a normal boot.
 
-Stop if a step reports a failure. For a pending save, follow the prompt to
-boot the cart menu, let saving finish, then reopen nrioTool and select
-**Install XuluDisk** again. The separate read-only review remains available
-in **Utility Menu → XuluDisk Manager**.
+If nrioTool reports pending progress, finish saving in the working cart menu and run **Check Cart** again. The separate **Utility Menu → XuluDisk Manager** remains available for optional firmware updates.
 
 For the experimental [dual-map game launcher](XuluMenu/docs/dual-map.md), update XuluMenu only. No XuluDisk installation is needed.
 
@@ -43,14 +38,21 @@ operation supports its hardware or current boot layout.
 
 To reproduce the reviewed firmware, run `make release-firmware` and
 `python3 tests/release-firmware.py` in a full XuluMenu Git checkout.
-Use `data/release/XuluDisk.nds`. The root XuluDisk.nds from `make split`
-is a development image.
+Use `data/release/XuluDisk.nds` for that release.
 
-To include the verified XuluDisk 0.6.3 firmware in a clean build, set
-`NRIO_XULUDISK_FILE` to the absolute path of the matching `XuluDisk.nds`
-before running make. The packager verifies the SHA-256 and stops on a
-different image. Clean the build when changing this setting. No cart
-backup belongs in the source `nrioFiles` folder.
+For your own build, run `make XuluDisk.nds` in the latest XuluMenu checkout.
+The Makefile adds a versioned XULUDISK marker and a checksum after DLDI patching.
+Rebuild older development images to include the marker. Only use firmware
+you built or trust. A checksum detects damage but cannot identify the author.
+
+- For a standalone build, run `make clean` in nrioTool, then
+  `make NRIO_XULUDISK_FILE=/absolute/path/to/XuluDisk.nds`.
+- To test different builds from SD, build nrioTool without an embedded image
+  using `make clean` and `make NRIO_XULUDISK_FILE=`. Place your build at
+  `nrioFiles/XuluDisk.nds` on SD. An embedded image takes priority.
+
+Keep cart backups out of the source `nrioFiles` folder.
+Run `python3 tests/xuludisk-marker.py /path/to/XuluDisk.nds` to check a local build.
 
 See [the read-only review and recovery steps](docs/update-and-format.md#xuludisk-manager).
 Installing nrioTool on SD does not install firmware on the cart.
@@ -213,8 +215,7 @@ Black and White retain additional trainer checks. No firmware change is required
 
 For a first installation, follow the [setup and cold-boot checklist](docs/update-and-format.md#first-xulumenu-setup).
 
-Use the N-Card's root `xmenu.dat` for XuluMenu. Leave working uDisk firmware
-in place. Check for a [legacy boot override](docs/update-and-format.md#boot-a-launcher-automatically)
+Use the N-Card's root `xmenu.dat` for XuluMenu. Keep working uDisk 1.45 firmware in place. For older layouts, [back up before upgrading and formatting](docs/update-and-format.md#older-carts). Check for a [legacy boot override](docs/update-and-format.md#boot-a-launcher-automatically)
 if Pokémon Diamond loads older progress.
 
 Run `sd:/nrioTool.nds` in DSi mode with the N-Card inserted. Choose
@@ -418,7 +419,7 @@ Use **A** to capture the pending save. If the journal is missing, use **X**
 to choose a comparison `.SAV` or **A** to capture raw memory alone. A valid
 pending record takes precedence over the comparison file.
 
-When no FAT map is found, **A** captures SRAM alone. You can also [back up SRAM directly](docs/recover-a-bricked-cart.md#preserve-save-memory-before-repair) from **Utility Menu → Recovery** without scanning for FAT.
+When the modern FAT map is missing, **A** captures SRAM and tries to copy the legacy `SAV` folder to the same snapshot directory. You can also [back up SRAM directly](docs/recover-a-bricked-cart.md#preserve-save-memory-before-repair) from **Utility Menu → Recovery** without scanning for FAT.
 
 Each run creates a new `sd:/SNAP000`, `SNAP001`, etc. Keep the entire folder.
 `REPORT.TXT` describes the capture. `SAVE00.BIN` and `SAVE01.BIN` are copies

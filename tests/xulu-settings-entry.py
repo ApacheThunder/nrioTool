@@ -38,6 +38,12 @@ def hook(u, pc, size, data):
         return
     events.append(name)
     result = stubs[name]
+    if name=="nrio_snapshot_sram":
+        u.mem_write(u.reg_read(UC_ARM_REG_R0),b"sd:/SNAP007\0")
+    if name=="nrio_folder_copy":
+        assert string(u.reg_read(UC_ARM_REG_R0))==b"legacy:/SAV"
+        assert string(u.reg_read(UC_ARM_REG_R1))==b"sd:/SNAP007/SAV"
+        u.mem_write(u.reg_read(UC_ARM_REG_R2),struct.pack("<QIII",524288,2,2,0))
     if name=="nrio_asset_expand" and "status_bundle" in globals():
         u.mem_write(u.reg_read(UC_ARM_REG_R1), struct.pack("<4I",0,0,*status_bundle))
     elif name=="nrio_file_identify" and "status_cart" in globals():
@@ -105,8 +111,12 @@ def hook(u, pc, size, data):
             report=bytes(u.mem_read(sym["_ZZ13RunCartChecksvE6report"], size))
         assert zlib.crc32(report)==u.reg_read(UC_ARM_REG_R2)
     elif name == "fopen":
-        assert string(u.reg_read(UC_ARM_REG_R1)) == b"rb"
-    elif name == "printf" and "nrio_asset_expand" not in stubs:
+        if "nrio_folder_copy" in events:
+            assert string(u.reg_read(UC_ARM_REG_R0))==b"sd:/SNAP007/LEGACY.TXT"
+            assert string(u.reg_read(UC_ARM_REG_R1))==b"w"
+        else:
+            assert string(u.reg_read(UC_ARM_REG_R1)) == b"rb"
+    elif name == "printf" and "nrio_snapshot" not in stubs and "nrio_asset_expand" not in stubs:
         if string(u.reg_read(UC_ARM_REG_R2)) == b"Auto XMenu":
             rows.append(string(u.reg_read(UC_ARM_REG_R3)))
     elif name == "keysHeld" and "held" in globals():
@@ -146,7 +156,10 @@ for presses, mounted, captures in [([2048, 2], 1, 0), ([2], 1, 0), ([1, 2], 0, 0
     assert events.count("nrio_snapshot") == events.count("nrioTool_unmount_setup_cart") == captures
 print("PASS linked snapshot menu cancel, mount failure, read-only capture entry and unmount")
 
-stubs.update(nrio_snapshot_sram=1, nrioTool_check_cart_filesystem=2)
+cpu.mem_write(STOP+128,b"Snapshot\0")
+stubs.update(nrio_snapshot_sram=1,nrioTool_check_cart_filesystem=2,
+             nrio_legacy_mount=STOP+128,nrio_legacy_unmount=0,nrio_legacy_used_one_fat=1,
+             nrio_folder_copy=0)
 for entry, presses, captures in [
     ("nrio_raw_sram_menu", [2], 0),
     ("nrio_raw_sram_menu", [1,2], 1),
@@ -159,6 +172,7 @@ for entry, presses, captures in [
     cpu.emu_start(sym[entry] | 1, STOP, count=50000)
     assert cpu.reg_read(UC_ARM_REG_PC) == STOP and not keys
     assert events.count("nrio_snapshot_sram") == captures
+    assert events.count("nrio_folder_copy")==events.count("nrio_legacy_unmount")==int(entry=="nrio_snapshot_menu")
     assert events.count("nrioTool_check_cart_filesystem") == int(entry == "nrio_snapshot_menu")
     assert not set(events).intersection(("nrioTool_mount_setup_cart", "nrioTool_mount_report_cart", "nrio_snapshot"))
 stubs["nrioTool_check_cart_filesystem"] = 0
@@ -341,7 +355,7 @@ for review_path in (b"cart:/DSYSTEM/12345678.B74",b"sd:/_xulub7/12345678.B74"):
 print("PASS B7 preview, held buttons, cancellation, cart save guard and SD-only rename routing")
 
 # Keep real rendering calls at the UI boundary. Never reach a live filesystem.
-install="_ZN8filemenu7installE12nrio_file_id"
+install="_ZN8filemenu7installE12nrio_file_idPb"
 stubs[install]=STOP+1024
 cpu.mem_write(STOP+1024,b"XuluMenu already installed.\0")
 for installer_case,asset,mount,message in [
@@ -362,3 +376,16 @@ for installer_case,asset,mount,message in [
     assert pages[-1][1]==message and pages[-1][2]==b"A / B   Back",pages
     assert b"cart:/xmenu.dat" in pages[0][1]
 print("PASS installer progress, repeat and failure screens and cleanup")
+
+# Distinguish an absent modern map from an ordinary mount error.
+stubs.update(nrioTool_check_cart_filesystem=2, nrio_asset_expand=1)
+events.clear()
+pages.clear()
+keys[:]=[2]
+cpu.reg_write(UC_ARM_REG_SP,STOP-512)
+cpu.reg_write(UC_ARM_REG_LR,STOP|1)
+cpu.emu_start(sym["_Z15InstallXuluMenuv"]|1,STOP,count=50000)
+assert cpu.reg_read(UC_ARM_REG_PC)==STOP and not keys
+assert install not in events and "nrioTool_mount_setup_cart" not in events
+assert all(text in pages[-1][1] for text in (b"Check Cart",b"uDisk 1.45",b"XuluDisk",b"erases files and saves"))
+print("PASS no-map XuluMenu guidance without mounting for writes")

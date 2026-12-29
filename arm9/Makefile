@@ -151,6 +151,7 @@ bank-menu.o bank-files.o bank-setup.o: CFLAGS += -DNRIO_BANK_REPLACE -DNRIO_BANK
 endif
 
 # Reuse the menu's journal, bank ECC and overlay checks on the guarded cart mount.
+finish-save.o: CFLAGS += -ffunction-sections
 snapshot-%.o: $(XULU_NATIVE)/%.c ../Makefile
 	@$(CC) $(CFLAGS) -DXULU_BRIDGE -DXULU_BANK_ROOT='"cart:/dsystem/"' -ffunction-sections -MMD -MP -MF "$(@:.o=.d)" -c "$<" -o "$@"
 

@@ -20,7 +20,7 @@ if [ -n "${NRIO_SHORT_MENU:-}" ]; then capture_short=$(realpath "$NRIO_SHORT_MEN
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
-"${HOST_CC:-cc}" $mode -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+"${HOST_CC:-cc}" $mode -DNRIO_TEST_DISK_PANEL -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
     -Iarm9/source -Itests/mocks/archive tests/direct-boot-conversion.c \
     arm9/source/recovery/archive-safe-mode.c arm9/source/recovery/region-recovery.c \
     arm9/source/recovery/session-undo.c arm9/source/diagnostics/boot-identity.c \
@@ -69,6 +69,7 @@ for pos, length, size, crc in struct.iter_unpack("<4I", bundle[12:108]):
 assert zlib.crc32(output) == 0x3dbef02e
 Path("stock.bin").write_bytes(output)
 PYTHON
+    ./check --manual "$safe" "$disk"
     mkdir synthetic-short
     (cd synthetic-short && ../check --synthetic-short-menu "$safe" "$disk" ../stock.bin)
     if [ -n "${capture_short:-}" ]; then

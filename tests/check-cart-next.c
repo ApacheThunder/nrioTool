@@ -18,4 +18,19 @@ int main(void)
     assert(nrio_check_cart_next(f) == NRIO_FOLLOWUP_MENU_FILES);
     f.autorun = true;
     assert(nrio_check_cart_next(f) == NRIO_FOLLOWUP_NONE);
+    f.guide_available=true;
+    assert(nrio_check_cart_next(f)==NRIO_FOLLOWUP_MANUAL);
+    f.autorun=false;
+    assert(nrio_check_cart_next(f)==NRIO_FOLLOWUP_READY);
+    f.known_header=false;
+    assert(nrio_check_cart_next(f)==NRIO_FOLLOWUP_MANUAL);
+    f.known_header=true;
+    f.fat_mounted=false;
+    assert(nrio_check_cart_next(f)==NRIO_FOLLOWUP_MANUAL);
+    f.no_map_cleanly=true;
+    assert(nrio_check_cart_next(f)==NRIO_FOLLOWUP_GUIDE);
+    f.read_error=true;
+    assert(nrio_check_cart_next(f)==NRIO_FOLLOWUP_MANUAL);
+    f.independent_storage=false;
+    assert(nrio_check_cart_next(f)==NRIO_FOLLOWUP_NONE);
 }

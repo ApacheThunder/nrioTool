@@ -12,6 +12,8 @@ ROM, block-0 image, or raw NAND data is included.
 
 ## Start with Check Cart
 
+For **No usable game map slot**, follow [Game launch setup](update-and-format.md#game-launch-setup). A second format will not clear those slots.
+
 1. Launch nrioTool from the DSi SD card in DSi mode, or use writable Slot-2 storage on a DS or DS Lite if you need backups or recovery writes. A Slot-2 N-Card USB writer is not the same thing as writable Slot-2 launch storage.
 2. If normal startup hangs or stops at cart initialization, relaunch from that separate storage while holding **L**. This opens recovery before normal Slot-1 initialization. The target still has to answer the NAND probe.
 3. Open **Utility Menu → Check Cart**. Use **Left/Right** to change pages, **Up/Down** to scroll, **L** for help, and **R** to retry. With independent storage, the app appends each report to `nrioFiles/CHECK-CART.TXT`. Use the latest report for the cart you just tested.
@@ -37,11 +39,7 @@ worked, returned no ID, or returned an ID but could not read reliably.
 This does not bypass any restore checks, and the retry still needs a
 test on physically bricked hardware.
 
-On the Check Cart summary, **A Next** opens a suggested review screen
-when there is a clear next step. It can suggest boot padding repair,
-direct-boot conversion, Quick Format, or XMenu file setup. The report
-itself never writes to the cart. If reads failed or a FAT map was
-rejected, save the report instead of using a format to test it.
+On the summary, press **A Next** for [Guided Setup](update-and-format.md#guided-setup) when offered. On DSi with SD access, the guide starts with backup options. Choose [Manual setup / recovery](update-and-format.md#manual-setup-and-recovery) for unfamiliar N-Cards. Boot padding and direct-boot conversions have separate review screens. The report never writes to the cart. Read errors or rejected map markers are reasons to save the report and investigate, never a reason to format.
 
 ## Compare the final C1 command
 
@@ -306,3 +304,12 @@ Parking changes one extension to `.B7K` in the same folder and checks
 its contents. No space is reclaimed. A later launch can recreate the
 cache. To undo, use the file browser to rename the backup to `.B74`
 only if the original name is free. Never overwrite a newer cache.
+
+## Back up older N-Cards
+
+Open **File Browser** on DSi. When the modern filesystem map is missing, nrioTool tries the older NRIO map and then known cached maps. The legacy tab is read-only. **Legacy** uses the live B7 mapping. **Snapshot** and **Older copy** use verified cached tables from the tested DS-Linker 1.23O layout. These tables can show older file versions. The original cart may have different contents from a later recovery overlay.
+
+- **Files and folders** — Select an item, choose **X → Copy** or **Copy folder**, switch to **SD Card** with **L/R**, then choose **X → Paste here**. Use **Select** to mark several files. Unsupported long names fall back to short aliases.
+- **Saves** — Choose **Utility Menu → Saves → Save snapshot (read only) → A**. If no modern map is present, nrioTool reads SRAM twice and tries to copy the old cart’s `SAV` directory to the same new `sd:/SNAPnnn` folder. Check `LEGACY.TXT` and `REPORT.TXT`. Use File Browser for saves stored elsewhere. **Recovery → Back up SRAM** remains independent of the filesystem.
+
+A single-FAT warning means only one allocation table supplied a complete file chain and the other marked that chain free. Treat the result as a recovery candidate. Conflicting allocations, loops, short chains, unmapped chunks or unstable reads stop a copy. Keep the originals until you have checked your backups.

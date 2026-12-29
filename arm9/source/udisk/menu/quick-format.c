@@ -242,11 +242,19 @@ static bool run_format(const char *root, bool full, bool aligned32)
             (unsigned long)result.tested_blocks,
             (unsigned long)(result.bad_blocks - result.known_bad_blocks));
         if (aligned32) printf("FAT%u, data LBA %lX\n", fat_bits, (unsigned long)data_lba);
-        puts("Set up stock XMenu next.");
+        puts("Install the menu files next.");
     } else if (!written) {
         consoleClear();
         printf("Format stopped.\n%s\nPage %08lX\n", stages[result.stage], (unsigned long)result.page);
-        if (result.stage == UDISK_FORMAT_CHECK) puts("No NAND changes made.");
+        if (result.stage == UDISK_FORMAT_CHECK) {
+            if (result.page) {
+                const uint32_t base = plan.pages == 128 ? 0x1000000 : 0x800000;
+                puts(result.page * PAGE_SIZE >= base - 0x100000 ?
+                     "No verified FAT map space." : "Bad-block area not verified.");
+                puts("Run Check Cart. Keep backups.");
+            }
+            puts("No NAND changes made.");
+        }
     }
     if (log) {
         fprintf(log, "Stage %u, page %08lX, map %08lX, %lu skipped blocks\n", (unsigned)result.stage,
@@ -272,3 +280,8 @@ done:
 bool nrioTool_quick_format(const char *root) { return run_format(root, false, false); }
 bool nrioTool_full_format(const char *root) { return run_format(root, true, false); }
 bool nrioTool_test_32k_format(const char *root) { return run_format(root, false, true); }
+
+#include <errno.h>
+#include <stdlib.h>
+#include "cart/slot1-watch.h"
+#include "game-maps.inc"

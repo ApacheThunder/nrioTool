@@ -646,3 +646,15 @@ void nrioTool_udisk_setup(enum nrio_udisk_setup_action action, const char *root)
     close_log();
     nrio_udisk_wait_back();
 }
+
+bool nrio_current_menu(void)
+{
+    if (!nrioTool_mount_report_cart()) return false;
+    struct nrio_xulu_manifest manifest;
+    struct stat st;
+    bool ok = !stat("cart:/DSYSTEM",&st) && S_ISDIR(st.st_mode) &&
+        nrio_asset_expand(NRIO_ASSET_XULU_MANIFEST,&manifest,sizeof manifest) &&
+        nrio_file_matches("cart:/xmenu.dat",(struct nrio_file_id){manifest.menu_bytes,manifest.menu_crc});
+    nrioTool_unmount_setup_cart();
+    return ok;
+}

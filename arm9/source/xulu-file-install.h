@@ -174,7 +174,8 @@ inline const char *menuStatus(nrio_file_id menu, nrio_file_id &installed) {
     return stock(live) ? "Stock XMenu" : "Unknown menu";
 }
 
-inline const char *install(nrio_file_id menu) {
+inline const char *install(nrio_file_id menu, bool *verified=nullptr) {
+    if (verified) *verified=false;
     static XuluConfig config{};
     if (!nrio_file_matches(source,menu) || !xulu(source,menu.bytes)) return "Cannot verify bundled menu.\nCopy nrioTool.nds to the SD\nroot again and relaunch.";
     const int exists=present(live);
@@ -187,6 +188,7 @@ inline const char *install(nrio_file_id menu) {
         const int retained=present(previous);
         if (retained<0) return "Cannot check XULU.OLD.";
         if (retained) return "Menu installed. XULU.OLD kept.\nCheck both stock backups.";
+        if (verified) *verified=true;
         return "XuluMenu already installed.";
     }
     // The cart rollback is retained across publication until a fresh
@@ -287,6 +289,7 @@ inline const char *install(nrio_file_id menu) {
         showStep(notice);
         return updating ? "Menu updated. Override kept." : "Menu installed. Override kept.";
     }
+    if (verified) *verified=true;
     return updating ? "XuluMenu updated and verified." : "XuluMenu installed and verified.";
 }
 }

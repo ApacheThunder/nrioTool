@@ -1,5 +1,7 @@
 #include "ui/report-view.h"
+#include "ui/check-cart-view.h"
 #include <cassert>
+#include <string>
 #include <initializer_list>
 
 static uint8_t pixels[256*192], art[256*192];
@@ -22,7 +24,35 @@ static void check(std::initializer_list<const char*> rows, unsigned expected) {
     if (output) fwrite(pixels,sizeof pixels,1,stdout);
 }
 
+unsigned WorkspaceTextWidth(const char *text) { return ui::measure(text); }
+
+static void scroll_test() {
+    const char *wide="WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
+    std::string restored;
+    for (unsigned offset=0;;++offset) {
+        cart_window window{};
+        cart_wrap(&window,offset,wide);
+        cart_wrap(&window,offset,"    ");
+        for (int i=0;i<12;++i) cart_wrap(&window,offset,"Surviving boot data 061E4B2A");
+        cart_wrap(&window,offset,"Last visible line");
+        for (const auto &row:window.text) {
+            assert(strlen(row)<=CART_COLS && ui::measure(row)<=230);
+        }
+        if (*window.text[0]=='W') restored+=window.text[0];
+        if (offset+CART_ROWS==window.count) {
+            assert(!strcmp(window.text[CART_ROWS-1],"Last visible line"));
+            break;
+        }
+        assert(offset+CART_ROWS<window.count);
+    }
+    assert(restored==wide);
+    for (const char *label:{"A Next B Back L Help R Try","Up/Dn 99-104/110  <> Page",
+                             "X Backup  Y Scan  SEL 4GiB","L Help  R Retry  A/B Back"})
+        assert(strlen(label)<=26 && ui::measure(label)<=230);
+    assert(ui::measure("7/7  NAND and early boot")<=236);
+}
 int main(int argc,char **argv) {
+    scroll_test();
     output=argc==2 && !strcmp(argv[1],"--render");
     if (output) {
         assert(fread(colors,sizeof colors,1,stdin)==1);
