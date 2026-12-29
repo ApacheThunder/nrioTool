@@ -36,7 +36,9 @@ Build on Linux with `tools/build-fat-rebuild.sh` and run `python3 tests/fat-rebu
 
 ## Keeping FAT16 copies aligned
 
-On a mounted N-Card with two FAT16 tables, nrioTool mirrors the allocation entries changed by file operations, including save writeback. It leaves unrelated differences alone and stops on a competing nonzero value in an entry it needs to change. Raw backup, repair and undo still address each table separately. Power loss between writes can leave copies out of sync. Recheck after an interruption.
+On a mounted N-Card with two FAT12 or FAT16 tables, nrioTool mirrors the allocation entries changed by file operations, including save writeback. It leaves unrelated differences alone and stops on a competing nonzero value in an entry it needs to change. On FAT12 it checks whole paired sectors to preserve packed entries. Raw backup, repair and undo still address each table separately.
+
+When installing XuluMenu, nrioTool combines repeated changes to one allocation sector while copying the temporary menu file. It skips unchanged neighboring sectors and flushes the pending links before writing the root entry or completing the staged copy. The normal file verification and backup checks still run before replacement. Power loss between writes can leave copies out of sync. Recheck after an interruption.
 
 ## Repair and undo
 
@@ -53,3 +55,14 @@ A failed write triggers a rollback attempt where the sector contents are still r
 ## Test status
 
 Software tests include simulated write failures, interruptions, mismatched backups, pending saves and cart changes. On disposable FAT12, FAT16 and FAT32 images, the repaired images matched the original bytes and passed fsck.fat. A read-only replay of a DS-Linker 1.23O capture found 351 files, 30 directories including the root, and 15 FAT differences. A disposable N-Card in melonDS also passed the on-device repair flow, cold restart and undo. The repair changed only the two bytes of the missing FAT16 link. The restored logical volume matched the original byte-for-byte. Physical repair and undo still need hardware verification.
+
+### Installation regression check
+
+Use a disposable image with an older `xmenu.dat` and a verified stock backup. Keep the NAND base, starting journal, geometry, menu and key sequence identical for both runs. Start nrioTool in DSi mode, select **Install XuluMenu**, wait for verification, close the emulator and compare the N-Card program and erase counters. Export each journal, compare `xmenu.dat` and `DSYSTEM/XMENU.BAK` against their sources and run `fsck.fat -n`. A repeat install on the updated journal should make zero cartridge writes.
+
+The development emulator measured these counts with 128 pages per erase block and 64 KiB clusters. The old FAT12 run left unequal FAT copies. The new runs passed filesystem and file checks. Counts depend on fragmentation, previous contents and layout.
+
+| Virtual cartridge | Page programs before / after | Block erases before / after |
+| --- | ---: | ---: |
+| 128 MiB FAT12 | 4,258 / 1,591 | 75 / 23 |
+| 2 GiB FAT16 | 17,411 / 1,879 | 281 / 27 |

@@ -1,17 +1,17 @@
-// Keep paired FAT16 entries in sync for libfat file operations. Raw sector
+// Keep paired FAT12/16 entries in sync for libfat file operations. Raw sector
 // tools (including repair and undo) must address each copy independently.
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
 
-struct nrio_fat_pair { uint32_t start, length; };
+struct nrio_fat_pair { uint32_t start, length, data; bool packed; };
 static inline unsigned pair16(const uint8_t *p) { return p[0]|((unsigned)p[1]<<8); }
 static inline uint32_t pair32(const uint8_t *p) { return pair16(p)|((uint32_t)pair16(p+2)<<16); }
 
 static inline void nrio_pair_detect(struct nrio_fat_pair *pair,const uint8_t *b,uint32_t capacity)
 {
-    pair->start=pair->length=0;
+    *pair=(struct nrio_fat_pair){0};
     unsigned spc=b[13],root=pair16(b+17),fat=pair16(b+22),first=pair16(b+14);
     uint32_t total=pair16(b+19)?pair16(b+19):pair32(b+32);
     uint32_t data=first+fat*2+(root+15)/16;
@@ -19,7 +19,11 @@ static inline void nrio_pair_detect(struct nrio_fat_pair *pair,const uint8_t *b,
         pair16(b+11)!=512 || pair16(b+510)!=0xaa55 || total>capacity || total<=data ||
         (pair16(b+19)&&pair32(b+32))) return;
     uint32_t clusters=(total-data)/spc;
-    if (clusters<4085 || clusters>=65525 || clusters+2>fat*256u) return;
+    if (!clusters || clusters>=65525) return;
+    bool packed=clusters<4085;
+    if ((clusters+2)*(packed?12u:16u)>fat*4096u) return;
+    pair->packed=packed;
+    pair->data=data;
     pair->start=first;
     pair->length=fat;
 }
@@ -39,7 +43,15 @@ static inline bool nrio_pair_write(const struct nrio_fat_pair *pair,uint32_t sec
         bool changed=false;
         if (sector>=pair->start && sector<pair->start+pair->length) {
             if (!readfn(sector,1,primary) || !readfn(sector+pair->length,1,secondary)) return false;
-            for (unsigned i=0;i<512;i+=2) {
+            if (pair->packed) {
+                // FAT12 entries may straddle sectors. Only duplicate changes
+                // when both old sectors match or the mirror is already current.
+                if (memcmp(secondary,data,512)) {
+                    if (memcmp(secondary,primary,512)) return false;
+                    memcpy(secondary,data,512);
+                    changed=true;
+                }
+            } else for (unsigned i=0;i<512;i+=2) {
                 unsigned old=pair16((const uint8_t*)primary+i),next=pair16(data+i);
                 uint8_t *dest=(uint8_t*)secondary+i;
                 unsigned other=pair16(dest);
@@ -51,7 +63,8 @@ static inline bool nrio_pair_write(const struct nrio_fat_pair *pair,uint32_t sec
             }
         }
         if (!writefn(sector,1,data)) return false;
-        if (changed && !writefn(sector+pair->length,1,secondary)) return false;
+        if (changed && (!writefn(sector+pair->length,1,secondary) ||
+            !readfn(sector+pair->length,1,primary) || memcmp(secondary,primary,512))) return false;
     }
     return true;
 }

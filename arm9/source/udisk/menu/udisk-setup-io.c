@@ -1,5 +1,9 @@
 #include "udisk-setup-io.h"
 
+#ifdef ARM9
+#include "cart/cart-dldi.h"
+#include <string.h>
+#endif
 #include <errno.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -58,8 +62,14 @@ enum nrio_file_result nrio_write_new_file(const char *destination, const char *t
     if (unused_path(temporary) != NRIO_FILE_OK) return NRIO_FILE_ERROR;
     FILE *out = fopen(temporary, "wb");
     if (!out) return NRIO_FILE_ERROR;
+#ifdef ARM9
+    const bool menu = !strcmp(temporary,"cart:/XULU.TMP") && nrio_menu_begin();
+#endif
     bool ok = write(context, out);
     if (fclose(out)) ok = false;
+#ifdef ARM9
+    if (menu && !nrio_menu_end()) return NRIO_FILE_ERROR;
+#endif
     if (ok) ok = nrio_file_matches(temporary, expected);
     if (ok) ok = unused_path(destination) == NRIO_FILE_OK && rename(temporary, destination) == 0;
     if (!ok) {
