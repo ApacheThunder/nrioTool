@@ -34,6 +34,10 @@ The solver reserves directory chains and file heads, then uses exact file length
 
 Build on Linux with `tools/build-fat-rebuild.sh` and run `python3 tests/fat-rebuild.py`. For Windows x64 cross-compilation, set `CC=x86_64-w64-mingw32-gcc-posix` and `CXX=x86_64-w64-mingw32-g++-posix` and pass `-static -s` to the build script.
 
+## Keeping FAT16 copies aligned
+
+On a mounted N-Card with two FAT16 tables, nrioTool mirrors the allocation entries changed by file operations, including save writeback. It leaves unrelated differences alone and stops on a competing nonzero value in an entry it needs to change. Raw backup, repair and undo still address each table separately. Power loss between writes can leave copies out of sync. Recheck after an interruption.
+
 ## Repair and undo
 
 Back up important files and saves independently. Only use a repair on a cart whose files you can afford to recover from backup. A repair changes allocation metadata, which can affect access to many files.

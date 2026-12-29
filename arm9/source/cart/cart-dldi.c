@@ -4,6 +4,8 @@
 #include "../../nrio-driver/dldi/iointerface.h"
 #include "../../nrio-driver/ftl/mapping.h"
 #include "cart-dldi.h"
+#include "fat-mirror.h"
+#include "../../nrio-driver/ftl/state.h"
 #include "cart-probe.h"
 #include "slot1-watch.h"
 #include "udisk/menu/udisk-setup.h"
@@ -11,6 +13,7 @@
 static bool opened;
 static bool writable;
 static bool mounted;
+static struct nrio_fat_pair mirrors;
 
 /* libfat and direct sector users share one ARM9 driver instance. Only
    nrioTool's explicit cart: mount uses it, not a launcher's DLDI slot. */
@@ -33,12 +36,22 @@ static bool guarded_inserted(void)
 
 static bool guarded_read(sec_t sector, sec_t count, void *data)
 {
-    return can_access() && DLDI_ReadSectors(sector, count, data);
+    if (!can_access() || !DLDI_ReadSectors(sector,count,data)) return false;
+    if (sector==0 && count && writable && !mounted)
+        nrio_pair_detect(&mirrors,data,nrio_sector_capacity);
+    return true;
+}
+
+static bool direct_write(sec_t sector, sec_t count, const void *data)
+{
+    return can_access() && writable && DLDI_WriteSectors(sector, count, data);
 }
 
 static bool guarded_write(sec_t sector, sec_t count, const void *data)
 {
-    return can_access() && writable && DLDI_WriteSectors(sector, count, data);
+    if (!mounted) return direct_write(sector,count,data);
+    return can_access() && writable &&
+        nrio_pair_write(&mirrors,sector,count,data,guarded_read,direct_write);
 }
 
 static bool guarded_clear(void)
@@ -67,6 +80,7 @@ static bool open_driver(bool allow_writes)
         .clearStatus = guarded_clear,
         .shutdown = guarded_shutdown,
     };
+    mirrors=(struct nrio_fat_pair){0};
     writable = allow_writes;
     opened = true;
     return true;
