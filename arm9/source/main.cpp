@@ -31,6 +31,7 @@
 #include "cart/launch_engine.h"
 #include "dump-cart/srl-dump.h"
 #include "dump-cart/nand-dump.h"
+#include "dump-cart/full-dump.h"
 #include "cart/slot2-usb.h"
 #include "cart/slot1-watch.h"
 #include "../nrio-driver/ftl/read-stats.h"
@@ -445,6 +446,103 @@ static bool NandDumpContinue(u32 done, void *context) {
 	return true;
 }
 
+static bool FullProgress(bool checking, uint32_t done, uint32_t total) {
+    scanKeys();
+    if (!nrio_slot1_allowed() || nrio_slot1_changed() || (keysDown()&KEY_B)) return false;
+    if (done%4096==0) {
+        char progress[112];
+        snprintf(progress,sizeof progress,"Progress\t%lu%%\n%lu / %lu MiB\n%s",
+                 (unsigned long)((u64)done*100/total),(unsigned long)(done/2048),
+                 (unsigned long)((total+2047)/2048),
+                 checking ? "Checking the saved prefix." : "B saves your progress.");
+        OperationPage(false,checking?"Checking SD dump":"Reading NAND",progress,"B  Pause",nullptr);
+    }
+    return true;
+}
+
+static unsigned FullChoice() {
+    const unsigned buttons=KEY_A|KEY_B|KEY_X;
+    bool released=false;
+    for (;;) {
+        swiWaitForVBlank();
+        if (!nrio_slot1_allowed() || nrio_slot1_changed()) return KEY_B;
+        scanKeys();
+        if (!released) { released=!(keysHeld()&buttons); continue; }
+        unsigned choice=keysDown()&buttons;
+        if (choice) return choice;
+    }
+}
+
+static void FullDumpUI(const nrio_raw_info &info,void *buffer) {
+    const full_io io{
+        [](uint32_t sector,uint32_t count,void *dst) {
+            return nrio_slot1_allowed() && !nrio_slot1_changed() &&
+                   nrio_recovery_read(sector,count,dst) && nrio_slot1_allowed();
+        }, FullProgress
+    };
+    full_dump job{};
+    char body[206];
+    bool fresh=false;
+    for (;;) {
+        auto plan=full_plan(&job,"sd:/nrioFiles",info.nand_id,info.sectors,fresh,&io,buffer);
+        if (plan!=FULL_OK) {
+            NandDumpError(plan==FULL_READ ? "Cannot read cart samples.\nCheck Slot-1 and retry." :
+                          "Cannot reserve a dump name.\nCheck sd:/nrioFiles.");
+            return;
+        }
+        if (job.slot!=2) {
+            snprintf(body,sizeof body,"%s.part\nSaved\t%lu / %lu MiB\nUse the same unchanged cart.\nX  Start a separate dump",
+                     job.name,(unsigned long)(job.saved/2048),(unsigned long)(job.sectors/2048));
+            OperationPage(false,"Resume NAND dump?",body,"A  Resume","B  Back");
+            unsigned key=FullChoice();
+            if (key==KEY_X) { fresh=true; continue; }
+            if (key!=KEY_A) return;
+        } else {
+            snprintf(body,sizeof body,"#Save in sd:/nrioFiles\n%s.bin\nSize\t%lu MiB\nMain data only. B pauses.\nEarlier files stay in place.",
+                     job.name,(unsigned long)(job.sectors/2048));
+            OperationPage(false,"Full NAND dump",body,"A  Save","B  Cancel");
+            if (!CartMenuAccept() || nrio_slot1_changed()) return;
+        }
+        break;
+    }
+    struct statvfs space;
+    if (statvfs("sd:/",&space) || (!space.f_frsize && !space.f_bsize)) {
+        NandDumpError("Cannot check SD free space.\nCheck the SD and retry.");
+        return;
+    }
+    const u64 unit=space.f_frsize ? space.f_frsize : space.f_bsize;
+    const u64 need=(u64)job.sectors*512-job.existing+(job.slot==2 ? ((1024+unit-1)/unit)*unit : 0);
+    if (unit*space.f_bavail<need) {
+        snprintf(body,sizeof body,"Need %lu MiB free on SD.\nAvailable\t%lu MiB\nExisting dumps are unchanged.",
+                 (unsigned long)((need+1048575)/1048576),(unsigned long)(unit*space.f_bavail/1048576));
+        NandDumpError(body);
+        return;
+    }
+    OperationPage(false,"Full NAND dump","Checking the cartridge...","Please wait",nullptr);
+    auto result=full_run(&job,&io,buffer);
+    if (result==FULL_OK) {
+        snprintf(body,sizeof body,"#Saved in sd:/nrioFiles\n%s.bin\nSize\t%lu KiB",job.name,(unsigned long)(job.sectors/2));
+        MessagePage("NAND dump complete",body);
+        return;
+    }
+    const char *reason="Check SD and retry.";
+    switch (result) {
+        case FULL_PAUSED: reason="Progress saved."; break;
+        case FULL_CHANGED: reason="Cart data changed."; break;
+        case FULL_READ: reason="Cart read failed."; break;
+        case FULL_WRITE: reason="SD write or size error."; break;
+        case FULL_METADATA: reason="Checkpoint error."; break;
+        case FULL_CORRUPT: reason="SD data mismatch. Use X\nfor a separate dump."; break;
+        case FULL_RENAME: reason="Cannot rename the dump."; break;
+        default: break;
+    }
+    if (!nrio_slot1_allowed() || nrio_slot1_changed()) reason="Cart removed or changed.";
+    snprintf(body,sizeof body,"%s\n%s.part\n%lu / %lu sectors saved\n%s",reason,job.name,
+             (unsigned long)job.saved,(unsigned long)job.sectors,
+             job.slot==2 ? "Check the SD card." : "Keep .part and .rsm together.\nReopen Full NAND dump.");
+    MessagePage(result==FULL_PAUSED?"NAND dump paused":"NAND dump stopped",body);
+}
+
 static __attribute__((noinline)) void DumpNand(NandDumpMode mode) {
 	// Restore the art before returning to any menu, including on cancel.
 	struct RestoreCanvas { ~RestoreCanvas() { WorkspaceEnd(); } } restoreCanvas;
@@ -478,11 +576,19 @@ static __attribute__((noinline)) void DumpNand(NandDumpMode mode) {
 	}
 
     const char *root=sdMounted ? "sd:/nrioFiles" : "fat:/nrioFiles";
-    const char *stem=map ? "udisk-map" : full ? "nrio-full" : "nrio_data";
+    const char *stem=map ? "udisk-map" : "nrio_data";
     const u64 bytes=(u64)sectors*NRIO_DUMP_SECTOR_BYTES;
     if (bytes>UINT32_MAX) {
         nrio_recovery_shutdown();
         NandDumpError("Image exceeds the FAT file limit.\nUse a quick sample instead.");
+        return;
+    }
+    if (full) {
+        void *buffer=malloc(FULL_BUFFER);
+        if (buffer) FullDumpUI(info,buffer);
+        else NandDumpError("Not enough memory for dump.");
+        free(buffer);
+        nrio_recovery_shutdown();
         return;
     }
     if (sdMounted) {
@@ -517,7 +623,7 @@ static __attribute__((noinline)) void DumpNand(NandDumpMode mode) {
     }
     snprintf(body,sizeof body,"#Save in %s\n%s.bin\nSize\t%lu KiB\nMain data only.\nEarlier dumps stay in place.",
              root,name,(unsigned long)(bytes/1024));
-    OperationPage(false,map?"Dump uDisk map":full?"Full NAND dump":"Quick NAND sample",body,"A  Save","B  Cancel");
+    OperationPage(false,map?"Dump uDisk map":"Quick NAND sample",body,"A  Save","B  Cancel");
     if (!CartMenuAccept() || nrio_slot1_changed()) {
         nrio_recovery_shutdown();
         return;
@@ -532,7 +638,7 @@ static __attribute__((noinline)) void DumpNand(NandDumpMode mode) {
         NandDumpError("Cannot create dump file.\nCheck storage and retry.");
         return;
     }
-    NandDumpSession session{dest,sectors,full ? 4096u : 128u};
+    NandDumpSession session{dest,sectors,128u};
 	const nrio_dump_ops ops{
 		NandDumpContinue,
 		[](u32 lba, u32 count, void *data, void *) {

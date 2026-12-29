@@ -162,12 +162,20 @@ bool nand_read_sector(u32 column, u8 *buffer)
     REG_CARD_COMMAND[1] = 0;
     if (!nrio_slot1_allowed()) return false;
     REG_ROMCTRL = 0xa1000000;
-    for (u32 i = 0; i < SECTOR_SIZE; i += 4) {
-        u32 word;
-        if (!receive_word(&word)) {
-            return false;
+    // SD dump buffers are aligned. Keep unaligned callers safe on ARM9
+    // and leave the Slot-1 polling and command sequence unchanged.
+    if (!((uintptr_t)buffer & 3)) {
+        for (u32 i = 0; i < SECTOR_SIZE; i += 4) {
+            u32 word;
+            if (!receive_word(&word)) return false;
+            __builtin_memcpy(__builtin_assume_aligned(buffer + i, 4), &word, sizeof word);
         }
-        store_word(buffer + i, word);
+    } else {
+        for (u32 i = 0; i < SECTOR_SIZE; i += 4) {
+            u32 word;
+            if (!receive_word(&word)) return false;
+            store_word(buffer + i, word);
+        }
     }
     return wait_idle();
 }

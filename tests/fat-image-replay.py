@@ -13,6 +13,7 @@ stop = 0x023ff000
 
 def replay(case,mode=None):
     raw=mode is not None
+    full=mode==1
     sectors=(3300,35,2048)[mode] if raw else 35
     start=4096 if mode==2 else 0
     def text(ptr):
@@ -36,7 +37,7 @@ def replay(case,mode=None):
             val=0xffffffff
             if case=='exists' and (not raw or text(a).endswith((b'nrio_data.bin',b'-001.part'))):
                 val=0
-            if case=='collision' and reads: val=0
+            if case=='collision' and ('close' in events if full else reads): val=0
         elif name=='nrio_srl_open':
             c.mem_write(a,struct.pack('<3I',35 if mode==1 else 8192,270336,0x2555d5ec))
             val=1
@@ -46,8 +47,18 @@ def replay(case,mode=None):
             assert not a
             val=stop+64
         elif name=='statvfs':
-            c.mem_write(b,struct.pack('<2I3Q',512,512,sectors,sectors,sectors-1 if case=='space' else sectors))
+            c.mem_write(b,struct.pack('<2I3Q',512,512,sectors+2,sectors+2,sectors-1 if case=='space' else sectors+2))
         elif name=='_ZL14CartMenuAcceptv': val=int(case!='back')
+        elif name=='malloc': val=0x02600000
+        elif name=='opendir': val=stop+64
+        elif name=='lseek': val=d; c.reg_write(UC_ARM_REG_R1,0)
+        elif name=='write':
+            assert a in (5,6) and d==(512 if a==6 else sectors*512)
+            val=d-int(case=='write' and a==5)
+        elif name=='close': val=int(case=='close' and a==5)
+        elif name=='open' and full:
+            assert b&0xa00==0xa00
+            val=6 if text(a).endswith(b'.rsm') else 5
         elif name=='open':
             val=5
             assert b&0xa00==0xa00 and text(a).endswith(b'.part')
@@ -79,7 +90,7 @@ def replay(case,mode=None):
         elif name=='snprintf':
             fmt=text(d)
             out=b''
-            if fmt in (b'%s/%s.bin',b'%s/%s.part',b'%s-%03u',b'%s'):
+            if fmt in (b'%s/%s.bin',b'%s/%s.part',b'%s/%s.rsm',b'%s-%03u',b'%s'):
                 first=text(c.reg_read(UC_ARM_REG_R3))
                 second=struct.unpack('<I',c.mem_read(c.reg_read(UC_ARM_REG_SP),4))[0]
                 out=first if fmt==b'%s' else fmt%(first,second if fmt.endswith(b'03u') else text(second))
@@ -88,7 +99,7 @@ def replay(case,mode=None):
             val=len(out)
         c.reg_write(UC_ARM_REG_R0,val)
         c.reg_write(UC_ARM_REG_PC,c.reg_read(UC_ARM_REG_LR))
-    for name in ('nrio_srl_open','nrio_recovery_shutdown','nrio_recovery_read','access','__errno','nrio_slot1_allowed','nrio_slot1_changed','OperationPage',
+    for name in ('opendir','closedir','readdir','write','close','malloc','free','lseek','fsync','nrio_srl_open','nrio_recovery_shutdown','nrio_recovery_read','access','__errno','nrio_slot1_allowed','nrio_slot1_changed','OperationPage',
                  'nrioTool_open_cart_sectors','nrioTool_close_cart_sectors','WorkspaceEnd','statvfs',
                  '_ZL14CartMenuAcceptv','open','fdopen','scanKeys','keysDown','guarded_read',
                  'fwrite','fclose','fopen','fread','crc32','stat','rename','unlink','_ZL11MessagePagePKcS0_b','snprintf'):
@@ -100,11 +111,16 @@ def replay(case,mode=None):
     cpu.emu_start(symbols['_ZL8DumpNand12NandDumpMode' if raw else '_ZL11DoImageDumpv']|1,stop,count=200000)
     assert cpu.reg_read(UC_ARM_REG_PC)==stop,(case,events[-8:])
     if raw:
-        assert events.count('nrio_recovery_shutdown')==1 and 'unlink' not in events
+        assert events.count('nrio_recovery_shutdown')==1
+        assert events.count('unlink')==int(full and case=='ok'),(mode,case,events[-24:],titles)
         assert ('rename' in events)==(case in ('ok','exists','rename')),(case,events[-10:])
         assert (b'NAND dump complete' in titles)==(case in ('ok','exists')),(case,titles)
         if case in ('ok','exists'):
-            assert reads==[(start+i,min(32,sectors-i)) for i in range(0,sectors,32)]
+            if full:
+                assert reads==[(0,4),(17,4),(31,4)]*2+[(0,35)]
+                assert events.count('fsync')==4
+            else:
+                assert reads==[(start+i,min(32,sectors-i)) for i in range(0,sectors,32)]
         if case in ('space','back'): assert 'open' not in events
         return
     assert events.count('nrioTool_close_cart_sectors')==int(case!='exists')

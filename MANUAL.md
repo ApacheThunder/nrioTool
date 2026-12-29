@@ -332,11 +332,23 @@ The SRL and banner dumps save to the current storage's `nrioFiles` directory. Th
 recognized chip to `sd:/nrioFiles/nrio-full.bin`. A single image must fit
 below the FAT file size limit of 4 GiB.
 
-Quick samples, full dumps and uDisk map dumps show the chosen filename
-before you press **A**. If an earlier dump or its `.part` file exists,
-nrioTool tries numbered names such as `nrio_data-001.bin`. Use the exact
-name shown on the completion screen when sharing a sample. Press **B**
-to cancel. Incomplete files keep their `.part` extension.
+**To pause a full dump**, press **B** and wait for the pause screen before
+powering off. Keep the `.part` data and matching `.rsm` checkpoint together
+in `sd:/nrioFiles`. Open **Full NAND dump** again with the same unchanged
+cart and SD. Press **A** to resume, **X** to start a separate dump, or **B**
+to go back. Do not install firmware, format the cart or play games between
+sessions. The sampled cart data cannot distinguish every possible change.
+
+nrioTool saves progress every 4 MiB and on pause. After an unexpected
+interruption it can rewrite the unfinished tail from the last intact
+checkpoint. It checks the saved prefix on SD and compares the last saved
+chunk against the cart before continuing. A mismatch stops the resume.
+Only the finished, size-checked file becomes a `.bin`. Keep earlier dumps
+until you have verified the backup.
+
+Old partial dumps without a matching checkpoint stay untouched. A new
+dump uses a free numbered name when necessary. Quick samples and uDisk
+map dumps still use **B** to cancel and do not resume.
 
 ## Mount the N-Card over USB
 

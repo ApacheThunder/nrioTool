@@ -14,6 +14,8 @@ build tests/check-cart-next.c -o "$tmp/next"
 python3 tests/cart-header.py
 python3 tests/recovery-header.py
 python3 tests/usb-handoff.py
+python3 tests/nand-sector.py
+sh tests/full-dump.sh
 sh tests/format-legacy.sh
 if [ "$#" -gt 0 ]; then
     build tests/legacy-nrio.c arm9/source/diagnostics/legacy-nrio.c -lz -o "$tmp/legacy"
