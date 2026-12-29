@@ -1,4 +1,14 @@
-enum b7_scan { B7_AUTO, B7_MANUAL, B7_AFTER_FIX, B7_SPLITS };
+enum b7_scan { B7_AUTO, B7_MANUAL, B7_AFTER_FIX, B7_SPLITS, B7_QUICK };
+
+static inline enum b7_scan b7_scan_mode(bool banked, bool enabled, bool manual,
+                                       bool second, bool created)
+{
+    if (!banked) return B7_SPLITS;
+    if (!enabled && !manual) return B7_QUICK;
+    if (second) return B7_AUTO;
+    if (manual) return B7_MANUAL;
+    return created ? B7_AFTER_FIX : B7_AUTO;
+}
 
 // A pending write can leave one complete, clean physical copy even
 // when the two backing blocks disagree. Only try the two aligned runs
@@ -58,7 +68,10 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
     if (!buf) { puts("Not enough memory to check ROM."); return false; }
     nrio_cached_logical_page = UINT32_MAX;
     char file[64];
-    // A partial scan must neither trust nor publish a full B7 cache.
+    // Quick launches can use verified records to locate weak chunks, never
+    // to skip a split or certify unscanned data. Leave the on-cart cache alone.
+    const bool quick = force == B7_QUICK;
+    if (quick) can_store = false;
     const bool splits_only = force == B7_SPLITS;
     // Both launch modes use the already mounted N-Card. Never start
     // the console SD driver while preparing a Slot-1 map.
@@ -90,7 +103,7 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
             miss = exact ? b7_miss(cache, &key) : "cache size";
             // nrioTool has no overlay when it verifies a fresh copy.
             // Unobserved chunks are marked for recheck by the producer.
-            if (exact && !force && !cache->key.overlay && !key.fix_count) {
+            if (exact && (!force || quick) && !cache->key.overlay && !key.fix_count) {
                 struct b7_key copy_key = key;
                 copy_key.overlay = 0;
                 if (!b7_miss(cache,&copy_key)) {
@@ -105,11 +118,14 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
             miss = "cache open";
         }
     }
-    if (force && !rebuild) miss = force==B7_MANUAL ? "manual" : "new FIX";
+    if (force && !quick && !rebuild) miss = force==B7_MANUAL ? "manual" : "new FIX";
     unsigned used = 0, moved = 0, total = 0;
     bool ok = true;
-    if (splits_only) {
-        XULU_STEP("Checking game data...");
+    if (quick) {
+        if (miss) { free(cache); cache=NULL; }
+        XULU_STEP("Checking map repairs...");
+    } else if (splits_only) {
+        XULU_STEP("Checking split chunks...");
     } else if (!miss) {
         for (unsigned i = 0; i < key.chunks; ++i) {
             uint32_t prior = cache->tag[i];
@@ -124,14 +140,18 @@ static bool verify_repairs(uint32_t *map, uint32_t *copies, struct xulu_native_m
     for (unsigned i = 0; ok && i < key.chunks; ++i) {
         uint32_t tag = b7_tag(map[i]);
         bool split = map[i] == UINT32_MAX;
-        if (!split && (splits_only || (!miss && cache->tag[i] == tag))) continue;
+        if (!split && quick) {
+            // Copy hints use 1 for unseen data. A real repair tag also
+            // carries a nonzero physical address fingerprint.
+            if (!cache || !(cache->tag[i] & 1u) || cache->tag[i]==1u) continue;
+        } else if (!split && (splits_only || (!miss && cache->tag[i] == tag))) continue;
         const unsigned offset=i*BANK_CHUNK;
         unsigned remaining=BANK_CHUNK;
         if (split) {
             if (offset>=key.bytes) { ok=false; break; }
             if (key.bytes-offset<BANK_CHUNK) remaining=key.bytes-offset;
         }
-        if (!splits_only && miss && !(i % 128)) {
+        if (!quick && !splits_only && miss && !(i % 128)) {
             // The first progress tick replaces the reason before the next VBlank.
             if (XULU_VERBOSE) XULU_COUNT("B7 %s %u/%lu\n", force==B7_MANUAL ? "manual" : "check",
                        i, (unsigned long)key.chunks);

@@ -20,7 +20,7 @@ static const char *editSettings() {
     static XuluConfig config{};
     if (!config.load()) return "Check XULU.INI or XULU.CBK.";
     const char *labels[Options]={"Volume","Animations","Clock","Touch","Start at",
-                                 "Startup sound","Launch log","Save details","Auto XMenu","Verbose boot"};
+                                 "Startup sound","Launch log","Save details","Auto XMenu","Verbose boot","Check game data"};
     const char *levels[]={"Muted","25%","50%","75%","100%"};
     int row=AutoXMenu;
     for (;;) {
@@ -35,7 +35,10 @@ static const char *editSettings() {
             if (i==Resume) value=v?"Last title":"Root";
             used+=snprintf(body+used,sizeof body-used,i==row?"!%s    %s\n":"%s\t%s\n",labels[i],value);
         }
-        OperationPage(true,"N-Card startup",
+        if (row==CheckGameData)
+            OperationPage(true,"Check game data","On checks banked games and\nuses verified cache records.\nOff skips the full scan and\ncan miss damaged data.\nHold L at launch to check once.",
+                          "D-pad Up/Down    Select",nullptr);
+        else OperationPage(true,"N-Card startup",
             config.prefs.value[AutoXMenu] ?
             "#Boot order\nboot.nds > udisk.nds\nautorun1, 2, 3 > xmenu.dat\nHold B for the browser." :
             "#Boot order\nboot.nds > udisk.nds\nautorun1, 2, 3 > browser\nHold B for the browser.",

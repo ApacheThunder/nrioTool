@@ -794,11 +794,14 @@ void browserSettings() {
     Preferences original=prefs;
     const bool wasAlternate=view->skin.desktop==view->skin.alternate;
     int current=0,theme=scanThemes();
-    const char *labels[]={"Volume","Animations","Clock","Touch","Start at","Startup sound","Launch log","Save details","Auto XMenu","Verbose boot","Theme"};
+    const char *labels[]={"Volume","Animations","Clock","Touch","Start at","Startup sound","Launch log","Save details","Auto XMenu","Verbose boot","Check game data","Theme"};
     const char *volume[]={"Muted","25%","50%","75%","100%"};
     const char *note=nullptr;
     for (;;) {
-        drawMenu("XuluMenu   /   Settings",current==Options?"A Preview    Start Save    B Cancel":"Select Text   Start Save   B Back",note);
+        const char *heading=current==CheckGameData ?
+            (prefs.value[CheckGameData]?"Scan data on first launch":"Faster launch, fewer checks") :
+            "XuluMenu   /   Settings";
+        drawMenu(heading,current==Options?"A Preview    Start Save    B Cancel":"Select Text   Start Save   B Back",note);
         // Keep the footer clear when the theme row scrolls into view.
         const int first=current>9 ? current-9 : 0;
         for (int i=first;i<Options && i<first+10;++i) {

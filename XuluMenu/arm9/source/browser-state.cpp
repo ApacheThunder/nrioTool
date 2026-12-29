@@ -15,6 +15,7 @@ Preferences prefs;
 Shelf favorites={},recent={},forcedDS={},verboseGames={};
 bool verboseLaunch=false;
 #ifndef XULU_BRIDGE
+extern "C" bool xulu_check_game_data(void) { return prefs.value[CheckGameData]!=0; }
 extern "C" bool xulu_verbose_launch(void) { return verboseLaunch; }
 #endif
 extern "C" void xulu_report_slot(uint32_t slot,uint32_t entries,bool reused) {

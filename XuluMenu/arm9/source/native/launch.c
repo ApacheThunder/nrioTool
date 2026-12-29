@@ -475,6 +475,12 @@ static uint32_t prepare_b7_map(const char *path, const struct stat *st, bool mou
     const bool wasArm7 = (REG_EXMEMCNT & ARM7_OWNS_CARD) != 0;
     const DISC_INTERFACE *disk = mounted_nrio ? NULL : dldiGetInternal();
     const bool force = (keysHeld() & KEY_L) != 0;
+#ifdef XULU_MENU
+    extern bool xulu_check_game_data(void);
+    const bool check_data = xulu_check_game_data();
+#else
+    const bool check_data = true;
+#endif
     bool second = false;
     unsigned created = 0;
 #ifndef XULU_BRIDGE
@@ -594,7 +600,7 @@ rebuild: ;
                 0, modified, banked};
             bool refresh = false;
             if (repairs && (nrio_bus_fault || !verify_repairs(map, copies, &fix, key,
-                    !banked ? B7_SPLITS : second ? B7_AUTO : force ? B7_MANUAL : created ? B7_AFTER_FIX : B7_AUTO,
+                    b7_scan_mode(banked,check_data,force,second,created),
                     &refresh, !second,
                     &plan, &carry))) {
                 free(plan.data);

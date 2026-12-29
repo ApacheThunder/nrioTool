@@ -15,13 +15,18 @@ int main() {
     assert(c.load() && c.original);
     c.prefs.value[AutoXMenu]=0;
     c.prefs.value[SaveDetails]=1;
+    assert(c.prefs.value[CheckGameData]);
+    c.prefs.value[CheckGameData]=0;
     c.prefs.value[BootVerbose]=1;
     assert(!c.save());
     readState();
     assert(!prefs.value[AutoXMenu] && prefs.value[SaveDetails] && prefs.value[BootVerbose]);
+    assert(!prefs.value[CheckGameData]);
+    prefs.value[CheckGameData]=1;
     prefs.value[BootVerbose]=0;
     prefs.value[AutoXMenu]=1;
     assert(storeState(true) && c.load() && c.prefs.value[AutoXMenu] && !c.prefs.value[BootVerbose]);
+    assert(c.prefs.value[CheckGameData]);
     const std::string raw="; note\r\nUnknown=A\r\nTheme=NightSky\r\nautoxmenu=1\r\nVolume=3";
     put(c.live,raw);
     assert(c.load() && c.prefs.value[Volume]==3);

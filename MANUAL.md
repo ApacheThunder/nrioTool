@@ -253,6 +253,8 @@ before confirming.
 `DSYSTEM/XULU.INI`. Use **D-pad Up/Down** to select an option, **D-pad Left/Right**
 to change it, START to save and B to cancel. Saving verifies a temporary
 copy, rotates the previous settings to `XULU.CBK` and checks the final file.
+
+**Check game data** defaults to On. Turn it off to skip the full scan on banked game launches. This can miss damaged data. Hold L while launching with A to check once. Install the updated XuluMenu for this setting to take effect.
 Choose the theme in XuluMenu. The editor preserves the theme and unknown keys.
 
 **Auto XMenu** defaults to On. The updated DS uDisk replacement checks
