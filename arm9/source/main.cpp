@@ -460,7 +460,7 @@ static bool FullProgress(bool checking, uint32_t done, uint32_t total) {
     return true;
 }
 
-static unsigned FullChoice() {
+static unsigned CartMenuChoice() {
     const unsigned buttons=KEY_A|KEY_B|KEY_X;
     bool released=false;
     for (;;) {
@@ -494,7 +494,7 @@ static void FullDumpUI(const nrio_raw_info &info,void *buffer) {
             snprintf(body,sizeof body,"%s.part\nSaved\t%lu / %lu MiB\nUse the same unchanged cart.\nX  Start a separate dump",
                      job.name,(unsigned long)(job.saved/2048),(unsigned long)(job.sectors/2048));
             OperationPage(false,"Resume NAND dump?",body,"A  Resume","B  Back");
-            unsigned key=FullChoice();
+            unsigned key=CartMenuChoice();
             if (key==KEY_X) { fresh=true; continue; }
             if (key!=KEY_A) return;
         } else {
@@ -1105,8 +1105,32 @@ static __attribute__((noinline)) nrio_setup_target SetupTarget() {
     return SetupCartPresent() ? result : NRIO_SETUP_UNKNOWN;
 }
 
-// Never carry approval for a save across to a map or firmware change.
-static bool SetupSaveReady(DiskSave state) {
+// A skipped save stays pending. Only the current setup step may proceed,
+// and only while the same cart and pending save type are still present.
+static bool ConfirmSkipSave(DiskSave expected) {
+    if (!SetupCartPresent()) return false;
+    OperationPage(false,"Continue without saving?",
+                  "!Progress may be lost.\n"
+                  "The save will stay pending.\n"
+                  "Keep any SD backup. Do not\n"
+                  "start another game until\n"
+                  "you recover this save.",
+                  "A  Continue","B  Back");
+    if (!CartMenuAccept() || !SetupCartPresent()) return false;
+    if (CheckDiskSave()!=expected) {
+        if (SetupCartPresent()) DoError("Save status changed.\nRun Check Cart again.",false);
+        return false;
+    }
+    return SetupCartPresent();
+}
+
+static bool SaveFailureChoice(DiskSave state,const char *title,const char *detail) {
+    if (!SetupCartPresent()) return false;
+    OperationPage(false,title,detail,"X  Skip save","B  Back");
+    return CartMenuChoice()==KEY_X && ConfirmSkipSave(state);
+}
+
+static bool SetupSaveReady(DiskSave &state) {
     if (state==DiskSave::Idle) return true;
     CartMenuScreen screen;
     if (state!=DiskSave::Pending && state!=DiskSave::Banked) {
@@ -1119,12 +1143,9 @@ static bool SetupSaveReady(DiskSave state) {
                   "Keep power connected",nullptr);
     OperationPage(false,"Guided Setup","Game maps remain unchanged.","Please wait",nullptr);
     if (!nrio_review_pending(state==DiskSave::Banked,folder,owner)) {
-        if (SetupCartPresent()) {
-            OperationPage(false,"Save backup failed","Could not verify the save.\nNo cart changes. Check SD\nspace and Save snapshot.",
-                          "A or B   Back",nullptr);
-            CartMenuAccept();
-        }
-        return false;
+        return SaveFailureChoice(state,"Save backup failed",
+            "Could not verify the save.\nNo cart changes. Check SD\nspace or try Save snapshot.\n"
+            "!X continues without saving.");
     }
     if (!SetupCartPresent()) return false;
     const char *name=strrchr(owner,'/');
@@ -1132,18 +1153,20 @@ static bool SetupSaveReady(DiskSave state) {
     snprintf(body,sizeof body,"#Pending save\n%.29s\n%s\n#Verified SD backup\n%s",
              name,state==DiskSave::Banked ? "Banked save" : "Standard save",folder);
     OperationPage(true,"Save snapshot",body,"Keep the backup",nullptr);
-    OperationPage(false,"Finish pending save","Write back the recorded save.\nVerify it before releasing\nthe pending save record.\nSetup will recheck the cart.\nMap changes are separate.",
+    OperationPage(false,"Finish pending save",
+                  "Write back and verify the\nsave before clearing its\npending record.\n"
+                  "#X  Continue without saving",
                   "A  Finish save","B  Cancel");
-    if (!CartMenuAccept() || !SetupCartPresent()) return false;
+    const unsigned key=CartMenuChoice();
+    if (key==KEY_X) return ConfirmSkipSave(state);
+    if (key!=KEY_A || !SetupCartPresent()) return false;
     OperationPage(false,"Finishing save","Checking files and save data.\nPlease wait.","Keep power connected",nullptr);
     if (!nrio_finish_reviewed() || !SetupCartPresent() || CheckDiskSave()!=DiskSave::Idle) {
-        if (SetupCartPresent()) {
-            OperationPage(false,"Save not verified","Setup stopped. Keep the SD\nbackup and cart files.\nNo game maps changed.\nCheck the save before retry.",
-                          "A or B   Back",nullptr);
-            CartMenuAccept();
-        }
-        return false;
+        return SaveFailureChoice(state,"Save not verified",
+            "Keep the SD backup and cart\nfiles. No game maps changed.\n"
+            "!X continues without saving.");
     }
+    state=DiskSave::Idle;
     return SetupCartPresent();
 }
 
@@ -1164,14 +1187,14 @@ static void SetupMenuAndRestore(const char *root, bool ask=true) {
         if (SetupChoice("Game launch setup",guided::mapText,repair)!=MenuAction::ContinueSetup) return;
     }
     if (!SetupCartPresent()) return;
-    const DiskSave state=CheckDiskSave();
+    DiskSave state=CheckDiskSave();
     if (!SetupCartPresent()) return;
     if (!SetupSaveReady(state)) return;
     if (maps==NRIO_MAP_LEGACY) {
         OperationPage(false,"Game launch setup","Checking boot maps and\nbacking up old data to SD...","Keep power connected",nullptr);
         maps=nrio_game_maps(root);
         if (!SetupCartPresent() || maps==NRIO_MAP_CANCEL) return;
-        if (maps==NRIO_MAP_READY && CheckDiskSave()!=DiskSave::Idle) {
+        if (maps==NRIO_MAP_READY && CheckDiskSave()!=state) {
             DoError("Check saves before setup.\nRun Check Cart again.",false);
             return;
         }
@@ -1198,7 +1221,9 @@ static void SetupMenuAndRestore(const char *root, bool ask=true) {
         {MenuAction::FileBrowser,"Restore with File Browser"},
         {MenuAction::Back,"Finish setup"},
     };
-    if (SetupChoice("Setup complete",guided::restoreText,restore)==MenuAction::FileBrowser &&
+    const bool deferred=state!=DiskSave::Idle;
+    if (SetupChoice(deferred?"Save still pending":"Setup complete",
+                    deferred?guided::deferredText:guided::restoreText,restore)==MenuAction::FileBrowser &&
         SetupCartPresent()) nrio_file_browser(true,false,false);
 }
 
@@ -1212,10 +1237,7 @@ static bool ManualDiskInstall(const char *root) {
     if (!SetupCartPresent()) return false;
     DiskSave state=CheckDiskSave();
     if (!SetupCartPresent()) return false;
-    if (state!=DiskSave::NoMap) {
-        if (!SetupSaveReady(state)) return false;
-        state=DiskSave::Idle;
-    }
+    if (state!=DiskSave::NoMap && !SetupSaveReady(state)) return false;
     nrio_disk_review review{};
     const bool missing=state==DiskSave::NoMap;
     if (nrio_manual_disk(root,&review,true,missing)!=NRIO_FOLLOWUP_REVIEWED ||

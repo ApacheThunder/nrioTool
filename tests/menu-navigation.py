@@ -12,10 +12,11 @@ rom = Path("nrioTool.nds").read_bytes()
 offset,_,base,size = struct.unpack_from("<4I",rom,32)
 stop=0x023ff000
 A,B,UP,DOWN,LEFT,RIGHT,TOUCH=1,2,64,128,32,16,4096
+X=1024
 assert "debugMode" not in sym and "UpdateDebugText" not in sym
 
 def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,raw=True,mounted=True,idle=True,map_ok=True,cart_file=False,fs=0,entry="utility",bundle=True,
-           guide=6,targets=(),results=(),formatted=True,installed=True,removed=False,fs_checks=(),maps=0,prepared=0,current=False,snapshot=True,finish=True,after_save=0):
+           guide=6,targets=(),results=(),formatted=True,installed=True,removed=False,fs_checks=(),maps=0,prepared=0,current=False,snapshot=True,finish=True,after_save=0,skip_change=None,remove_at_skip=False):
     fs_checks=iter(fs_checks)
     targets=iter(targets)
     results=iter(results)
@@ -82,6 +83,11 @@ def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,
             title=text_at(c.reg_read(UC_ARM_REG_R1))
             body=bytes(c.mem_read(c.reg_read(UC_ARM_REG_R2),256)).split(b'\0')[0].decode()
             views.append((title,body,text_at(c.reg_read(UC_ARM_REG_R3))))
+            if title=="Continue without saving?":
+                if skip_change is not None:
+                    stubs["_ZN8filemenu12journalStateERA256_c"]=skip_change
+                if remove_at_skip:
+                    stubs["nrio_slot1_changed"]=1
         elif name=="keysHeld":
             result=held.pop(0) if held else 0
         elif name=="nrioTool_prepare_xmenu_via_udisk":
@@ -260,6 +266,19 @@ for pending in (1,2):
     assert guided(steps+[A,B],finish=False,**flags)[1]==["finish save"]
     assert guided(steps+[A,B],after_save=pending,**flags)[1]==["finish save"]
     assert guided(steps+[A,B],**flags)[1]==["finish save","prepare maps"]
+    for verified in (False,True):
+        assert guided(steps+[X,B],snapshot=verified,**flags)[1]==[]
+        screens,ops=guided(steps+[X,A,B],snapshot=verified,**flags)
+        assert ops==["prepare maps"] and any(v[0]=="Save still pending" for v in screens)
+        assert guided(steps+[X,A],snapshot=verified,remove_at_skip=True,**flags)[1]==[]
+        assert guided(steps+[X,A],snapshot=verified,skip_change=3-pending,**flags)[1]==["_Z7DoErrorPKcb"]
+    assert guided(steps+[A,X,A,B],finish=False,after_save=pending,**flags)[1]==["finish save","prepare maps"]
+    assert guided(steps+[A,X,A],finish=False,after_save=3,**flags)[1]==["finish save","_Z7DoErrorPKcb"]
+    assert guided(steps+[A,X,A,B],after_save=pending,**flags)[1]==["finish save","prepare maps"]
+    assert guided(guide_next+[X,A,A,A,B],guide=7,save=pending,snapshot=False)[1]==["install"]
+    assert guided(manual+[X,A,A],guide=8,save=pending,snapshot=False,results=[10,9])[1]==["preview","commit"]
+    assert guided(steps+[A|X],snapshot=False,**flags)[1]==[]
+print("PASS confirmed skip, preserved pending state, file and firmware reviews, cancellation and cart changes")
 print("PASS standard and banked finish, cancel, backup failure and rechecking journal before game maps")
 
 assert guided([DOWN]*6+[A],guide=7)[1]==["check FAT"]

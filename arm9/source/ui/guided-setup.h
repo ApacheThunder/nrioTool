@@ -106,6 +106,13 @@ constexpr const char *installText =
     "and backs up stock XMenu.\n"
     "After verification, restore\n"
     "files from SD if needed.";
+constexpr const char *deferredText =
+    "#Menu and game maps ready\n"
+    "!Game save still pending\n"
+    "Keep the save and its backup.\n"
+    "Do not overwrite save files.\n"
+    "Recover the pending save\n"
+    "before playing another game.";
 constexpr const char *restoreText =
     "#Menu and game maps ready\n"
     "Use L/R to switch drives.\n"

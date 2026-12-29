@@ -15,7 +15,7 @@ Put `nrioTool.nds` at the root of the DSi SD and open **Check Cart**. On the sum
 3. **Formatting erases the cart’s files and saves.** Review Quick Format only for a confirmed legacy or empty filesystem after verifying backups. Keep power connected until verification finishes.
 4. Choose **Install XuluMenu**, then **Restore with File Browser** if needed. Copy games and saves from SD. Power off and test a normal boot.
 
-If nrioTool reports pending progress, finish saving in the working cart menu and run **Check Cart** again. The separate **Utility Menu → XuluDisk Manager** remains available for optional firmware updates.
+If a save is pending, use **Finish pending save**. If verification fails, **X** then **A** lets you [continue setup without finishing the save](docs/update-and-format.md#game-launch-setup). Recover the pending save before starting another game. The separate **Utility Menu → XuluDisk Manager** remains available for optional firmware updates.
 
 For the experimental [dual-map game launcher](XuluMenu/docs/dual-map.md), update XuluMenu only. No XuluDisk installation is needed.
 

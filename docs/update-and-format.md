@@ -32,7 +32,7 @@ Verify the copies on a PC. You can exit and run **Check Cart** again after check
 - **Firmware ready, no compatible FAT map** — **Review Quick Format 64 KiB** is for confirmed legacy or empty filesystems only. **Formatting erases all cart files and saves.** Missing files or a mount error alone do not mean it is safe to format. After a successful format, follow the game map and XuluMenu checks.
 - **Unfamiliar layout or startup override** — Select **Manual setup / recovery** on the backup screen. Check the report before choosing the next step. If reads failed, reseat the cart and recheck it.
 
-Firmware writes and formatting retain their own **L + R + A** confirmations. Cancelling a review or a failed check stops progression. During game launch setup or manual XuluDisk review, use **Finish pending save** if offered. Other firmware actions may still direct you to the cart menu.
+Firmware writes and formatting retain their own **L + R + A** confirmations. Cancelling a review stops that step. During game launch setup or manual XuluDisk review, use **Finish pending save** if offered. Other firmware actions may still direct you to the cart menu.
 
 After XuluMenu verifies, choose **Restore with File Browser** to copy games and saves from SD to the cart. Keep the new `xmenu.dat`. Do not restore old firmware updaters or launcher overrides. Power off, boot normally, then test a game and save retention.
 
@@ -42,9 +42,13 @@ If XuluMenu says **No usable game map slot**, run **Check Cart → A Next → Co
 
 After a format or on a mounted cart, Guided Setup checks the space for game maps. If prompted, choose **Prepare game maps**. On a migrated 2 GiB DS-Linker, nrioTool verifies the boot routes, checks saves and copies up to two complete legacy blocks to a new `sd:/nrioFiles/MAPSnnn` folder. Each file is named by its NAND byte address and includes spare bytes. Keep that backup.
 
-If a launch stopped after recording save ownership, nrioTool can finish the save here. It reads save memory twice and makes a verified backup in a new `sd:/SNAPnnn` folder. Check the save name before pressing **A** on **Finish pending save**. Press **B** to leave the cart unchanged. An erased SRAM window preserves an existing populated file. The tool remounts the cart and checks that the save journal is idle before continuing. If verification fails, keep the snapshot and cart files. Do not delete `LASTSAVE.SDB` or format the cart.
+When a game save is pending, nrioTool reads SRAM twice and tries to verify a backup in a new `sd:/SNAPnnn` folder. Check the save name and press **A** on **Finish pending save** to write it back. The normal path verifies the save and checks that the pending record has cleared.
 
-Press **B** to cancel or **L + R + A** to clear the reviewed legacy blocks. nrioTool rechecks the backup and cart before erasing, verifies the erased blocks and scans the map space again. Unrecognized blocks stay untouched. If the menu already matches, continue to **Setup complete**. Otherwise follow **Install XuluMenu**. Use **Restore with File Browser** to copy games or **Finish setup** if they are already on the cart.
+If you need to proceed without finishing the save, press **X** on **Finish pending save**, **Save backup failed** or **Save not verified**. Press **A** to confirm or **B** to stop. This choice applies only to the current setup operation. It leaves a pending record in place and does not mark the save as verified. An interrupted file swap, changed save state or cartridge removal still stops setup.
+
+**Unsaved progress may be lost.** Keep any SD snapshot and the cart's save files. Do not delete `LASTSAVE.SDB`, format, overwrite saves or start another game until you have recovered the pending save.
+
+Press **B** to cancel or **L + R + A** to clear the reviewed legacy blocks. nrioTool rechecks the backup and cart before erasing, verifies the erased blocks and scans the map space again. Unrecognized blocks stay untouched. If the menu already matches, continue to **Setup complete** or **Save still pending**. Otherwise follow **Install XuluMenu**. Use **Restore with File Browser** to copy games or **Finish setup** if they are already on the cart.
 
 ### Manual setup and recovery
 
