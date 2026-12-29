@@ -15,6 +15,7 @@ struct scan {
     FILE *report;
     struct dir *queue;
     unsigned pending, issues;
+    uint16_t *remaining;
 };
 
 static uint32_t le16(const uint8_t *p) { return p[0] | (uint32_t)p[1]<<8; }
@@ -22,7 +23,7 @@ static uint32_t le32(const uint8_t *p) { return le16(p) | le16(p+2)<<16; }
 static bool fail(struct fa_volume *v,const char *s) { v->failure=s; return false; }
 void fa_free(struct fa_volume *v)
 {
-    free(v->fat[0]); free(v->fat[1]); free(v->mark);
+    free(v->proposed); free(v->fat[0]); free(v->fat[1]); free(v->mark);
     memset(v,0,sizeof *v);
 }
 
@@ -158,7 +159,15 @@ static bool directory(struct scan *s,struct dir d)
     struct fa_counts *r=&v->result;
     bool fixed=!d.first;
     uint32_t c=d.first;
-    if (!fixed && !walk(s,c,0,true)) return true;
+    if (!fixed) {
+        uint32_t issues=r->invalid+r->loops+r->shared;
+        bool walked=walk(s,c,0,true);
+        if (issues!=r->invalid+r->loops+r->shared) {
+            free(s->remaining);
+            s->remaining=NULL;
+        }
+        if (!walked) return true;
+    }
     unsigned lfn=0,checksum=0;
     bool longname=false;
     do {
@@ -215,6 +224,13 @@ static bool directory(struct scan *s,struct dir d)
                     s->queue[s->pending++]=(struct dir){head,d.first==v->root_cluster?0:d.first};
                 } else {
                     ++r->files;
+                    if (s->remaining && (head || bytes)) {
+                        uint32_t need=bytes ? 1+(bytes-1)/(512*v->spc) : 0;
+                        if (!valid(v,head) || !need || need>v->limit-2 || s->remaining[head]) {
+                            free(s->remaining);
+                            s->remaining=NULL;
+                        } else s->remaining[head]=need;
+                    }
                     walk(s,head,bytes,false);
                 }
             }
@@ -227,6 +243,8 @@ end:
     return true;
 }
 
+#include "fat-reconstruct.inc"
+
 bool fa_scan(const struct fa_io *io,struct fa_volume *v,FILE *report,bool deep)
 {
     memset(v,0,sizeof *v);
@@ -234,13 +252,19 @@ bool fa_scan(const struct fa_io *io,struct fa_volume *v,FILE *report,bool deep)
     if (!load(&s)) return false;
     s.queue=malloc(MAX_DIRS*sizeof *s.queue);
     if (!s.queue) return fail(v,"Not enough RAM");
+    if (v->bits==16 && v->mirrored && v->conflict && !v->clipped && v->limit<=0xfff0)
+        s.remaining=calloc(v->limit,sizeof *s.remaining);
     s.queue[s.pending++]=(struct dir){v->root_cluster,0};
     while (s.pending) {
         struct dir d=s.queue[--s.pending];
         ++v->result.dirs;
-        if (!directory(&s,d)) { free(s.queue); return false; }
+        if (!directory(&s,d)) { free(s.remaining); free(s.queue); return false; }
     }
     free(s.queue);
+    if (s.remaining) {
+        reconstruct(&s);
+        free(s.remaining);
+    }
     for (uint32_t c=2;c<v->limit;c++) {
         uint32_t next=link_at(v,c);
         if (next==bad(v)) { v->result.bad++; issue(&s,"Marked bad",c); continue; }
@@ -268,6 +292,10 @@ bool fa_scan(const struct fa_io *io,struct fa_volume *v,FILE *report,bool deep)
         !v->errors && !r->lost && !r->bad;
     if (report) fprintf(report,"Sectors %lu, sectors/cluster %u, FAT sectors per copy %lu, data LBA %lu\n",
         (unsigned long)v->sectors,v->spc,(unsigned long)v->size,(unsigned long)v->data);
+    if (report && v->proposed)
+        fprintf(report,"Offline FAT16 candidate: %u conflicts checked against ownership and length, "
+                "%u unreferenced clusters to preserve. Use fat-rebuild on a logical image. No cart writes.\n",
+                v->conflict,v->fragments);
     if (report && v->clipped) fputs("BPB exceeds FAT capacity. Bounded read-only scan.\n",report);
     if (report && v->differ) fputs("Chain counts use the union of missing links. Conflicting links use FAT1 for inspection only.\n",report);
     if (report) fprintf(report,"FAT%u, %u copies, %u differences, %u conflicts, %u files, %u directories\n"

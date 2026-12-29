@@ -269,7 +269,8 @@ void nrio_fat_screen(void)
         const char *state=io.legacy?"Legacy volume. Read only.":
             weak?"ECC issues. Back up first.":current.clipped?"FAT bounds limited. Read only.":
             resume?"Partial FAT repair found.":prior==FA_REPAIRED?"Previous repair matches.":
-            fix?"Missing FAT links found.":current.conflict?"Conflicting links. Read only.":
+            fix?"Missing FAT links found.":current.proposed?"PC rebuild. See report.":
+            current.conflict?"Conflicting links. Read only.":
             current.errors || r->lost || r->bad?"Issues found. See report.":"No structural errors found.";
         snprintf(body,sizeof body,"%s\n%s\n%s%s%s%sKeep REPORT.TXT on SD.",state,
             io.legacy?"Repeated reads. No ECC scan.":"Map checked on each read.",

@@ -22,6 +22,18 @@ The modern NRIO driver checks the physical translation and error correction code
 
 On supported older NRIO carts, the checker uses the read-only legacy browser map and repeated reads. It never writes to that layout. A clipped volume means the boot sector advertises more clusters than the table can address. The scan stays within the available entries. Unreadable maps, unsupported layouts or insufficient memory can stop a scan. A failed scan is never a reason to format.
 
+## Rebuild a conflicted FAT16 image on a PC
+
+When the checker shows **PC rebuild**, read the report first. The on-cart repair option remains limited to unambiguous missing links. The desktop tool works on a copy and never writes to a cartridge.
+
+1. Make a **logical** image with **Utility Menu → More tools → DLDI Menu → Dump FAT image** in DSi mode. Keep `sd:/nrioFiles/nrio_fatimage_dump.bin`. In the EeviCart kit, close the emulator and run **Export-Dumps.cmd**. A raw NAND dump uses a different layout.
+2. Run `fat-rebuild.exe nrio_fatimage_dump.bin` for a preview. To save a recovery, run `fat-rebuild.exe nrio_fatimage_dump.bin Recovered` with a new folder name. Allow space for another volume and any fragments.
+3. Use `Recovered/rebuilt.img` to extract files. Keep the original and all `cluster-N.chk` files private. Each fragment contains one unreferenced cluster, including possible slack. Its number identifies the original cluster. Check recovered saves and files against independent backups before using them. Never flash a logical FAT image as raw NAND.
+
+The solver reserves directory chains and file heads, then uses exact file lengths, observed end markers and exclusive cluster ownership to eliminate impossible links. If both choices remain plausible, directory chains disagree, or the work limit is reached, it declines to produce a candidate. Bad clusters and clipped volumes are excluded. The tool rebuilds both tables in the copy, saves unowned allocations separately before freeing them, and clears an unmatched stock `FLASHFORMAT` boot label. It compares the output to the expected bytes and rescans it before renaming `rebuilt.part`. A valid chain cannot prove that the original file contents are correct.
+
+Build on Linux with `tools/build-fat-rebuild.sh` and run `python3 tests/fat-rebuild.py`. For Windows x64 cross-compilation, set `CC=x86_64-w64-mingw32-gcc-posix` and `CXX=x86_64-w64-mingw32-g++-posix` and pass `-static -s` to the build script.
+
 ## Repair and undo
 
 Back up important files and saves independently. Only use a repair on a cart whose files you can afford to recover from backup. A repair changes allocation metadata, which can affect access to many files.

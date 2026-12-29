@@ -21,6 +21,9 @@ struct fa_counts {
 struct fa_volume {
     uint8_t boot[512], *fat[2], *mark;
     uint32_t sectors, size, start, root, root_entries, data, limit, root_cluster;
+    // Read-only FAT16 reconstruction. Zero entries denote unowned clusters.
+    uint16_t *proposed;
+    unsigned fragments;
     unsigned bits, copies, active, spc, differ, conflict, recoverable, errors;
     bool mirrored, clipped, eligible, complete;
     struct fa_counts result;
