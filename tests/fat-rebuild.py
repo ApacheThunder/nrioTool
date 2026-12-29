@@ -89,5 +89,45 @@ with tempfile.TemporaryDirectory() as td:
     run(test, 'stock-label', True)
     test[65*512+32:65*512+44] = b'FLASHFORMAT\x08'
     run(test, 'root-label', True)
+    # Repeat with both mirrors damaged in different ways. A unique
+    # alternative must retain the same bytes and preserve orphan data.
+    for side in range(2):
+        for invalid in (1, 2, 8130, 0xfff0, 0xfff6):
+            test = make_image()
+            link(test, side, 2, invalid)
+            run(test, f'invalid-{side}-{invalid}', True)
+        test = make_image()
+        link(test, side, 2, 4)
+        link(test, 0, 4, 2)
+        link(test, 1, 4, 2)
+        run(test, f'back-edge-{side}', True)
+        # A directory cluster may never be borrowed as the file tail.
+        entry = 65*512+32
+        test[entry:entry+12] = b'FOLDER     \x10'
+        struct.pack_into('<H', test, entry+26, 4)
+        test[68*512:69*512] = bytes(512)
+        link(test, 0, 4, 65535)
+        link(test, 1, 4, 65535)
+        # When the active FAT sends a file through a directory the
+        # directory walk is incomplete. Refuse to guess its contents.
+        run(test, f'directory-crosslink-{side}', side == 1)
+        link(test, side, 2, 65535)
+        run(test, f'directory-owned-{side}', True)
+        link(test, side, 4, 5)
+        run(test, f'directory-fork-{side}', False)
+        test = make_image()
+        link(test, side, 2, 65535)
+        link(test, 1-side, 5, 65527)
+        run(test, f'orphan-bad-{side}', False)
+        for length in (0, 0xffffffff):
+            test = make_image()
+            link(test, side, 2, 65535)
+            struct.pack_into('<I', test, 65*512+28, length)
+            run(test, f'length-{side}-{length}', False)
+        for cluster in (0, 1):
+            test = make_image()
+            link(test, side, 2, 65535)
+            link(test, side, cluster, 0)
+            run(test, f'reserved-{side}-{cluster}', False)
     print('PASS reversed mirrors, exact length, missing links, competing heads, ambiguous forks, '
           'loops, bad blocks, truncated input, fragments and overwrite protection')

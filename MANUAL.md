@@ -362,6 +362,16 @@ Unicorn installed to test RAM staging and the adapter checks.
 
 ## Build
 
+For a clean candidate on Linux or in the devkitPro MSYS2 shell, set `DEVKITPRO` and `DEVKITARM`, then run this from the nrioTool repository. Use a new output path without spaces, with Git, Make, Python 3 and the legacy libraries available.
+
+```sh
+bash tools/build-candidate.sh ../XuluMenu /path/to/legacy-libnds ../candidate
+```
+
+The script checks out both committed HEAD revisions in new folders. It ignores local changes and previous build outputs, builds the current XuluDisk and embeds that same file in nrioTool. It checks the SD archive before listing hashes in `candidate.txt`. The support report build time uses the last ARM9 source commit in UTC for reproducibility. This creates a development kit. Keep the historical firmware separate. Only distribute the tested SD archive and its matching release information.
+
+Run `sh tests/cart-replay.sh` on Linux after building. Pass an absolute path to a private DS-Linker main-data capture for legacy browser testing. The separate formatter test accepts interleaved main and spare pages. Both tests simulate writes locally.
+
 Set `DEVKITPRO` and `DEVKITARM` for devkitARM and add the devkitPro tools to `PATH`. The asset packer uses Python 3 with its standard `zlib` module, and the ARM9 build needs devkitPro’s `nds-zlib` package. The tested build uses libnds 1.8.3 and libfat-nds 1.1.5 in a shared legacy SDK directory. Run this from the repository root.
 
 ```sh
