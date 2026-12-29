@@ -481,12 +481,17 @@ Press **A** to read the active 256 KiB window twice and save two verified
 copies to a new `sd:/BATTnnn` folder. These files can contain private save
 data. Uniform data and unstable reads cannot establish a baseline.
 
-Power off and wait for the interval you want to test. Start nrioTool
+Power off, remove the cartridge, and record the time. Reinsert it after the interval you want to test. Start nrioTool
 directly from SD with the same N-Card. Avoid launching a game or another
 menu that restores SRAM. Press **X** here to compare against the highest
 numbered folder. The tool cannot identify the physical cart or measure
 the time spent powered off. A match covers only this interval. A change
 can also mean another program wrote SRAM. Neither action writes the cart.
+The check uses the raw save window and does not require a working FAT mount.
+On a mismatch it reports the number of changed bytes and bits and the first
+changed offset. If all current bytes are identical, the result calls this
+out separately. Keep a verified baseline for an overnight or multi-day
+recheck. A pass does not measure battery voltage or predict remaining life.
 
 ### Review a region install offline
 

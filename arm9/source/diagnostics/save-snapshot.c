@@ -313,13 +313,15 @@ bool nrio_save_candidate(const struct save_review *r, const uint8_t *data, char 
 
 // The reference is never uploaded to the cart. Keep two verified copies so
 // damage to the SD baseline is not reported as a change in battery-backed RAM.
-static enum retention_result retention(bool capture, char folder[48], uint8_t *window)
+static enum retention_result retention(bool capture, char folder[48], uint8_t *window,
+                                        struct retention_report *report)
 {
     uint8_t *second = window + BANK_BYTES;
-    if (!nrio_read_save_window(window) || !nrio_read_save_window(second))
+    if (!nrio_read_raw_window(window) || !nrio_read_raw_window(second))
         return RETAIN_ERROR;
     if (memcmp(window, second, BANK_BYTES)) return RETAIN_UNSTABLE;
-    if (capture && uniform(window, BANK_BYTES, *window)) return RETAIN_UNIFORM;
+    report->uniform_now=uniform(window,BANK_BYTES,*window);
+    if (capture && report->uniform_now) return RETAIN_UNIFORM;
 
     DIR *dir = opendir("sd:/");
     if (!dir) return RETAIN_ERROR;
@@ -351,15 +353,26 @@ static enum retention_result retention(bool capture, char folder[48], uint8_t *w
     if (fclose(f) || !ok || uniform(second, BANK_BYTES, *second)) return RETAIN_ERROR;
     snprintf(path, sizeof path, "%s/RAM1.BIN", folder);
     if (!verify_sd(path, second, BANK_BYTES)) return RETAIN_ERROR;
-    return memcmp(window, second, BANK_BYTES) ? RETAIN_CHANGED : RETAIN_SAME;
+    for (unsigned i=0;i<BANK_BYTES;++i) {
+        unsigned diff=window[i]^second[i];
+        if (!diff) continue;
+        if (!report->changed_bytes) report->first_byte=i;
+        ++report->changed_bytes;
+        while (diff) {
+            ++report->changed_bits;
+            diff &= diff-1;
+        }
+    }
+    return report->changed_bytes ? RETAIN_CHANGED : RETAIN_SAME;
 }
 
-enum retention_result nrio_retention(bool capture, char folder[48])
+enum retention_result nrio_retention(bool capture, char folder[48], struct retention_report *report)
 {
     folder[0] = 0;
+    *report=(struct retention_report){0};
     uint8_t *window = malloc(2 * BANK_BYTES);
     if (!window) return RETAIN_ERROR;
-    enum retention_result result = retention(capture, folder, window);
+    enum retention_result result = retention(capture, folder, window, report);
     free(window);
     return result;
 }

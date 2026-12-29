@@ -10,6 +10,7 @@
 #include "file-browser/folder-copy.h"
 #include "bank-setup.h"
 #include "cart/slot1-watch.h"
+#include "cart/cart-probe.h"
 #include "udisk/menu/udisk-setup.h"
 #include "ui/ui.h"
 #include "../../nrio-driver/card/bus.h"
@@ -346,28 +347,32 @@ void nrio_retention_menu(void)
 {
     const char *title = "SRAM battery check";
     TopDebugOverlayBegin();
-    OperationPage(true, title, "Reads 256 KiB twice.\nNo cart writes.\n#Between checks\nPower off and wait.\nStart nrioTool from SD.\nUse the same cart.\nDo not start a game.", "", NULL);
+    OperationPage(true, title, "Reads 256 KiB twice.\nNo cart writes.\n#Between checks\nPower off. Remove cart.\nWait, then reinsert.\nStart nrioTool from SD.\nUse the same cart.\nDo not start a game.", "", NULL);
     OperationPage(false, title, "A  Save new baseline to SD\nX  Compare latest baseline\n!Other use may change SRAM.", "A Save   X Compare   B Back", NULL);
     unsigned k = key(KEY_A | KEY_X | KEY_B);
     if (k == KEY_A || k == KEY_X) {
         OperationPage(false, title, "Reading SRAM twice...\nChecking SD files...", "Please wait", NULL);
         char folder[48] = {0};
         enum retention_result result = RETAIN_ERROR;
-        if (nrioTool_check_cart_filesystem() == NRIO_CART_FS_READY && nrioTool_mount_report_cart()) {
-            result = nrio_retention(k == KEY_A, folder);
-            nrioTool_unmount_setup_cart();
-        }
+        struct retention_report report={0};
+        // Read the save window directly. A bad FAT must not block the test.
+        if (nrio_slot1_allowed() && !nrio_slot1_changed() && !nrio_cart_probe_is_foreign())
+            result = nrio_retention(k == KEY_A, folder, &report);
         const char *text;
         switch (result) {
         case RETAIN_CAPTURED: text = "Baseline verified.\nPower off, wait, then compare."; break;
         case RETAIN_SAME: text = "All 256 KiB match.\nOnly tests the time elapsed."; break;
-        case RETAIN_CHANGED: text = "!SRAM changed.\nCheck for other cart use.\nBattery loss is possible."; break;
+        case RETAIN_CHANGED: text = report.uniform_now ? "!Now all one value." : "!SRAM changed."; break;
         case RETAIN_UNIFORM: text = "!All bytes identical.\nNo useful baseline."; break;
         case RETAIN_UNSTABLE: text = "!SRAM reads disagree.\nResult inconclusive."; break;
         default: text = "!Check cart, SD and baseline.\nNo reliable result."; break;
         }
         char body[192];
-        snprintf(body, sizeof body, "%s\n%s", folder, text);
+        if (result==RETAIN_CHANGED) {
+            snprintf(body,sizeof body,"%s\n%s\nBytes %u, bits %u\nFirst offset 0x%05X\nOther use can change saves.\nBattery loss is possible.",
+                     folder,text,report.changed_bytes,report.changed_bits,report.first_byte);
+        } else
+            snprintf(body, sizeof body, "%s\n%s", folder, text);
         OperationPage(false, title, body, "A or B Back", NULL);
         key(KEY_A | KEY_B);
     }

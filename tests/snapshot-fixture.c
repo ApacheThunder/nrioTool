@@ -31,9 +31,14 @@ bool nrio_read_save_window(uint8_t *data)
 }
 
 static unsigned raw_reads;
-static bool fail_raw, mismatch;
+static bool fail_raw, mismatch, retention_test;
 bool nrio_read_raw_window(uint8_t *data)
 {
+    if (retention_test) {
+        assert(reads[2]<2);
+        memcpy(data,memory[2][reads[2]++],BANK_BYTES);
+        return true;
+    }
     assert(raw_reads < 2);
     memset(data, 0xff, BANK_BYTES);
     if (raw_reads++ && mismatch) data[BANK_BYTES-1] = 0;
@@ -56,28 +61,37 @@ int main(int argc, char **argv)
         return 0;
     }
     if (!strcmp(argv[1], "retention")) {
+        retention_test=true;
+        struct retention_report report;
         char folder[48];
-        assert(nrio_retention(true, folder) == RETAIN_UNIFORM);
+        assert(nrio_retention(true, folder, &report) == RETAIN_UNIFORM);
         memory[2][0][BANK_BYTES-1] = 1;
         reads[2] = 0;
-        assert(nrio_retention(true, folder) == RETAIN_UNSTABLE);
+        assert(nrio_retention(true, folder, &report) == RETAIN_UNSTABLE);
         memory[2][1][BANK_BYTES-1] = 1;
         reads[2] = 0;
-        assert(nrio_retention(false, folder) == RETAIN_ERROR);
+        assert(nrio_retention(false, folder, &report) == RETAIN_ERROR);
         reads[2] = 0;
-        assert(nrio_retention(true, folder) == RETAIN_CAPTURED);
+        assert(nrio_retention(true, folder, &report) == RETAIN_CAPTURED);
         assert(!strcmp(folder, "sd:/BATT000"));
         reads[2] = 0;
-        assert(nrio_retention(false, folder) == RETAIN_SAME);
+        assert(nrio_retention(false, folder, &report) == RETAIN_SAME);
+        assert(!report.changed_bytes && !report.changed_bits);
         memory[2][1][0] = memory[2][0][0] = 42;
         reads[2] = 0;
-        assert(nrio_retention(false, folder) == RETAIN_CHANGED);
+        assert(nrio_retention(false, folder, &report) == RETAIN_CHANGED);
+        assert(report.changed_bytes==1 && report.first_byte==0 && report.changed_bits==3);
+        memset(memory[2],0,sizeof memory[2]);
+        reads[2]=0;
+        assert(nrio_retention(false,folder,&report)==RETAIN_CHANGED && report.uniform_now);
+        assert(report.first_byte==BANK_BYTES-1 && report.changed_bytes==1 && report.changed_bits==1);
+        memory[2][1][0]=memory[2][0][0]=42;
         reads[2] = 0;
-        assert(nrio_retention(true, folder) == RETAIN_CAPTURED);
+        assert(nrio_retention(true, folder, &report) == RETAIN_CAPTURED);
         assert(!strcmp(folder, "sd:/BATT001"));
         assert(!truncate("sd:/BATT001/RAM1.BIN", BANK_BYTES - 1));
         reads[2] = 0;
-        assert(nrio_retention(false, folder) == RETAIN_ERROR);
+        assert(nrio_retention(false, folder, &report) == RETAIN_ERROR);
         puts("PASS SRAM retention");
         return 0;
     }

@@ -22,5 +22,9 @@ void nrio_snapshot_menu(void);
 
 enum retention_result { RETAIN_ERROR, RETAIN_UNSTABLE, RETAIN_UNIFORM, RETAIN_CAPTURED,
                         RETAIN_SAME, RETAIN_CHANGED };
-enum retention_result nrio_retention(bool capture, char folder[48]);
+struct retention_report {
+    unsigned changed_bytes, changed_bits, first_byte;
+    bool uniform_now;
+};
+enum retention_result nrio_retention(bool capture, char folder[48], struct retention_report *report);
 void nrio_retention_menu(void);
