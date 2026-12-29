@@ -4,13 +4,14 @@ import argparse
 import hashlib
 import posixpath
 import re
+import runpy
 from pathlib import Path
 import struct
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
-DISK = "cc2e50b2d88c00cb86310b288a1c3cca95215d9a631c9fcda33a2e40c1560b30"
+check_disk = runpy.run_path(str(ROOT / "prepare_nitrofs.py"))["check_disk"]
 
 
 def digest(data):
@@ -96,9 +97,12 @@ def package(menu, output):
     for name in ("xmenu.dat", "xulumenu.dsi"):
         if files[name] != (menu / name).read_bytes():
             raise ValueError(f"rebuild nrioTool with current {name}")
+    if "XuluDisk-063.nds" not in files:
+        raise ValueError("Rebuild nrioTool with NRIO_XULUDISK_FILE set to the standalone XuluDisk.nds")
     disk = files["XuluDisk-063.nds"]
-    if digest(disk) != DISK:
-        raise ValueError("expected the reviewed XuluDisk 0.6.3 build")
+    check_disk(disk)
+    if disk != (menu / "XuluDisk.nds").read_bytes():
+        raise ValueError("Embedded firmware differs from the standalone XuluDisk.nds")
     gm9 = (ROOT / "nrioFiles/GM9Nrio.nds").read_bytes()
     packed = files["GM9Nrio.z"]
     header = struct.pack("<8sII", b"NRIOGM01", len(gm9), zlib.crc32(gm9))
@@ -111,6 +115,7 @@ def package(menu, output):
             "save-banks.md":ROOT/"docs/save-banks.md",
             "library-checks.md":ROOT/"docs/library-checks.md"}
     docs["LICENSE-nds-bootstrap.txt"] = menu / "third_party/nds-bootstrap/LICENSE"
+    docs["filesystem-check.md"] = ROOT / "docs/filesystem-check.md"
     docs["OFL.txt"] = menu / "assets/fonts/OFL.txt"
     docs["firmware-build.md"] = menu / "tools/firmware/README.md"
     docs["dual-replay.md"] = menu / "dual/REPLAY.md"
@@ -121,6 +126,7 @@ def package(menu, output):
     # The SD kit keeps guides and notices together, unlike the source tree.
     folder = "SD/nrioFiles/docs/"
     for name, old, new in (
+        ("bridge.md", "../README.md#install", "https://github.com/ApacheThunder/XuluMenu#install"),
         ("bridge.md", "../USB-MOUNT-LICENSES.txt", "USB-MOUNT-LICENSES.txt"),
         ("bridge.md", "../tools/firmware/README.md", "firmware-build.md"),
         ("dual-map.md", "../dual/REPLAY.md", "dual-replay.md"),
