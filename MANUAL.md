@@ -8,7 +8,7 @@ working cart filesystem over USB with a Slot-2 writer.
 
 ## First setup on DSi
 
-Put `nrioTool.nds` at the root of the DSi SD and open **Check Cart**. On the summary, press **A Next** for [Guided Setup](docs/update-and-format.md#guided-setup) when offered. **B** leaves the report.
+Put `nrioTool.nds` at the root of the DSi SD and open **Check Cart**. On the summary, press **A Next** for [Guided Setup](docs/update-and-format.md#guided-setup) when offered. **START** opens the [filesystem checker](docs/filesystem-check.md) on DSi. **B** leaves the report.
 
 1. Copy files to SD, take a save snapshot and export a recovery bundle. Check the copies on a PC before choosing **Continue after backup**.
 2. Follow the recommendation for the detected layout. A compatible filesystem goes straight to XuluMenu. On a supported older layout the guide offers a firmware review first. If your cart is unfamiliar, choose [Manual setup / recovery](docs/update-and-format.md#manual-setup-and-recovery) to review boot repair, firmware, formatting and menu installation options.
@@ -253,6 +253,8 @@ before confirming.
 `DSYSTEM/XULU.INI`. Use **D-pad Up/Down** to select an option, **D-pad Left/Right**
 to change it, START to save and B to cancel. Saving verifies a temporary
 copy, rotates the previous settings to `XULU.CBK` and checks the final file.
+
+**Separate saves** defaults to Off. Updated XuluMenu builds use `Game.SAV` in both launch modes for compatible enhanced games. Turn this on to retain an independent `.dsi.SAV`. Resolve conflicts in XuluMenu.
 
 **Check game data** defaults to On. Turn it off to skip the full scan on banked game launches. This can miss damaged data. Hold L while launching with A to check once. Install the updated XuluMenu for this setting to take effect.
 Choose the theme in XuluMenu. The editor preserves the theme and unknown keys.

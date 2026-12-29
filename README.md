@@ -30,7 +30,7 @@ Press **↑ / ↓** to select, **A** to open and **B** to go back. On the touchs
 | **Dump Cart Data** | [Dump the main, safe-mode, bootleg or uDisk SRL](MANUAL.md#dump-srls), export the banner or capture raw NAND. |
 | **File Browser** | Browse volumes, copy folders and [resume interrupted copies](MANUAL.md#retrying-interrupted-browser-copies). |
 | **Saves** | Take [read-only snapshots](#read-only-save-snapshots), check SRAM retention and [inspect 4 Mbit save banks](docs/save-banks.md). |
-| **Diagnostics** | [Check NAND health](docs/diagnose-and-back-up.md), review the boot layout and export a [library report](docs/library-checks.md). |
+| **Diagnostics** | [Check the filesystem](docs/filesystem-check.md), [check NAND health](docs/diagnose-and-back-up.md), review the boot layout and export a [library report](docs/library-checks.md). |
 | **Recovery** | [Export a recovery bundle](docs/diagnose-and-back-up.md#export-a-recovery-bundle) or [restore an unbootable cart](docs/recover-a-bricked-cart.md). |
 
 ### Install XuluMenu and XuluDisk

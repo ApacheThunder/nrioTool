@@ -47,6 +47,13 @@
 #include "native/launch-status.h"
 #include "twl-launch.h"
 #include "native/launch.h"
+#ifdef XULU_MENU
+#include "share-save.h"
+extern "C" {
+#include "native/save-files.h"
+#include "native/save-type.h"
+}
+#endif
 
 #ifndef XULU_BRIDGE
 using namespace std;
@@ -96,6 +103,71 @@ static void waitForBack() {
     do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & keys);
 }
 
+#ifdef XULU_MENU
+static unsigned saveChoiceKeys(unsigned keys) {
+    do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & keys);
+    for (;;) {
+        swiWaitForVBlank();
+        scanKeys();
+        unsigned k=keysDown()&keys;
+        if (k && !(k&(k-1))) return k;
+    }
+}
+
+static void showSaveTime(const char *mode,const struct stat &st) {
+    char date[20]="Time unknown";
+    struct tm t;
+    if (gmtime_r(&st.st_mtime,&t)) strftime(date,sizeof date,"%Y-%m-%d %H:%M",&t);
+    printf("%s  %s\n",mode,date);
+}
+
+static saves::Pick pickSave(const char *rom,const struct stat *ds,const struct stat &dsi,bool equal) {
+    using saves::Pick;
+    ui::clearConsole();
+    const char *leaf=strrchr(rom,'/');
+    printf("Share DS and DSi saves?\n%.26s\n",leaf?leaf+1:rom);
+    if (ds) showSaveTime("DS ",*ds);
+    showSaveTime("DSi",dsi);
+    Pick pick=ds?Pick::DS:Pick::DSi;
+    if (ds && !equal) {
+        puts("Progress differs. No merge.\nBoth files will be backed up.\nLeft  DS     Right  DSi\nB  Cancel");
+        unsigned key=saveChoiceKeys(KEY_LEFT|KEY_RIGHT|KEY_B);
+        if (key==KEY_B) return Pick::Cancel;
+        pick=key==KEY_LEFT?Pick::DS:Pick::DSi;
+        ui::clearConsole();
+        puts(pick==Pick::DS?"Keep DS progress?":"Keep DSi progress?");
+        showSaveTime(pick==Pick::DS?"DS ":"DSi",pick==Pick::DS?*ds:dsi);
+    } else puts(equal?"Both files match.":"Use existing DSi save?");
+    puts("Verify backups, then use .SAV\nin both modes. The old\n.dsi.SAV moves to backups.\nA  Confirm    B  Cancel");
+    if (saveChoiceKeys(KEY_A|KEY_B)!=KEY_A) return Pick::Cancel;
+    puts("Backing up. Keep power on.");
+    return pick;
+}
+
+static bool prepareShared(const char *file,XuluNdsKind kind) {
+    xulu_set_shared_save(false);
+    if (kind!=XULU_NDS_TWL_ENHANCED || browser::prefs.value[browser::SeparateDSiSaves]) return true;
+    uint8_t header[0x160];
+    FILE *f=fopen(file,"rb");
+    bool ok=f && fread(header,1,sizeof header,f)==sizeof header && !ferror(f);
+    if (!f || fclose(f) || !ok) { puts("Cannot read game header."); waitForBack(); return false; }
+    if (header[18]!=2 || header[0x96] || header[0x97]) return true;
+    unsigned type=xulu_launch_selector(file,header+12);
+    if (!type) return true;
+    browser::Path path;
+    if (file[0]!='/' && strncmp(file,"fat:/",5)) {
+        if (!browser::absoluteName(file,path)) { puts("Save path too long."); waitForBack(); return false; }
+        file=path;
+    }
+    bool cancelled=false;
+    const char *error=saves::share(file,header,type,pickSave,time(nullptr),cancelled);
+    if (error) { puts(error); waitForBack(); return false; }
+    if (cancelled) return false;
+    xulu_set_shared_save(true);
+    return true;
+}
+#endif
+
 static bool ConfirmTwlFallback() {
 	ui::clearConsole();
 	puts("DSi-only header detected.\n");
@@ -142,6 +214,7 @@ int FileBrowser() {
 		bool dsOnce=false;
 		string filename = browseForFile(extensionList, selected, &dsOnce);
 #ifdef XULU_MENU
+        xulu_set_shared_save(false);
         ar_selected.count=0;
         ar_native=0;
 #endif
@@ -152,7 +225,7 @@ int FileBrowser() {
 #ifdef XULU_MENU
             if (kind==XULU_NDS_RETAIL || kind==XULU_NDS_TWL_ENHANCED) {
                 ar_native=kind==XULU_NDS_TWL_ENHANCED && !dsOnce && !browser::forceDS(filename.c_str());
-                if (!chooseCodes(filename.c_str())) continue;
+                if (!chooseCodes(filename.c_str()) || !prepareShared(filename.c_str(),kind)) continue;
             }
 #endif
 			if (kind == XULU_NDS_HOMEBREW) {
@@ -198,7 +271,7 @@ int FileBrowser() {
 			XULU_STEP("Loading...");
 			swiWaitForVBlank();
 #ifdef XULU_MENU
-            if (!chooseCodes(argarray[0].c_str())) continue;
+            if (!chooseCodes(argarray[0].c_str()) || !prepareShared(argarray[0].c_str(),kind)) continue;
 #endif
 			xulu_launch_native_game(argarray[0].c_str());
 		} else if (kind != XULU_NDS_TWL_ONLY || ConfirmTwlFallback()) {

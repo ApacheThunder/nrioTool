@@ -19,8 +19,8 @@
 
 Highlight a retail game in the graphical browser and press the **R shoulder
 button**. Check the game code, mode and save filename before choosing an
-action. DS and DSi saves have separate lists. Switching mode with **X**
-changes the save being managed for an enhanced game.
+action. With shared saves, both modes use the DS backup list. Turn on
+**Separate saves** and select DSi mode to access the original DSi backup list.
 
 - To back up, select **Create verified backup**, press **A**, then press
   **A** again to confirm. The menu reads the original twice and checks
@@ -83,7 +83,7 @@ No additional secure-area test is performed.
 
 If a DSi-enhanced game fails the browser's DSi save check but can use
 the DS path, the warning offers **A — DS mode once**. **B** goes back.
-The choice applies to that launch only and uses the separate DS save.
+The choice applies to that launch only and uses `Game.SAV`.
 It leaves the stored launch setting unchanged. Normal DS save checks
 still apply. The option is unavailable for DSi-only games, unsupported
 NAND saves and files over the map limit.
@@ -95,10 +95,29 @@ browser, the footer shows which mode **A** will launch. Choose **DSi
 (default)** to remove the override. Booting the N-Card in DS mode already
 uses the DS path.
 
-DS mode uses `Game.SAV`. DSi mode uses `Game.dsi.SAV` beside the game
-and may initialize it from the DS save on first use. Later changes do
-not sync. Switching modes never renames or merges these files. Native
-DSi 4 Mbit saves require a compatible ARM7 save handler and memory layout. If the DS launch reports an
+### Shared saves
+
+Compatible DS-enhanced games, including Black 2 and White 2, use **one
+`Game.SAV`** beside the game in both modes by default. Update both launchers.
+Finish any pending save first. If progress is missing, take a read-only
+snapshot in nrioTool before launching the game again.
+
+On first shared launch, XuluMenu checks for an older `Game.dsi.SAV`.
+If both files differ, **Left** chooses the DS file and **Right** chooses the DSi file.
+The timestamps are hints only. **A** confirms and **B** cancels. Keep an
+independent copy if you are unsure which save to keep. Progress is never merged.
+
+XuluMenu backs up the existing files under `DSYSTEM/BACKUPS`, verifies the
+selected `Game.SAV`, then retires the old live `.dsi.SAV`. If only the DSi
+file exists, confirm its transfer to `.SAV`. On an error, keep the saves,
+backups, journal and any `.xulu-old` or `.xulu-new` files together.
+
+To maintain independent progress, turn **START → Separate saves** on and
+press **START** to save. DS uses `Game.SAV`. Native DSi uses `Game.dsi.SAV`,
+which may be seeded from `Game.SAV` on first use. DSi-only games keep their
+own save path. Homebrew and cartridge NAND saves are unchanged.
+
+Native DSi 4 Mbit saves require a compatible ARM7 save handler and memory layout. If the DS launch reports an
 unsupported save layout, press **B** to protect your progress.
 
 The browser stores up to 16 DS overrides by full path as `DSMode` rows
@@ -160,6 +179,7 @@ used to store browser preferences.
 | Logging | 0 | Optional launch diagnostics |
 | SaveDetails | 0 | Show the retail save profile and on-disk size |
 | AutoXMenu | 1 | Try xmenu.dat after the overrides and numbered slots on DS cart boot |
+| SeparateDSiSaves | 0 | Use one save for both modes. Set to 1 for independent DSi progress. |
 | CheckGameData | 1 | Check game data on banked launches. Off skips the full scan and can miss damaged data. Hold L while launching to check once. |
 | Theme | Default, then built-in | Empty selects DSYSTEM, a single dot selects built-in, otherwise the subfolder name |
 
@@ -230,7 +250,7 @@ launches. It never rewrites the shared save database. A matching handler
 alone does not mean a game uses 4 Mbit Flash. Keep the default unless
 you know the save type and have backed up progress.
 
-- A valid existing `.dsi.SAV` takes priority. For other titles outside
+- With **Separate saves** on, a valid existing `.dsi.SAV` takes priority. For other titles outside
   the Black and White profiles, first launch copies an existing 512 KiB
   `.SAV` once, or creates an erased 512 KiB image if both files are absent.
   A malformed existing file stops setup. Reopen XuluMenu after saving.
@@ -258,7 +278,7 @@ you know the save type and have backed up progress.
 | French White | IRAF | Local replay with synthetic saves |
 
 The ROM filename determines the save filenames. For example, `White.nds`
-uses `White.SAV` in DS mode and `White.dsi.SAV` in native DSi mode.
+uses `White.SAV` in both modes by default. Separate saves use `White.dsi.SAV` in native DSi mode.
 Keep the same basename for the ROM and its saves. Avoid a sibling named
 `White.dsi.nds` because the two games would share a save filename.
 
@@ -268,7 +288,7 @@ Keep the same basename for the ROM and its saves. Avoid a sibling named
    **D-pad Left/Right** on **Launch mode** to choose **DSi (default)**.
    Press **A** to save. A previously stored DS override stays in effect
    until you change it.
-3. Launch with **A**. The first native launch seeds `White.dsi.SAV` from
+3. Launch with **A**. With **Separate saves** on, the first native launch seeds `White.dsi.SAV` from
    `White.SAV`. If the DSi file already exists, the launcher uses it. Keep
    both files together. They must identify the same trainer.
 4. Wait for in-game saving to finish before powering off. Reopen this

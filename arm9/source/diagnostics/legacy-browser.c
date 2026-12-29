@@ -205,3 +205,9 @@ void nrio_legacy_unmount(void)
 }
 
 bool nrio_legacy_used_one_fat(void) { return volume && volume->single_fat; }
+
+bool nrio_legacy_sector(uint32_t sector,uint8_t *data)
+{
+    return volume && legacy_read_sectors(volume,sector,1,data);
+}
+uint32_t nrio_legacy_sectors(void) { return volume ? volume->sectors : 0; }

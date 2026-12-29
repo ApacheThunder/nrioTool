@@ -163,6 +163,10 @@ reports contiguous runs. The mounted DLDI interface does not expose
 physical NAND addresses. This is not a physical map preview, a
 compatibility guarantee, or a launcher.
 
+## Check the filesystem
+
+On a DSi with SD access, press **START** in Check Cart for a [read-only filesystem scan, orphan export and FAT repair review](filesystem-check.md). Keep the report and any backups on SD. Press **B** before confirming if you only want a report.
+
 ## Check NAND health
 
 Press **Y** in Check Cart when the scan is available. It does not erase or program NAND. On independent storage it can save `NAND-HEALTH.TXT`. Marked blocks or repeat read errors help narrow down the issue. A clean read-only scan does not prove that a block will accept writes, and the scan does not remap anything.

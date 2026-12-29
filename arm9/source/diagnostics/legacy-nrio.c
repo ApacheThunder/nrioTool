@@ -19,7 +19,7 @@ static bool stable(struct legacy_volume *v, uint32_t sector, unsigned count, voi
 
 // In live mode read one B7 map sector per 128 pointers. Snapshot mode
 // never mixes addresses from another map, even on a failed read.
-static bool read_sectors(struct legacy_volume *v, unsigned lba, unsigned count, void *output)
+bool legacy_read_sectors(struct legacy_volume *v, unsigned lba, unsigned count, void *output)
 {
     uint8_t *out=output;
     if (!count || lba>=v->sectors || count>v->sectors-lba) return false;
@@ -74,7 +74,7 @@ bool legacy_open(struct legacy_volume *v, bool snapshot)
             return false;
     }
     uint8_t boot[512] __attribute__((aligned(4)));
-    if (!read_sectors(v,0,1,boot) || half(boot+510)!=0xaa55 || half(boot+11)!=512 ||
+    if (!legacy_read_sectors(v,0,1,boot) || half(boot+510)!=0xaa55 || half(boot+11)!=512 ||
         memcmp(boot+54,"FAT16   ",8) || boot[16]!=2) return false;
     v->sectors=half(boot+19) ? half(boot+19) : word(boot+32);
     v->block=boot[13];
@@ -92,7 +92,7 @@ bool legacy_open(struct legacy_volume *v, bool snapshot)
     if (v->clusters>length*256) v->clusters=length*256;
     if (v->clusters<4087 || v->clusters>65526) return false;
     for (unsigned i=0;i<2;i++)
-        if (!read_sectors(v,reserved+i*length,length,v->fat[i]) ||
+        if (!legacy_read_sectors(v,reserved+i*length,length,v->fat[i]) ||
             v->fat[i][0]!=(0xff00|boot[21]) || v->fat[i][1]<0xfff8) return false;
     return true;
 }
@@ -143,7 +143,7 @@ int legacy_list(struct legacy_volume *v, uint16_t first, struct legacy_entry *ou
         unsigned base=c ? v->data+(c-2)*v->block : v->root;
         unsigned entries=c ? v->block*16 : v->root_entries;
         for (unsigned i=0;i<entries;i++) {
-            if (!(i%16) && !read_sectors(v,base+i/16,1,page)) return -1;
+            if (!(i%16) && !legacy_read_sectors(v,base+i/16,1,page)) return -1;
             const uint8_t *e=page+(i%16)*32;
             if (!e[0]) return (int)total;
             if (e[0]==229 || e[0]=='.') {name.left=255;continue;}
@@ -215,7 +215,7 @@ int legacy_file_read(struct legacy_volume *v,struct legacy_file *f,void *dst,uns
         unsigned sector=v->data+(c-2)*v->block+(pos%cluster_bytes)/512;
         unsigned skip=pos%512, n=LEGACY_CHUNK-pos%LEGACY_CHUNK;
         if (n>size-total) n=size-total;
-        if (!read_sectors(v,sector,(n+skip+511)/512,buffer)) return -1;
+        if (!legacy_read_sectors(v,sector,(n+skip+511)/512,buffer)) return -1;
         memcpy((uint8_t*)dst+total,(uint8_t*)buffer+skip,n);
         total+=n;
     }

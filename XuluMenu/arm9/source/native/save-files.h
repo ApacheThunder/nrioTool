@@ -6,6 +6,7 @@
 
 #define XULU_PAD_PATH "fat:/DSYSTEM/XULUPAD.BIN"
 
+void xulu_set_shared_save(bool enabled);
 bool xulu_create_fix(const char *, const uint8_t *, unsigned);
 bool xulu_write_fix(const char *, const uint8_t *, unsigned);
 

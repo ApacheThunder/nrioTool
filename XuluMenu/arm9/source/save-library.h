@@ -11,6 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "twl-launch.h"
+#include "../../dual/profiles.h"
 extern "C" {
 #include "native/save-record.h"
 }
@@ -135,13 +136,18 @@ inline bool validLeaf(const char *s) {
 struct Library {
     char live[260],old[280],stage[280],folder[96],code[5];
     uint32_t identity;
-    bool banked, nativeBW;
+    bool banked, nativeBW, shared;
     char restoreNote[280];
-    bool init(const char *rom,const uint8_t *header,bool enhanced,unsigned selector) {
-        nativeBW=enhanced && selector==4 && bw_title(header+12);
+    bool init(const char *rom,const uint8_t *header,bool enhanced,unsigned selector,bool share=false) {
+        shared=share && header[18]==2;
+        if (shared) enhanced=false;
+        nativeBW=(enhanced || shared) && selector==4 && bw_title(header+12);
         if (enhanced && selector==4) {
             struct stat st;
-            if (stat(rom,&st) || !S_ISREG(st.st_mode) || st.st_size<0 || (uint64_t)st.st_size>0x10000000 ||
+            uint32_t id=(uint32_t)header[12]|((uint32_t)header[13]<<8)|
+                        ((uint32_t)header[14]<<16)|((uint32_t)header[15]<<24);
+            const unsigned maxBytes=header[18]==2 && dual_lookup(id)?0x20000000:0x10000000;
+            if (stat(rom,&st) || !S_ISREG(st.st_mode) || st.st_size<0 || (uint64_t)st.st_size>maxBytes ||
                 (nativeBW && !bw_supported(rom,header+12,header[30],st.st_size))) return false;
         }
         if (!selector || selector>4 ||
@@ -264,7 +270,7 @@ struct Library {
             Image ds;
             char original[sizeof live];
             strcpy(original,live);
-            strcpy(original+strlen(original)-8,".SAV");
+            if (!shared) strcpy(original+strlen(original)-8,".SAV");
             if (!ds.load(original) || ds.size!=BW_SIZE || !bw_named_save(ds.data,(const uint8_t*)code) ||
                 !irai_same_trainer(ds.data,next.data)) return "Check DS save and trainer";
         }
@@ -287,7 +293,7 @@ struct Library {
             receipt.size=sizeof(note);
             receipt.data=(uint8_t *)malloc(receipt.size);
             if (receipt.data) memcpy(receipt.data,&note,receipt.size);
-            if (!receipt.data || !irai_note_valid(&note,(const uint8_t*)code) || !receipt.create(restoreNote)) {
+            if (!receipt.data || !irai_note_valid(&note,(const uint8_t*)code,shared) || !receipt.create(restoreNote)) {
                 unlink(stage);
                 return "Cannot record restore";
             }

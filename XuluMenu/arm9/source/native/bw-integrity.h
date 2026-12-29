@@ -93,7 +93,7 @@ static inline uint32_t irai_image_tag(const uint8_t *p)
     for (unsigned i=0;i<BW_SIZE;i++) h=(h^p[i])*16777619u;
     return h;
 }
-static inline bool irai_note_valid(const struct irai_restore_note *note, const uint8_t *code)
+static inline bool irai_note_valid(const struct irai_restore_note *note, const uint8_t *code, bool shared)
 {
     const char prefix[]="fat:/DSYSTEM/BACKUPS/";
     const char *rev=note->archive+sizeof(prefix)+3;
@@ -107,7 +107,7 @@ static inline bool irai_note_valid(const struct irai_restore_note *note, const u
            note->magic==0x31524958 && !note->archive[143] &&
            !strncmp(note->archive,prefix,sizeof(prefix)-1) &&
            !memcmp(note->archive+sizeof(prefix)-1,code,4) &&
-           !memcmp(rev+n,"-DSI-",5) &&
+           (shared ? !memcmp(rev+n,"-DS-",4) : !memcmp(rev+n,"-DSI-",5)) &&
            !strstr(note->archive,"..") && !strchr(note->archive+4,':') &&
            !strchr(note->archive,'\\');
 }

@@ -1,0 +1,39 @@
+# Check the N-Card filesystem
+
+On a DSi, launch nrioTool from SD with the N-Card inserted. Open **Check Cart** and press **START** on the report. The same checker is available in **Guided Setup → Back up first → Check filesystem** and **Utility Menu → Diagnostics → Check filesystem**.
+
+The first pass reads the cart and saves `REPORT.TXT` in a new `sd:/nrioFiles/FATnnn` folder. **B** returns without modifying the cart. Keep this folder if you need help with a damaged filesystem.
+
+| Button | When available | What happens |
+| --- | --- | --- |
+| A | After the first pass | Scan allocated file data too. This can take a while. Hold B to stop the scan. |
+| Y | Recoverable orphan clusters | Copy unowned chains to the SD report folder as `.CHK` fragments. |
+| X | Unambiguous missing links | Back up the boot sector and both FATs, then review a proposed repair. A recognized partial repair reuses the original backup. |
+| R | A matching undo file exists | Review a return to the previous FAT contents. |
+| B | At a review | Cancel without changing the cart. The SD backup remains available. |
+
+## Reading the results
+
+The checker reads FAT12, FAT16 and FAT32 volumes starting at logical sector zero with 512-byte sectors. It checks directory entries, long filename sequences, file sizes, cluster chains, duplicate ownership and loops. On mirrored volumes it compares entries in both tables. When one copy has a missing link, the scan follows the other copy in memory. Two different nonzero pointers are an unresolved conflict. When FAT32 mirroring is disabled, the selected FAT is used for inspection only.
+
+A lost cluster is allocated without a directory entry that reaches it. A recovered fragment may include unused bytes at the end of a cluster. Its filename identifies the first cluster in hexadecimal. Keep fragments private and inspect copies on a PC. The checker leaves the originals in place. It skips disputed links and never attaches recovered data to a game or save automatically.
+
+The modern NRIO driver checks the physical translation and error correction codes (ECC) for the sectors read. Corrected reads, retries and failures are reported. The deeper scan checks allocated file data for read errors. It cannot tell whether a game is a complete dump or a save contains valid progress. **Check Cart → Y** is still the separate NAND health scan.
+
+On supported older NRIO carts, the checker uses the read-only legacy browser map and repeated reads. It never writes to that layout. A clipped volume means the boot sector advertises more clusters than the table can address. The scan stays within the available entries. Unreadable maps, unsupported layouts or insufficient memory can stop a scan. A failed scan is never a reason to format.
+
+## Repair and undo
+
+Back up important files and saves independently. Only use a repair on a cart whose files you can afford to recover from backup. A repair changes allocation metadata, which can affect access to many files.
+
+X is offered only for a mirrored, modern layout where missing links have one unambiguous value and the combined chains pass the structural checks. Conflicting links, orphaned data, cross-links, bad clusters, directory issues or unreliable reads prevent automatic repair. The checker never guesses which file owns a shared cluster or truncates files.
+
+Review the differences in `REPORT.TXT`. Before confirmation, nrioTool creates and verifies `UNDO.BIN` on SD and checks that saves are idle. **Hold L + R and press A** to confirm. Keep power connected. The checker reopens the cart, checks the source again, writes only affected FAT sectors, reads each back and reopens the filesystem for final verification.
+
+Check **Before** and **After** on the upper screen after verification. A successful repair should show zero differences after reopening. Keep `REPORT.TXT` and `UNDO.BIN` together. Power off, boot nrioTool from SD again and repeat the scan. **Previous repair matches** means both FAT copies still match the repaired sectors in the backup plan. File changes can make the backup inapplicable.
+
+A failed write triggers a rollback attempt where the sector contents are still recognizable. If verification fails or power is lost, keep the SD folder and avoid launching games or changing files. Run the read-only scan again. **R** is offered only when the most recent undo file matches the layout and directory checks and each sector matches an expected state. If a scan identifies a partial repair, **X** reviews the remaining sectors and **R** reviews returning the changed sectors to their original contents. Both operations require confirmation. Undo deliberately restores the previous inconsistencies. A damaged sector or changed cart can prevent rollback. The backup is not a complete filesystem image.
+
+## Test status
+
+Software tests include simulated write failures, interruptions, mismatched backups, pending saves and cart changes. On disposable FAT12, FAT16 and FAT32 images, the repaired images matched the original bytes and passed fsck.fat. A read-only replay of a DS-Linker 1.23O capture found 351 files, 30 directories including the root, and 15 FAT differences. A disposable N-Card in melonDS also passed the on-device repair flow, cold restart and undo. The repair changed only the two bytes of the missing FAT16 link. The restored logical volume matched the original byte-for-byte. Physical repair and undo still need hardware verification.

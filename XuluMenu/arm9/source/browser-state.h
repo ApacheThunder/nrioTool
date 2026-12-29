@@ -4,10 +4,10 @@
 #include <strings.h>
 
 namespace browser {
-enum Option { Volume, Motion, Twelve, Touch, Resume, Chime, Logging, SaveDetails, AutoXMenu, BootVerbose, CheckGameData, Options };
-constexpr const char *settingKeys[]={"Volume","Motion","Clock12","Touch","Resume","Chime","Logging","SaveDetails","AutoXMenu","BootVerbose","CheckGameData"};
+enum Option { Volume, Motion, Twelve, Touch, Resume, Chime, Logging, SaveDetails, AutoXMenu, BootVerbose, CheckGameData, SeparateDSiSaves, Options };
+constexpr const char *settingKeys[]={"Volume","Motion","Clock12","Touch","Resume","Chime","Logging","SaveDetails","AutoXMenu","BootVerbose","CheckGameData","SeparateDSiSaves"};
 struct Preferences {
-    int value[Options]={4,1,0,1,1,1,0,0,1,0,1};
+    int value[Options]={4,1,0,1,1,1,0,0,1,0,1,0};
     char theme[96]="Default";
     bool firstTheme=true;
 };

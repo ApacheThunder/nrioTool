@@ -10,6 +10,7 @@
 #include <sys/statvfs.h>
 
 #include "boot-report.h"
+#include "fat-screen.h"
 #include "check-cart-next.h"
 #include "cart/slot1-watch.h"
 #include "fireline-layout.h"
@@ -241,6 +242,7 @@ static enum nrio_report_action show_report(const struct report_page *pages, bool
                                             bool scan_available, const char *root, bool has_next)
 {
     unsigned selected = 0, offset = 0, held = 0;
+    const bool allow_fat=scan_available && root && !strncmp(root,"sd:/",4) && isDSiMode();
     for (;;) {
         consoleClear();
         const struct report_page *p = &pages[selected];
@@ -254,6 +256,7 @@ static enum nrio_report_action show_report(const struct report_page *pages, bool
         nrio_button_legend_centered(!selected && has_next ? "A Next B Back L Help R Try" :
                                 "L Help  R Retry  A/B Back",
                                 max_offset ? scroll : "Left/Right Page",
+                                allow_fat ? "X Backup Y NAND START FAT" :
                                 backup_available ? "X Backup  Y Scan  SEL 4GiB" :
                                 scan_available ? "Y Scan  SEL 4GiB" : "SEL 4GiB probe");
         for (;;) {
@@ -263,6 +266,12 @@ static enum nrio_report_action show_report(const struct report_page *pages, bool
             unsigned key = keysDown();
             if (key & KEY_B) return NRIO_REPORT_BACK;
             if (key & KEY_A) return !selected && has_next ? NRIO_REPORT_NEXT : NRIO_REPORT_BACK;
+            if (allow_fat && (key & KEY_START)) {
+                nrio_recovery_shutdown();
+                nrio_fat_screen();
+                SelectBotConsole();
+                return NRIO_REPORT_RETRY;
+            }
             if (key & KEY_R) return NRIO_REPORT_RETRY;
             if (key & KEY_L) { selected = PAGE_COUNT - 1; offset = 0; break; }
             if (backup_available && (key & KEY_X)) return NRIO_REPORT_BACKUP;
@@ -290,6 +299,10 @@ enum nrio_report_action nrio_boot_report(const char *root, const struct nrio_raw
     struct report_page *summary = &pages[0], *nand = &pages[1], *boot = &pages[2], *files = &pages[3];
     struct report_page *spare = &pages[4], *survivors = &pages[5], *help = &pages[6];
     line(help, "What to try next");
+    if (info && root && !strncmp(root,"sd:/",4) && isDSiMode()) {
+        line(help,"START checks the filesystem.");
+        line(help,"SELECT opens the 4 GiB probe.");
+    }
     line(help, "");
     line(summary, "Summary");
     line(summary, "");

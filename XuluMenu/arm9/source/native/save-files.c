@@ -28,6 +28,12 @@
 #define JOURNAL_PATH XULU_SAVE_DEVICE "/dsystem/lastsave.sdb"
 static const char journal[] = JOURNAL_PATH;
 
+// Bound afresh for each retail launch, after conflict resolution. Pending
+// writes always use the on-cart record, even after a mode or settings change.
+static bool shared_save;
+void xulu_set_shared_save(bool enabled) { shared_save=enabled; }
+
+
 // Stock can leave padding beyond the three record copies. Bind the
 // transaction to the file length and all bytes the decoder can consume.
 struct journal_snapshot {
@@ -524,10 +530,22 @@ static bool finish_banked(struct save_context *c, const char *reviewed)
     // A banked native save is owned by the sibling .nds image. Bind
     // writeback to the same game and revision as the active overlay.
     size_t len=strlen(path);
-    bool trial=len>8 && !strcasecmp(path+len-8,".dsi.SAV");
+    size_t owner_bytes=12+3*(strlen(c->path)+1);
+    // A damaged shared owner must not silently become an ordinary DS
+    // writeback. The seven-byte trailer never ends on a 512-byte boundary.
+    size_t extra=record_bytes(&c->owner)-owner_bytes;
+    bool shared=extra==7;
+    if ((shared && memcmp(c->owner.bytes+owner_bytes,"TWL",3)) ||
+        (!shared && extra && extra<7 &&
+         !memcmp(c->owner.bytes+owner_bytes,"TWL",extra<3?extra:3))) {
+        puts("Incomplete DSi save owner.");
+        ok=false;
+        goto done;
+    }
+    bool trial=shared || (len>8 && !strcasecmp(path+len-8,".dsi.SAV"));
     // A DS game named "game.dsi.nds" can also own "game.dsi.SAV".
     // Keep DS handling only when there is no second possible owner.
-    if (trial) {
+    if (trial && !shared) {
         char dsrom[sizeof(path)];
         memcpy(dsrom,path,len-4);
         strcpy(dsrom+len-4,".nds");
@@ -549,8 +567,9 @@ static bool finish_banked(struct save_context *c, const char *reviewed)
     uint8_t title[32];
     if (trial) {
         char rom[sizeof(path)];
-        memcpy(rom,path,len-8);
-        strcpy(rom+len-8,".nds");
+        size_t suffix=shared?4:8;
+        memcpy(rom,path,len-suffix);
+        strcpy(rom+len-suffix,".nds");
         uint8_t mapped[32];
         ok=ok && present && read_save_prefix(rom,title,sizeof(title)) &&
            read_save_prefix(BANK_OVERLAY,mapped,sizeof(mapped)) &&
@@ -642,8 +661,8 @@ struct bw_paths {
 static bool bw_paths_for(struct bw_paths *names, const char *path)
 {
     return !strpbrk(path,"/:\\") && bw_save_name(names->ds,path,".SAV") &&
-           bw_save_name(names->dsi,path,".dsi.SAV") &&
-           bw_save_name(names->note,path,BW_NOTE_SUFFIX);
+           bw_save_name(names->dsi,path,shared_save?".SAV":".dsi.SAV") &&
+           bw_save_name(names->note,path,shared_save?".SAV.xulu-restore":BW_NOTE_SUFFIX);
 }
 
 #ifdef XULU_IRAI_WRITE
@@ -663,7 +682,7 @@ static bool irai_manual_restore(const uint8_t *resident, const uint8_t *selected
     struct irai_restore_note note;
     return read_save_prefix(receipt,(uint8_t *)&note,sizeof(note)) &&
            matches_file(receipt,(const uint8_t *)&note,sizeof(note),NULL) &&
-           irai_note_valid(&note,code) && note.selected==irai_image_tag(selected) &&
+           irai_note_valid(&note,code,shared_save) && note.selected==irai_image_tag(selected) &&
            matches_file(note.archive,resident,BANK_SAVE_BYTES,NULL);
 }
 #endif
@@ -856,6 +875,14 @@ bool irai_trial_begin(const char *cwd, const char *path, const uint8_t *code)
     strcpy(name,target+4);
     uint8_t record[XULU_SAVE_RECORD_BYTES];
     size_t bytes=xulu_bank_record(name,record);
+    // Keep all three stock path copies intact. The optional trailer lets
+    // writeback retain native overlay and title checks for a shared .SAV.
+    if (shared_save) {
+        if (!bytes || bytes+7>sizeof record) return false;
+        memcpy(record+bytes,"TWL",3);
+        memcpy(record+bytes+3,code,4);
+        bytes+=7;
+    }
     bool found;
     if (!bytes || !bw_clean_target(names.dsi) ||
         !regular_or_missing(target,&found)) return false;
@@ -893,7 +920,7 @@ bool irai_trial_begin(const char *cwd, const char *path, const uint8_t *code)
         struct irai_restore_note note;
         ok=read_save_prefix(names.note,(uint8_t *)&note,sizeof(note)) &&
            matches_file(names.note,(const uint8_t *)&note,sizeof(note),NULL) &&
-           irai_note_valid(&note,code) && !unlink(names.note);
+           irai_note_valid(&note,code,shared_save) && !unlink(names.note);
     }
     free(twl);
     free(ds);
@@ -1097,7 +1124,7 @@ enum xulu_stage_result xulu_stage_launch_save(const char *rom, const struct xulu
     }
     struct save_context c = {.bus = bus};
     char original[XULU_SAVE_PATH_BYTES];
-    if (standard && enhanced) {
+    if (standard && enhanced && !shared_save) {
         const size_t length = strlen(selected);
         if (length + 4 >= sizeof(selected)) {
             puts("DSi save path too long.");

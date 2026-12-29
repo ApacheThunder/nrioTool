@@ -231,7 +231,7 @@ static void showSave() {
     strcpy(save,name);
     char *ext=strrchr(save,'.');
     if (!ext) { view->profile=nullptr; return; }
-    strcpy(ext,enhanced?".dsi.SAV":".SAV");
+    strcpy(ext,enhanced && (kind==XULU_NDS_TWL_ONLY || prefs.value[SeparateDSiSaves])?".dsi.SAV":".SAV");
     struct stat st;
     if (!stat(save,&st) && S_ISREG(st.st_mode)) formatBytes(view->saveSize,uint32_t(st.st_size));
     else strcpy(view->saveSize,errno==ENOENT?"None":"--");
@@ -496,7 +496,7 @@ bool browserLaunchReview(const char *name, bool *dsOnce,bool graphics) {
     option(0,name,nullptr,false);
     option(2,warning,nullptr,true);
     if (allowDS) {
-        option(4,"Uses the separate DS save.",nullptr,false);
+        option(4,prefs.value[SeparateDSiSaves]?"Uses the separate DS save.":"Uses the shared save.",nullptr,false);
         option(5,"Launch setting stays DSi.",nullptr,false);
     } else if (canTry) {
         option(4,"Use N-Card Lab 20 only.",nullptr,false);
@@ -545,6 +545,7 @@ const char *browserLaunchMode(const char *name) {
     if (!absoluteName(name,path) || strlen(name)+5>=sizeof(save)) return "Path too long";
     const Banner &b=view->entries[view->active];
     const bool only=kind==XULU_NDS_TWL_ONLY;
+    const bool shared=kind==XULU_NDS_TWL_ENHANCED && !b.nand && !prefs.value[SeparateDSiSaves];
     const bool dual=dualCandidate(b,view->fileBytes);
     const bool canChoose=isDSiMode() && kind==XULU_NDS_TWL_ENHANCED;
     const bool stored=forcedDS.find(path)>=0;
@@ -577,7 +578,7 @@ const char *browserLaunchMode(const char *name) {
         strcpy(save,name);
         char *ext=strrchr(save,'.');
         if (!ext) return "Invalid filename";
-        strcpy(ext,enhanced?".dsi.SAV":".SAV");
+        strcpy(ext,enhanced && (kind==XULU_NDS_TWL_ONLY || prefs.value[SeparateDSiSaves])?".dsi.SAV":".SAV");
         struct stat st;
         if (!type || (only && !candidate) || b.nand || (enhanced && type==4 && !candidate)) strcpy(size,"--");
         else if (!stat(save,&st)) formatBytes(size,(uint32_t)st.st_size);
@@ -596,7 +597,7 @@ const char *browserLaunchMode(const char *name) {
         while (*tail && ui::measure(tail)>230) ui::next(tail);
         if ((!only || candidate) && type && !b.nand && !(enhanced && type==4 && !candidate))
             ui::label(view->lower,10,121,235,tail,white);
-        ui::label(view->lower,10,139,235,warning?warning:dual?(enhanced?"Two maps. Separate DSi save.":"Two maps. Uses DS save."):canChoose?
+        ui::label(view->lower,10,139,235,warning?warning:shared?"DS and DSi share this save.":dual?(enhanced?"Two maps. Separate DSi save.":"Two maps. Uses DS save."):canChoose?
             "DS and DSi saves are separate.":"Settings apply to this file only.",warning?gold:ice);
 #ifdef XULU_MENU
 #ifdef XULU_IRAI_MENU
@@ -682,7 +683,8 @@ const char *browserSaves(const char *name) {
     if (kind==XULU_NDS_TWL_ONLY && (type!=4 || !nativeBankFile(name)))
         return "Unsupported DSi cart layout";
     static saves::Library lib;
-    if (!lib.init(path,header,enhanced,type)) return "Unsupported save or path";
+    bool shared=kind==XULU_NDS_TWL_ENHANCED && !prefs.value[SeparateDSiSaves];
+    if (!lib.init(path,header,enhanced,type,shared)) return "Unsupported save or path";
     if (!lib.clean()) return "Pending save or recovery files";
     static saves::Item items[64];
     const auto &banner=view->entries[view->active];
@@ -690,7 +692,7 @@ const char *browserSaves(const char *name) {
     const char *leaf=strrchr(lib.live,'/')+1;
     while (*leaf && ui::measure(leaf)>231) ui::next(leaf);
     char heading[48];
-    snprintf(heading,sizeof heading,"Saves   %s   %s",lib.code,enhanced?"DSi":"DS");
+    snprintf(heading,sizeof heading,"Saves   %s   %s",lib.code,shared?"Shared":enhanced?"DSi":"DS");
     int current=0;
     for (;;) {
         int count=lib.list(items,64);
@@ -794,11 +796,13 @@ void browserSettings() {
     Preferences original=prefs;
     const bool wasAlternate=view->skin.desktop==view->skin.alternate;
     int current=0,theme=scanThemes();
-    const char *labels[]={"Volume","Animations","Clock","Touch","Start at","Startup sound","Launch log","Save details","Auto XMenu","Verbose boot","Check game data","Theme"};
+    const char *labels[]={"Volume","Animations","Clock","Touch","Start at","Startup sound","Launch log","Save details","Auto XMenu","Verbose boot","Check game data","Separate saves","Theme"};
     const char *volume[]={"Muted","25%","50%","75%","100%"};
     const char *note=nullptr;
     for (;;) {
-        const char *heading=current==CheckGameData ?
+        const char *heading=current==SeparateDSiSaves ?
+            (prefs.value[SeparateDSiSaves]?"DS and DSi saves separate":"DS and DSi share one save") :
+            current==CheckGameData ?
             (prefs.value[CheckGameData]?"Scan data on first launch":"Faster launch, fewer checks") :
             "XuluMenu   /   Settings";
         drawMenu(heading,current==Options?"A Preview    Start Save    B Cancel":"Select Text   Start Save   B Back",note);

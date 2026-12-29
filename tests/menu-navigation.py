@@ -42,7 +42,9 @@ def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,
         return bytes(c.mem_read(ptr,64)).split(b'\0')[0].decode()
     def hook(u,pc,size,name):
         result=stubs[name]
-        if name=="nrio_review_pending":
+        if name=="nrio_fat_screen":
+            calls.append("check FAT")
+        elif name=="nrio_review_pending":
             c.mem_write(c.reg_read(UC_ARM_REG_R1),b"sd:/SNAP002\0")
             c.mem_write(c.reg_read(UC_ARM_REG_R2),b"/Mario Kart DS.SAV\0")
         elif name=="nrio_finish_reviewed":
@@ -110,7 +112,7 @@ def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,
             calls.append(c.reg_read(UC_ARM_REG_R0))
         c.reg_write(UC_ARM_REG_R0,int(result))
         c.reg_write(UC_ARM_REG_PC,c.reg_read(UC_ARM_REG_LR))
-    stubs=dict(LoadTopScreen=0,WorkspaceEnd=0,DrawPicker=0,nrio_slot1_allowed=not foreign,
+    stubs=dict(nrio_fat_screen=0,LoadTopScreen=0,WorkspaceEnd=0,DrawPicker=0,nrio_slot1_allowed=not foreign,
                nrio_cart_probe_is_foreign=foreign,nrio_slot1_changed=0,scanKeys=0,keysDown=0,
                swiWaitForVBlank=0,touchRead=0,nrioTool_sd_recovery=0,
                _ZL19RecoveryStorageRootv=root,_ZL17UsbMountAvailablev=usb,
@@ -259,3 +261,8 @@ for pending in (1,2):
     assert guided(steps+[A,B],after_save=pending,**flags)[1]==["finish save"]
     assert guided(steps+[A,B],**flags)[1]==["finish save","prepare maps"]
 print("PASS standard and banked finish, cancel, backup failure and rechecking journal before game maps")
+
+assert guided([DOWN]*6+[A],guide=7)[1]==["check FAT"]
+assert guided([DOWN]*5+[A],guide=8)[1]==["check FAT"]
+assert replay([DOWN]*4+[A,UP,A,B,B])[1]==["check FAT"]
+print("PASS guided and diagnostic filesystem checker entry points")

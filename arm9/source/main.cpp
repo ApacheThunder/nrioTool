@@ -19,6 +19,7 @@
 #include "ui/picker.h"
 #include "ui/disk-save-view.h"
 #include "diagnostics/finish-save.h"
+#include "diagnostics/fat-screen.h"
 #include "ui/guided-setup.h"
 #include "ui/menu-sound.h"
 #include "cart/nrio_card.h"
@@ -873,7 +874,7 @@ enum class MenuAction {
 	BootCart, BatchChecks, ReviewB7, XuluStatus, InstallFileMenu, RestoreStockMenu, BankSetup, SaveSnapshot, RawSram, Retention, XuluSettings, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
 	CheckCart, ColdRecovery, ExportRecovery, ExportSupport, CompareC1, SaveBlock0, Advanced, BuildUpdate,
 	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, RepairBootPadding, ReplaceSafeMode, ConvertDirectBoot, PreviewConversion, UndoConversion, RepairUdisk, UdiskSetup, QuickFormat, FullFormat, Format32kTest,
-	ContinueSetup, ManualSetup, ManualDisk, DiskManager, DiskReview, DiskInstall, InstallUdisk, InstallCustomUdisk, SetupStockMenu, CopyXMenu, RemoveUpdater,
+	ContinueSetup, ManualSetup, ManualDisk, FatCheck, DiskManager, DiskReview, DiskInstall, InstallUdisk, InstallCustomUdisk, SetupStockMenu, CopyXMenu, RemoveUpdater,
 	DumpFatSector, RestoreFatSector, DumpFatImage, FormatHelp,
 };
 
@@ -965,6 +966,11 @@ static MenuAction SetupChoice(const char *title, const char *body, const MenuIte
     CartMenuScreen screen;
     OperationPage(true,"Guided Setup",body,"B   Exit setup",nullptr);
     return PickAction(title,items);
+}
+
+extern "C" bool nrio_fat_save_idle(void) {
+    return wasDSi && sdMounted && nrio_slot1_allowed() && !nrio_slot1_changed() &&
+           !nrio_cart_probe_is_foreign() && CheckDiskSave()==DiskSave::Idle;
 }
 
 static bool SetupCartPresent() {
@@ -1166,12 +1172,14 @@ static __attribute__((noinline)) bool RunSetupGuide(const char *root, nrio_recov
         {MenuAction::FullNandDump,"Full NAND dump to SD"},
         {MenuAction::ContinueSetup,"Continue after backup",automatic},
         {MenuAction::ManualSetup,"Manual setup / recovery"},
+        {MenuAction::FatCheck,"Check filesystem"},
         {MenuAction::Back,"Exit setup"},
     };
     for (;;) {
         if (!SetupCartPresent()) return false;
         const auto action=SetupChoice("Back up first",guided::backupText(target,mounted,manual),backups);
         if (!SetupCartPresent()) return false;
+        if (action==MenuAction::FatCheck) { nrio_fat_screen(); return true; }
         if (action==MenuAction::ManualSetup) return ManualSetup(root);
         if (action==MenuAction::ContinueSetup && automatic) break;
         switch (action) {
@@ -1531,6 +1539,7 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 			{MenuAction::ReviewB7, "Review B7 files", cart && sdMounted},
 			{MenuAction::ExportSupport, "Export support reports", recoveryAvailable},
 			{MenuAction::Diagnostics, "Advanced diagnostics", advancedChecks},
+            {MenuAction::FatCheck,"Check filesystem",SetupCartPresent()},
 		};
 		const MenuItem recovery[] = {
 			{MenuAction::ExportRecovery, "Export recovery bundle", raw},
@@ -1597,6 +1606,7 @@ static void RunUtilityMenu(const char *startupRecoveryRoot = nullptr) {
 				break;
 			case MenuAction::BootCart: DoCartBoot(); break;
 			case MenuAction::BatchChecks: RunCartChecks(); break;
+            case MenuAction::FatCheck: nrio_fat_screen(); break;
 			case MenuAction::ReviewB7: ReviewB7(); break;
 			case MenuAction::XuluStatus: XuluStatus(); break;
 			case MenuAction::InstallFileMenu: InstallXuluMenu(); break;

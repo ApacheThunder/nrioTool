@@ -29,3 +29,5 @@ struct legacy_file {
 };
 bool legacy_file_open(struct legacy_volume *,const struct legacy_entry *,struct legacy_file *);
 int legacy_file_read(struct legacy_volume *,struct legacy_file *,void *,unsigned);
+
+bool legacy_read_sectors(struct legacy_volume *, unsigned, unsigned, void *);

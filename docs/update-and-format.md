@@ -17,6 +17,7 @@ Choose any backup option and return to the guide afterward.
 
 | Option | What to keep |
 | --- | --- |
+| **Check filesystem** | [Scan the FAT](filesystem-check.md) and recover unowned chains to SD before deciding whether to format. |
 | **Copy files to SD** | The cart opens read-only. Use **X → Copy** or **Copy folder**, switch to SD with **L/R**, then **X → Paste here**. Press **Y** to return. |
 | **Save snapshot** | Keep the entire `SNAPnnn` folder, including both SRAM reads and any [legacy saves](diagnose-and-back-up.md#back-up-older-n-cards). |
 | **Export recovery bundle** | Keep the boot data and report. This does not include the complete game library. |
