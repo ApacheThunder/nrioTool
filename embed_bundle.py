@@ -16,6 +16,31 @@ STARTER_FILES = (
 )
 
 
+# Match NRIO_TWL_LIMIT in bootloader/source/ram-launch.h and the file installer.
+LAUNCHER_LIMIT = 0x200000
+
+
+def check_launcher(name, image):
+    code, unit = {"xmenu.dat": (b"XUFM", 2), "xulumenu.dsi": (b"XUTW", 3)}[name]
+    length = len(image)
+    if not 0x4000 <= length <= LAUNCHER_LIMIT or length % 4:
+        raise SystemExit(f"{name}: {length} bytes, expected a word-aligned launcher "
+                         f"between 16384 and {LAUNCHER_LIMIT} bytes")
+    if image[12:16] != code or image[18] != unit:
+        raise SystemExit(f"{name}: got code {image[12:16]!r}, unit {image[18]}, "
+                         f"expected {code!r}, unit {unit}")
+    declared = unpack_from("<I", image, 0x210)[0]
+    if declared != length:
+        raise SystemExit(f"{name}: TWL header declares {declared} bytes, file has {length}")
+    end = 0x4000
+    for field, cpu in ((0x20, "ARM9"), (0x30, "ARM7"), (0x1c0, "ARM9i"), (0x1d0, "ARM7i")):
+        offset, _, _, size = unpack_from("<4I", image, field)
+        if offset < end or not size or (offset | size) & 3 or offset + size > length:
+            raise SystemExit(f"{name}: invalid {cpu} section at {offset:#x}, size {size:#x}, "
+                             f"previous end {end:#x}, file size {length:#x}")
+        end = offset + size
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("Usage: embed_bundle.py /path/to/nrioTool-checkout")
@@ -33,14 +58,7 @@ def main():
     manifest = bytearray()
     for name in ("xulumenu.dsi", "xmenu.dat"):
         image = (root / "XuluMenu" / name).read_bytes()
-        code, unit = (b"XUFM", 2) if name == "xmenu.dat" else (b"XUTW", 3)
-        if (not 0x4000 <= len(image) <= 0x100000 or image[12:16] != code or
-                image[18] != unit or unpack_from("<I", image, 0x210)[0] != len(image)):
-            raise SystemExit(f"Unexpected launcher: {name}")
-        for field in (0x20, 0x30, 0x1c0, 0x1d0):
-            offset, _, _, size = unpack_from("<4I", image, field)
-            if offset < 0x4000 or not size or offset + size > len(image):
-                raise SystemExit(f"Invalid {name} executable section")
+        check_launcher(name, image)
         manifest += pack("<II", len(image), zlib.crc32(image))
     chunks.append(manifest)
     index, compressed = bytearray(), bytearray()

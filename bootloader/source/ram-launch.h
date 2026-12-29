@@ -6,7 +6,9 @@
 
 // Staging is above both CPUs' main images and below the ARM7i load area.
 #define NRIO_TWL_IMAGE UINT32_C(0x02600000)
-#define NRIO_TWL_LIMIT UINT32_C(0x100000)
+// File installer and embed_bundle.py accept launchers up to 2 MiB.
+// The staging interval [0x02600000, 0x02800000) ends before ARM7i at 0x02e80000.
+#define NRIO_TWL_LIMIT UINT32_C(0x200000)
 
 #define NRIO_RAM_IMAGE UINT32_C(0x02280000)
 #define NRIO_RAM_IMAGE_LIMIT UINT32_C(0x40000)

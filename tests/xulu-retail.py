@@ -1,6 +1,7 @@
 """Check the retail images in NitroFS and replay the bundled ARM7 DSi handoff."""
 from pathlib import Path
-from struct import pack, unpack_from
+from struct import pack, pack_into, unpack_from
+import runpy
 import subprocess
 import zlib
 
@@ -97,6 +98,44 @@ replay(files['xmenu.dat'], True, cart_tag)
 replay(files['xulumenu.dsi'], False, cart_tag)
 replay(files['xmenu.dat'][:-512], False, cart_tag)
 replay(files['xmenu.dat'], False, 1)
+# Exercise the packer and the linked loader at the exact same boundary.
+# Put actual ARM7i data above the former 1 MiB limit so a truncated copy fails.
+bundle = runpy.run_path(str(root / 'embed_bundle.py'))
+check_launcher = bundle['check_launcher']
+limit = bundle['LAUNCHER_LIMIT']
+assert limit == 0x200000
+
+
+def reject(name, image):
+    try:
+        check_launcher(name, image)
+    except SystemExit as error:
+        assert name in str(error)
+        return
+    raise AssertionError(f"Accepted invalid launcher {name}")
+
+
+for name, tag in (("xulumenu.dsi", 0), ("xmenu.dat", cart_tag)):
+    original = files[name]
+    check_launcher(name, original)
+    offset, _, _, size = unpack_from("<4I", original, 0x1d0)
+    expanded = bytearray(original.ljust(limit, b'\0'))
+    expanded[-size:] = original[offset:offset+size]
+    pack_into("<I", expanded, 0x1d0, limit-size)
+    pack_into("<I", expanded, 0x210, limit)
+    check_launcher(name, expanded)
+    replay(bytes(expanded), True, tag)
+    expanded.extend(bytes(4))
+    pack_into("<I", expanded, 0x210, len(expanded))
+    reject(name, expanded)
+    replay(bytes(expanded), False, tag)
+    reject(name, original[:-512])
+    for field in (12, 18, 0x210, 0x30):
+        damaged = bytearray(original)
+        damaged[field] ^= 1
+        reject(name, damaged)
+print("PASS launcher size boundaries, header diagnostics and high ARM7i source offsets")
+
 import sys
 for fixture in sys.argv[1:]:
     replay(Path(fixture).read_bytes(), True, cart_tag)
