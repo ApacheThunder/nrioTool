@@ -14,8 +14,8 @@ when running nrioTool, including on DS Lite.
 The build also expands the tracked XuluMenu `arm9/binaries/stage2.srl`
 (LZ10) into a separate resident asset for direct-boot conversion. The
 packer checks the compressed SHA-256 and expanded CRC32. The converter
-removes the reference to the omitted banner, prepares the matching ARM7
-handoff and applies the existing DSi relocation in RAM. No cartridge
+removes the reference to the omitted banner, checks the three original ARM7 records,
+then prepares the dual-signal wait loop and DSi relocation in RAM. No cartridge
 dump or user-supplied firmware is added to the build.
 
 After building, run `NRIO_TEST_DSI=1 sh tests/xuludisk-recovery.sh --bundled nrioTool.nds`

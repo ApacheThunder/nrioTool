@@ -18,6 +18,9 @@ enum nrio_boot_kind {
     NRIO_BOOT_DIRECT_DS,
 };
 
+// Internal classification only. Never write this value to NAND or shared RAM.
+#define NRIO_HANDOFF_DUAL UINT32_C(0x4455414c)
+
 struct nrio_boot_rom {
     enum nrio_boot_kind kind;
     uint32_t address, arm7_address, handoff, size;

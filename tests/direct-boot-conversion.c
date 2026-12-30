@@ -1504,6 +1504,12 @@ int main(int argc, char **argv)
             assert(!nrio_convert_direct_boot(argv[3], &info, snapshot_buffer, false));
             assert(!backup_ready && !erases);
             bad_stage = false;
+            // Matching copies of an unsupported value are still invalid.
+            for (unsigned i=1; i<=5; i+=i==1 ? 3 : 1)
+                flash[i*PAGE_RECORD_SIZE+PAGE_SIZE+55] = 0x10;
+            assert(!nrio_convert_direct_boot(argv[3], &info, snapshot_buffer, false));
+            assert(!backup_ready && !erases);
+            reset(true, false);
             flash[5 * PAGE_RECORD_SIZE + PAGE_SIZE + 55] ^= 8;
             assert(!nrio_convert_direct_boot(argv[3], &info, snapshot_buffer, false));
             assert(!backup_ready && !erases);
@@ -1576,7 +1582,26 @@ int main(int argc, char **argv)
         }
         if (automatic) {
             struct nrio_boot_rom boot = nrio_inspect_boot(0x8000, info.sectors);
-            assert(boot.handoff == word(before + PAGE_RECORD_SIZE + PAGE_SIZE + 0x34));
+            assert(boot.handoff == NRIO_HANDOFF_DUAL);
+            assert(boot.arm7_address == 0x34200);
+            struct nrio_safe_mode_identity identity;
+            assert(nrio_safe_mode_identity(info.sectors, &boot, &identity));
+            assert(identity.arm9_crc == 0x7aa1f862);
+            // Read back actual mapped main bytes for the independent prototype hash.
+            char output[80];
+            snprintf(output, sizeof(output), "%s/boot-%u.bin", argv[3], pages);
+            FILE *rom = fopen(output, "wb");
+            assert(rom);
+            for (unsigned off=0;off<boot.size;off+=SECTOR_SIZE) {
+                assert(nrio_recovery_read((boot.address+off)/SECTOR_SIZE,1,sector));
+                assert(fwrite(sector,1,SECTOR_SIZE,rom)==SECTOR_SIZE);
+            }
+            assert(!fclose(rom));
+            // Damage the new wait loop. No universal or legacy classification.
+            const unsigned where = raw_offset(boot.arm7_address)+0x6c+0x1c;
+            flash[where] ^= 1;
+            assert(nrio_inspect_boot(0x8000,info.sectors).kind == NRIO_BOOT_UNKNOWN);
+            flash[where] ^= 1;
             assert(boot.size == 0x14600);
             assert(nrio_recovery_read(0x20000 / SECTOR_SIZE, 1, sector));
             assert(word(sector+0x68)==0);

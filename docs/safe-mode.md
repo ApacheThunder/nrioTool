@@ -10,6 +10,12 @@ actually load before picking a repair.
 
 ## Fix a stock safe-mode ROM for DSi
 
+A white screen during startup can happen when the stock safe-mode loader
+tries to load ARM7 code directly into private RAM. **Patch safe mode for
+DSi** stages that code in shared RAM so ARM7 can copy it into place. It
+preserves the cart’s own handoff and ARM9 code. Installing uDisk 1.45
+alone does not apply this patch. A white screen can also have other causes.
+
 1. If the cart white-screens only when launched by another homebrew app, try launching the cart directly from the DSi System Menu first. These are different boot paths.
 2. In Check Cart, look at **Boot tables**. If the primary shows **Stock safe mode**, choose **Utility Menu → Recovery → Advanced NAND tools → Patch safe mode for DSi**. The tool can prepare the patch from the cart’s own recognized ROM. You don’t need to supply a file.
 3. If you supply an optional `nrioFiles/safe-mode.nds`, it must match the live ROM outside the header and ARM7 sectors and carry a recognized relocation patch. The targeted patch requires the header and ARM7 sector to be in block 0.
@@ -64,7 +70,7 @@ For a recognized direct-boot game at `0x40000`, launch this build of
 conversion. A full NAND dump is optional.
 
 1. In **Check Cart**, press **A** when offered **Review cart conversion**.
-   Review the read-only preview. Check that it says **Source: bundled safe mode**.
+   Review the read-only preview. Check that it says **Source: universal safe mode**.
 2. Press **A** to review installation. nrioTool rechecks the cart and
    backs up the affected blocks. Hold **L + R** and press **A** only if
    the plan looks right. Keep power connected until verification finishes.
@@ -73,11 +79,17 @@ conversion. A full NAND dump is optional.
    Formatting erases cart files. Choose **XuluMenu and restore files**
    to install the menu and open the file browser.
 
-This build includes the compact stock safe-mode image from XuluMenu.
-It checks all three ARM7 boot records, matches the known handoff word
-(`1918027E` or `1118027E`) and prepares the DSi patch in RAM. Unknown or
-conflicting records stop the conversion. These checks verify the layout,
-not physical compatibility with every revision.
+New direct-boot conversions use one **experimental universal safe-mode
+image** with the DSi relocation and a wait loop that accepts either
+`1918027E` or `1118027E`. The cart must still have three matching, recognized
+ARM7 boot records. Check Cart shows **Universal ARM7 (11 and 19)** under
+**Boot tables** after conversion. The original records remain visible under
+**Boot spare check**.
+
+This image has been tested in emulation. Physical cartridge boot and USB
+recovery are unverified. Keep working stock or previously patched safe mode
+in place. Use this build for diagnosis and rollback after conversion.
+Version 2.3 does not recognize the universal image.
 
 **Advanced override:** An existing `nrioFiles/safe-replacement.nds` takes
 priority. It must match the cart and already be patched for DSi when

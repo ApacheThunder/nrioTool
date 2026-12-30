@@ -136,8 +136,13 @@ static uint32_t safe_mode_payload_word(const uint8_t *stub, uint32_t dest, uint3
     if (dest == 0x03800000 && bytes == 0x38)
         return nrio_safe_mode_handoff(stub);
     if (dest != 0x02380000 || bytes != SECTOR) return 0;
-    if (nrio_safe_mode_crc16(stub, 0x6c) == 0x1a2d)
+    if (nrio_safe_mode_crc16(stub, 0x6c) == 0x1a2d) {
+        // Only the tested DSi relocation sector can advertise both signals.
+        // Stock spare records must still identify one specific handoff.
+        if ((nrio_update_crc32(UINT32_MAX, stub, SECTOR) ^ UINT32_MAX) == 0xa5c1aebeu)
+            return NRIO_HANDOFF_DUAL;
         return nrio_safe_mode_handoff(stub + 0x6c);
+    }
     if (nrio_safe_mode_crc16(stub, 0x3c) == 0x2382 &&
         word(stub + 0x74) == 0x38 && word(stub + 0x78) == 0x03800000)
         return nrio_safe_mode_handoff(stub + 0x3c);
@@ -1875,7 +1880,9 @@ static void install_safe_replacement(const char *root, const struct nrio_raw_inf
         warning = "Replacing compact safe mode.\nBoot compatibility untested.\nKeep the block backup.\nUse B if unsure.";
     } else if (!incoming) {
         warning = "Replacement handoff unknown.\nBoot compatibility unverified.";
-    } else if (incoming != boot.handoff) {
+    } else if (boot.handoff == NRIO_HANDOFF_DUAL && incoming != NRIO_HANDOFF_DUAL) {
+        warning = "Replacing universal safe mode.\nCheck the cart's ARM7 signal.\nuDisk may not boot.";
+    } else if (incoming != NRIO_HANDOFF_DUAL && incoming != boot.handoff) {
         snprintf(handoff_note, sizeof(handoff_note),
                  "ARM7 handoff differs.\n%08lX -> %08lX\nuDisk may not boot.",
                  (unsigned long)boot.handoff, (unsigned long)incoming);
@@ -2465,13 +2472,25 @@ static uint8_t *conversion_image(const char *root, size_t limit, size_t *length,
         free(rom);
         return NULL;
     }
-    put_word(rom + ARM7 + 0x34, nrio_safe_mode_handoff(boot));
+    // Same 56-byte ARM7 loop as the N-Card lab's dual-wait.s. Ignore only
+    // bit 27 of the signal, so 1118027E and 1918027E both release the wait.
+    // Keep the stock ARM9, literals and DSi relocation wrapper unchanged.
+    put_word(rom + ARM7 + 0x1c, 0xe3c22302); // bic r2, r2, #0x08000000
+    put_word(rom + ARM7 + 0x20, 0xe1510002); // cmp r1, r2
+    put_word(rom + ARM7 + 0x24, 0x1afffffb); // bne poll
+    put_word(rom + ARM7 + 0x28, 0xe510f02c); // ldr pc, [r0, #-44]
+    put_word(rom + ARM7 + 0x34, 0x1118027e);
     put_word(rom + 0x68, 0);  // No banner in the compact asset.
     put_word(rom + 0x80, SIZE);
     uint8_t header[SECTOR], payload[SECTOR];
     nrio_relocate_safe_mode(rom, rom + ARM7, header, payload);
     memcpy(rom, header, SECTOR);
     memcpy(rom + ARM7, payload, SECTOR);
+    if ((nrio_update_crc32(UINT32_MAX, rom, SIZE) ^ UINT32_MAX) != 0x007b460au) {
+        region_report("Universal image check failed.\n");
+        free(rom);
+        return NULL;
+    }
     *length = SIZE;
     *bundled = true;
     region_report("Bundled safe mode, ARM7 %08lX\n", (unsigned long)word(boot + 0x34));
@@ -2603,8 +2622,15 @@ static bool convert_direct_boot(const char *root, const struct nrio_raw_info *in
         goto done;
     }
     const uint32_t handoff = safe_mode_payload_word(image + src, dest, bytes);
-    for (unsigned page = 1; page <= 5; page += page == 1 ? 3 : 1) {
-        if (nrio_safe_mode_handoff(snapshot + page * (PAGE + SPARE) + PAGE) != handoff) {
+    const uint8_t *first = snapshot + (PAGE + SPARE) + PAGE;
+    const uint32_t signal = nrio_safe_mode_handoff(first);
+    if (!signal || (handoff != NRIO_HANDOFF_DUAL && signal != handoff) ||
+        (bundled && handoff != NRIO_HANDOFF_DUAL)) {
+        region_report("No matching ARM7 handoff.\nNo changes made.\n");
+        goto done;
+    }
+    for (unsigned page = 4; page <= 5; ++page) {
+        if (memcmp(first, snapshot + page * (PAGE + SPARE) + PAGE, 0x38)) {
             puts("Safe-mode handoff differs from\nthis cart's boot spare.");
             goto done;
         }
@@ -2662,7 +2688,7 @@ static bool convert_direct_boot(const char *root, const struct nrio_raw_info *in
         strcpy(warning, "Old direct boot is overwritten.\n"
                "Install safe mode + uDisk 1.45.\nNo filesystem format.");
     }
-    strncat(warning, bundled ? "\nSource: bundled safe mode" : "\nSource: safe-replacement.nds",
+    strncat(warning, bundled ? "\nSource: universal safe mode" : "\nSource: safe-replacement.nds",
             sizeof(warning) - strlen(warning) - 1);
     converted = run_plan(root, info, snapshot, patches, count, "Convert direct-boot cart", false,
              payload, NULL, NULL, warning, preview ? PLAN_PREVIEW : PLAN_CONVERSION, NULL);

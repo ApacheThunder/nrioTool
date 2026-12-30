@@ -79,7 +79,7 @@ assert zlib.crc32(output) == 0x3dbef02e
 Path("stock.bin").write_bytes(output)
 PYTHON
     python3 "$conversion_tests" "$bundle" "$tmp/check" > conversion.log
-    grep "^PASS automatic" conversion.log
+    grep "^PASS universal" conversion.log
     ./check --manual "$safe" "$disk"
     mkdir synthetic-short
     (cd synthetic-short && ../check --synthetic-short-menu "$safe" "$disk" ../stock.bin)

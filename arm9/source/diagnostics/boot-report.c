@@ -191,7 +191,8 @@ static void add_rom(struct report_page *p, const char *name, const struct nrio_b
     line(p, " %s", legacy ? legacy : nrio_boot_kind_name(rom->kind));
     if (rom->address) line(p, " ROM %08lX size %lX", (unsigned long)rom->address, (unsigned long)rom->size);
     if (rom->arm7_address) line(p, " ARM7 %08lX", (unsigned long)rom->arm7_address);
-    if (rom->handoff) line(p, " Handoff %08lX", (unsigned long)rom->handoff);
+    if (rom->handoff == NRIO_HANDOFF_DUAL) line(p, " Universal ARM7 (11 and 19)");
+    else if (rom->handoff) line(p, " Handoff %08lX", (unsigned long)rom->handoff);
 }
 
 static bool write_report(const char *root, const struct report_page *pages)

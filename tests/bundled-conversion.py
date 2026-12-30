@@ -1,4 +1,5 @@
 """Exercise direct-boot conversion with just the shipped nrioTool binary."""
+from hashlib import sha256
 from pathlib import Path
 from struct import pack, pack_into, unpack_from
 import subprocess
@@ -58,4 +59,10 @@ with TemporaryDirectory() as scratch:
         subprocess.run([runner, "main.bin", "spare.bin", folder.name, "stock.bin", "blank.bin"],
                        cwd=tmp, check=True)
         assert "Bundled safe mode" in (folder / "CONVERSION-PREVIEW.TXT").read_text()
-        print(f"PASS automatic safe mode {variant:02x}, conversion and rollback")
+        assert "Source: universal safe mode" in (folder / "CONVERSION-PREVIEW.TXT").read_text()
+        for pages in (64, 128):
+            safe = (folder / f"boot-{pages}.bin").read_bytes()
+            # Byte-identical to the independently assembled BootLab candidate.
+            assert sha256(safe).hexdigest() == "fa0034797cab3da4100528b91f1923c3ec5883f0164e9e7bde26a3de8fdbcb58"
+            assert unpack_from("<III", safe, 0x34) == (0x02380000, 0x02380000, 512)
+        print(f"PASS universal safe mode {variant:02x}, conversion and rollback")
