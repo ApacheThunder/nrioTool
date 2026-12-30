@@ -15,6 +15,31 @@
 
 static void VblankHandler(void) {}
 
+#ifdef XULU_STANDALONE_TWL
+#include "../../common/gba-slot.h"
+
+static void service_gba_slot(void)
+{
+    static bool armed;
+    if (isDSiMode() || !fifoCheckValue32(FIFO_USER_03)) return;
+    u32 cmd = fifoGetValue32(FIFO_USER_03);
+    if (cmd == GBA_SLOT_QUERY) {
+        armed = fifoSendValue32(FIFO_USER_03, GBA_SLOT_READY);
+        return;
+    }
+    if (!armed || (cmd != GBA_SLOT_TOP && cmd != GBA_SLOT_BOTTOM)) return;
+
+    // Allow ARM9 to finish clearing the border and halt first.
+    swiWaitForVBlank();
+    writePowerManagement(PM_CONTROL_REG, PM_SOUND_AMP |
+        (cmd == GBA_SLOT_BOTTOM ? PM_BACKLIGHT_BOTTOM : PM_BACKLIGHT_TOP));
+    REG_IME = 0;
+    while (REG_VCOUNT != 200) {}
+    swiSetHaltCR(0x40);  // ARM7 CustomHalt takes the mode in r2.
+    for (;;) {}
+}
+#endif
+
 static void report_twl_layout(void)
 {
     if (XULU_TWL_LAYOUT->request != XULU_TWL_LAYOUT_REQUEST ||
@@ -70,7 +95,10 @@ int main(void) {
     bool inputEnabled=false, calibrated=false;
 	while(1) {
 		swiWaitForVBlank();
-		report_twl_layout();
+#ifdef XULU_STANDALONE_TWL
+        service_gba_slot();
+#endif
+        report_twl_layout();
 		service_twl_handoff();
         // Only the interactive browser owns touch sampling. Never poll
         // the digitizer during save transfers or the loader handoff.

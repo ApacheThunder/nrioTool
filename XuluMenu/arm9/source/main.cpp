@@ -114,6 +114,87 @@ static unsigned saveChoiceKeys(unsigned keys) {
     }
 }
 
+#include "../../common/gba-slot.h"
+
+struct Slot2Header {
+    u16 words[96];
+    const u8 *bytes() const { return reinterpret_cast<const u8 *>(words); }
+    bool valid() const {
+        const u8 *p=bytes();
+        if (p[0xb2]!=0x96 || swiCRC16(0xffff,const_cast<u8 *>(p+4),156)!=0xcf56) return false;
+        unsigned sum=0x19;
+        for (unsigned i=0xa0;i<=0xbd;i++) sum+=p[i];
+        return !(sum&255);
+    }
+};
+
+static bool readSlot2(Slot2Header &header) {
+    if (isDSiMode()) return false;
+    const u16 saved=REG_EXMEMCNT;
+    sysSetCartOwner(BUS_OWNER_ARM9);
+    const volatile u16 *rom=reinterpret_cast<const volatile u16 *>(0x08000000);
+    for (unsigned i=0;i<96;i++) header.words[i]=rom[i];
+    REG_EXMEMCNT=saved;
+    return header.valid();
+}
+
+static bool startSlot2(const Slot2Header &expected) {
+    if (!fifoSendValue32(FIFO_USER_03,GBA_SLOT_QUERY)) return false;
+    for (int frame=0;frame<30;frame++) {
+        swiWaitForVBlank();
+        if (!fifoCheckValue32(FIFO_USER_03)) continue;
+        if (fifoGetValue32(FIFO_USER_03)!=GBA_SLOT_READY) return false;
+        Slot2Header current;
+        if (!readSlot2(current) || memcmp(&current,&expected,sizeof current)) return false;
+
+        const bool bottom=PersonalData->gbaScreen;
+        if (!fifoSendValue32(FIFO_USER_03,bottom ? GBA_SLOT_BOTTOM : GBA_SLOT_TOP))
+            return false;
+        // GBATEK DS to GBA sequence. ARM7 performs the final BIOS switch.
+        REG_IME=0;
+        vramSetBankA(VRAM_A_LCD);
+        vramSetBankB(VRAM_B_LCD);
+        dmaFillWords(0,VRAM_A,128*1024);
+        dmaFillWords(0,VRAM_B,128*1024);
+        REG_POWERCNT=bottom ? 0x0003 : 0x8003;
+        sysSetCartOwner(BUS_OWNER_ARM7);
+        REG_EXMEMCNT &= ~BIT(14);
+        for (;;) {
+#ifdef __thumb__
+            asm volatile("swi 6");
+#else
+            asm volatile("swi 0x060000");
+#endif
+        }
+    }
+    return false;
+}
+
+// Return true to use the configured external GBA launcher.
+static bool chooseGbaLauncher() {
+    Slot2Header cart;
+    if (!readSlot2(cart)) return true;
+    char title[13]={};
+    for (int i=0;i<12;i++) {
+        u8 c=cart.bytes()[0xa0+i];
+        title[i]=(c>=32 && c<=126) ? c : ' ';
+    }
+    XULU_STEP("Slot-2 GBA cartridge");
+    iprintf("%s\n\nA  Boot cartridge\nX  External launcher\nB  Back\n",title);
+    // The browser stopped ARM7 input sampling. X needs live extended keys.
+    if (!fifoSendValue32(FIFO_USER_02,1)) return false;
+    swiWaitForVBlank();
+    swiWaitForVBlank();
+    unsigned key=saveChoiceKeys(KEY_A|KEY_X|KEY_B);
+    do { swiWaitForVBlank(); scanKeys(); } while (keysHeld() & key);
+    fifoSendValue32(FIFO_USER_02,0);
+    if (key==KEY_A && !startSlot2(cart)) {
+        puts("Cannot start Slot-2.\nCheck cart and try again.");
+        waitForBack();
+    }
+    return key==KEY_X;
+}
+
 static void showSaveTime(const char *mode,const struct stat &st) {
     char date[20]="Time unknown";
     struct tm t;
@@ -214,6 +295,7 @@ int FileBrowser() {
 		bool dsOnce=false, gba=false;
 		string filename = browseForFile(extensionList, selected, &dsOnce, &gba);
 #ifdef XULU_MENU
+        if (gba && !chooseGbaLauncher()) continue;
         xulu_set_shared_save(false);
         ar_selected.count=0;
         ar_native=0;
