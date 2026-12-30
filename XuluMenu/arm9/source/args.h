@@ -27,6 +27,10 @@
 #include <string>
 #include <vector>
 
+// The library shortcut takes no selected file. Its own .argv may specify one.
+bool argsGbaShortcut(std::vector<std::string>& args);
+bool argsExecutable(const std::string& name);
+
 /* Convert a file path of any type (e.g. .nds or .argv) into a path to the NDS
  * file to be opened. The returned path may be absolute or relative to the
  * current working directory.

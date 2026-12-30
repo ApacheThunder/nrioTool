@@ -35,4 +35,4 @@ void browserSettings();
 const char *browserSaves(const char *name);
 bool browserLaunchReview(const char *name, bool *dsOnce=nullptr,bool graphics=true);
 const char *browserLaunchMode(const char *name);
-bool browserLibrary(browser::Path &choice);
+bool browserLibrary(browser::Path &choice, bool *gba=nullptr);

@@ -200,6 +200,7 @@ struct Banner {
     bool nand;
     const char *platform() const {
         switch (unit) {
+            case 0xfe: return "GBA";
             case 0: return "NDS";
             case 2: return "DSi-E";
             case 3: return "DSI";

@@ -116,7 +116,8 @@ static bool locate(const char *path,string &name,vector<DirEntry> &files,
 }
 }
 
-string browseForFile(const vector<string>& extensionList, string& selected, bool *dsOnce) {
+string browseForFile(const vector<string>& extensionList, string& selected, bool *dsOnce, bool *gba) {
+    if (gba) *gba=false;
     if (dsOnce) *dsOnce=false;
     using namespace browser;
     traceFinish();
@@ -196,12 +197,17 @@ string browseForFile(const vector<string>& extensionList, string& selected, bool
         }
         if (graphics && (pressed&KEY_SELECT)) {
             Path path;
-            if (browserLibrary(path)) {
+            if (browserLibrary(path,gba)) {
                 if (n) remember(files[current].name.c_str());
                 if (locate(path,selected,files,extensionList)) {
                     current=restore(files,selected.c_str());
                     page=-1;
                 } else { notice=folderError; menuCue(MENU_ERROR); }
+            } else if (gba && *gba) {
+                if (n) remember(files[current].name.c_str());
+                browserClose();
+                menuCue(MENU_LAUNCH);
+                return {};
             }
             continue;
         }

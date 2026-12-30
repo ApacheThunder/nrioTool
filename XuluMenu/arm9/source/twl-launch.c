@@ -290,7 +290,7 @@ static bool read_twl_stage(const char *path, struct xulu_twl_staging *stage,
 
 // Stage the DS pair while the menu owns the filesystem. Never load the
 // optional DSi segments on this path.
-enum xulu_twl_result xulu_launch_twl_homebrew(const char *path, bool force_ds)
+enum xulu_twl_result xulu_launch_twl_homebrew(const char *path, bool force_ds, unsigned argc, const char **argv)
 {
     XULU_STEP("Loading homebrew...");
     struct xulu_twl_staging *stage = (struct xulu_twl_staging *)XULU_TWL_STAGE_BASE;
@@ -314,15 +314,30 @@ enum xulu_twl_result xulu_launch_twl_homebrew(const char *path, bool force_ds)
         puts("Invalid DS homebrew layout.");
         return XULU_TWL_FAILED;
     }
-    char cwd[PATH_MAX];
-    if (!getcwd(cwd, sizeof(cwd))) { puts("Cannot resolve folder."); return XULU_TWL_FAILED; }
-    int n = snprintf((char *)stage->raw_sample, sizeof(stage->raw_sample), "%s%s%s",
-                     cwd, cwd[0] && cwd[strlen(cwd)-1] == '/' ? "" : "/", path);
-    if (n <= 0 || (size_t)n >= sizeof(stage->raw_sample)) {
-        puts("Homebrew path too long.");
-        return XULU_TWL_FAILED;
+    if (argc) {
+        // The ARM7 handoff copies the entire NUL-separated argument vector.
+        size_t used=0;
+        for (unsigned i=0;i<argc;i++) {
+            size_t len=strlen(argv[i])+1;
+            if (len>sizeof(stage->raw_sample)-used) {
+                puts("Homebrew arguments too long.");
+                return XULU_TWL_FAILED;
+            }
+            memcpy(stage->raw_sample+used,argv[i],len);
+            used+=len;
+        }
+        stage->sample_offset=used;
+    } else {
+        char cwd[PATH_MAX];
+        if (!getcwd(cwd, sizeof(cwd))) { puts("Cannot resolve folder."); return XULU_TWL_FAILED; }
+        int n = snprintf((char *)stage->raw_sample, sizeof(stage->raw_sample), "%s%s%s",
+                         cwd, cwd[0] && cwd[strlen(cwd)-1] == '/' ? "" : "/", path);
+        if (n <= 0 || (size_t)n >= sizeof(stage->raw_sample)) {
+            puts("Homebrew path too long.");
+            return XULU_TWL_FAILED;
+        }
+        stage->sample_offset = (uint32_t)n + 1; // bytes in argv[0], including NUL
     }
-    stage->sample_offset = (uint32_t)n + 1; // bytes in argv[0], including NUL
     FILE *file = fopen(path, "rb");
     if (!file) { puts("Cannot open homebrew."); return XULU_TWL_FAILED; }
     bool ok = true;

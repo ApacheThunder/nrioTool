@@ -203,6 +203,16 @@ void browserPage(int count,const char *names[],const bool dirs[]) {
         if (f) {
             b.load(f);
             fclose(f);
+            const char *ext=strrchr(names[i],'.');
+            if (ext && !strcasecmp(ext,".gba")) {
+                // Show the runner icon, but identify the selected game.
+                b.unit=0xfe;
+                b.nand=false;
+                memset(b.title,0,sizeof b.title);
+                snprintf(b.title[0],sizeof b.title[0],"%.*s",int(ext-names[i]),names[i]);
+                const char *runner=strrchr(path.c_str(),'/');
+                snprintf(b.title[1],sizeof b.title[1],"%s",runner?runner+1:path.c_str());
+            }
             if (cached && !b.damaged) {
                 auto &slot=cache[nextSlot++%12];
                 strcpy(slot.path,full);
@@ -879,18 +889,20 @@ void browserSettings() {
 }
 
 // A confirmed shortcut is resolved again by the browser before changing folder.
-bool browserLibrary(Path &choice) {
+bool browserLibrary(Path &choice,bool *gba) {
+    if (gba) *gba=false;
     int tab=0,index=0;
     const char *note=nullptr;
     for (;;) {
         Shelf &items=tab?recent:favorites;
-        drawMenu(tab?"Recent launches":"Favorites","<> Tab   A Locate   Y Remove   B Back",note);
+        drawMenu(tab?"Recent launches":"Favorites","<> Tab  A Go  X GBA  Y Remove  B Back",note);
         note=nullptr;
         if (!items.count) option(0,tab?"No launches yet":"Press Y on a file to add it",nullptr,false);
         for (int i=index/7*7;i<items.count && i<index/7*7+7;++i)
             option(i%7,strrchr(items.items[i],'/')+1,nullptr,i==index);
         if (items.count) ui::label(view->lower,8,156,240,items.items[index],gold);
-        int k=input();
+        int k=input(KEY_X);
+        if (gba && k==KEY_X) { *gba=true; return false; }
         if (k&(KEY_SELECT|KEY_B)) return false;
         if (k&(KEY_LEFT|KEY_RIGHT)) { tab^=1; index=0; continue; }
         if (!items.count) continue;

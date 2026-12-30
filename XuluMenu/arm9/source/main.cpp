@@ -207,17 +207,45 @@ int FileBrowser() {
 		puts("Previous save writeback failed.\nPower off and retry.");
 		for (;;) swiWaitForVBlank();
 	}
-	const vector<string> extensionList = dsiMode
-		? vector<string>{".nds", ".srl", ".dsi", ".app"} : argsGetExtensionList();
-	string selected;
+	vector<string> extensionList=argsGetExtensionList();
+    if (dsiMode) extensionList.push_back(".app");
+    string selected;
 	while(1) {
-		bool dsOnce=false;
-		string filename = browseForFile(extensionList, selected, &dsOnce);
+		bool dsOnce=false, gba=false;
+		string filename = browseForFile(extensionList, selected, &dsOnce, &gba);
 #ifdef XULU_MENU
         xulu_set_shared_save(false);
         ar_selected.count=0;
         ar_native=0;
 #endif
+        const bool directApp=dsiMode && filename.size()>=4 &&
+            !strcasecmp(filename.c_str()+filename.size()-4,".app");
+        const bool indirect=gba || (!argsExecutable(filename) && !directApp);
+        vector<string> argarray;
+        if (indirect || !dsiMode) {
+            if (!(gba ? argsGbaShortcut(argarray) : argsFillArray(filename,argarray))) {
+                XULU_STEP("Cannot open launcher");
+                puts(gba ? "Add /nds/gba.argv or\n/nds/gba.ext, or install\n/_gba/GBARunner3.nds." : "Check file association, path\nand argument length.");
+                waitForBack();
+                continue;
+            }
+        }
+        // Preserve existing DS .argv retail shortcuts. External handlers
+        // must be homebrew so data files never enter retail save setup.
+        const bool dsShortcut=!dsiMode && filename.size()>=5 &&
+            !strcasecmp(filename.c_str()+filename.size()-5,".argv");
+        if (indirect && !dsShortcut && xuluNdsKind(argarray[0].c_str())!=XULU_NDS_HOMEBREW) {
+            XULU_STEP("Homebrew launcher required");
+            waitForBack();
+            continue;
+        }
+        if (dsiMode && indirect) {
+            vector<const char*> args;
+            for (const auto& arg:argarray) args.push_back(arg.c_str());
+            if (xulu_launch_twl_homebrew(args[0],browser::forceDS(args[0]),args.size(),args.data())!=XULU_TWL_CANCELLED)
+                waitForBack();
+            continue;
+        }
 		if (dsiMode) {
 			XULU_STEP("Loading...");
 			swiWaitForVBlank();
@@ -229,7 +257,7 @@ int FileBrowser() {
             }
 #endif
 			if (kind == XULU_NDS_HOMEBREW) {
-				if (xulu_launch_twl_homebrew(filename.c_str(), dsOnce || browser::forceDS(filename.c_str())) == XULU_TWL_CANCELLED) continue;
+				if (xulu_launch_twl_homebrew(filename.c_str(), dsOnce || browser::forceDS(filename.c_str()),0,nullptr) == XULU_TWL_CANCELLED) continue;
             } else {
                 const bool enhanced=kind==XULU_NDS_TWL_ONLY ||
                     (kind==XULU_NDS_TWL_ENHANCED && !dsOnce && !browser::forceDS(filename.c_str()));
@@ -250,14 +278,6 @@ int FileBrowser() {
                 }
                 if (result==XULU_TWL_CANCELLED) continue;
             }
-			waitForBack();
-			continue;
-		}
-		// Construct a command line
-		vector<string> argarray;
-		if (!argsFillArray(filename, argarray)) {
-			XULU_STEP("Cannot open launcher");
-			puts("Check the file and target path.");
 			waitForBack();
 			continue;
 		}

@@ -180,10 +180,17 @@ static bool patchDriver(data_t *binData, u32 binSize, bool clearBSS, u32 target)
 	if (target && (u32)memOffset != target + patchOffset) {
         // Some homebrew copies the DLDI reservation into ARM7 WRAM at startup.
         // Relocate for the runtime address, still writing only the staged image.
-        if ((u32)memOffset != 0x0380b000 || pAH[DO_allocatedSpace] != 14 ||
-            (u32)readAddr(pAH, DO_data_end) != 0x0380f000 ||
-            (u32)readAddr(pAH, DO_startup) != 0x0380b080 ||
-            (u32)readAddr(pAH, DO_ioType) != DEVICE_TYPE_DLDI) return false;
+        if (pAH[DO_allocatedSpace]!=14 || binSize-patchOffset<0x4000 ||
+            (u32)readAddr(pAH, DO_ioType)!=DEVICE_TYPE_DLDI) return false;
+        if ((u32)memOffset==0x03800000) {
+            // GBARunner3 reserves 16 KiB in ARM7 WRAM, but all six default
+            // callbacks initially point to the same in-image ARM9 stub.
+            if ((u32)readAddr(pAH,DO_data_end)!=0x03804000) return false;
+            for (unsigned field=DO_startup;field<=DO_shutdown;field+=4)
+                if ((u32)readAddr(pAH,field)!=target+patchOffset+DO_code) return false;
+        } else if ((u32)memOffset!=0x0380b000 ||
+                   (u32)readAddr(pAH,DO_data_end)!=0x0380f000 ||
+                   (u32)readAddr(pAH,DO_startup)!=0x0380b080) return false;
     }
 	ddmemOffset = readAddr (pDH, DO_text_start);
 	relocationOffset = memOffset - ddmemOffset;
