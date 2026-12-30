@@ -85,6 +85,9 @@ bool nrio_recovery_safe_mode_ready(void);
 bool nrio_recovery_prepare_safe_mode(uint32_t sectors[2]);
 uint16_t nrio_safe_mode_crc16(const uint8_t *data, unsigned size);
 uint32_t nrio_safe_mode_handoff(const uint8_t *payload);
+// Inputs and outputs are distinct 512-byte sectors.
+void nrio_relocate_safe_mode(const uint8_t *header, const uint8_t *payload,
+                             volatile uint8_t *out_header, volatile uint8_t *out_payload);
 void discard_live_safe_mode(void);
 bool prepare_sd_banner(uint32_t pages, uint8_t *records, const uint8_t *banner, struct nrio_raw_write_error *error);
 bool prepare_banner_spare_restore(uint32_t pages, uint8_t *records, struct nrio_raw_write_error *error);

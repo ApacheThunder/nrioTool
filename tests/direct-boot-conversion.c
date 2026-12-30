@@ -227,9 +227,17 @@ uint32_t nrio_update_crc32(uint32_t crc, const uint8_t *data, size_t size)
     }
     return crc;
 }
+static bool bad_stage;
 /* Use the same raw stock payload that the build embeds. */
 bool nrio_asset_expand(unsigned id, void *out, size_t length)
 {
+    if (id == NRIO_ASSET_STAGE2) {
+        FILE *file = fopen("stage2.bin", "rb");
+        if (!file) return false;
+        assert(length == 0x14600 && fread(out,1,length,file)==length && !fclose(file));
+        if (bad_stage) ((uint8_t *)out)[0x220] ^= 1;
+        return true;
+    }
     assert(id < NRIO_ASSET_UDISK_CHUNKS && length == UDISK_ALLOCATION_BYTES);
     memcpy(out, stock + id * UDISK_ALLOCATION_BYTES, length);
     return true;
@@ -1489,6 +1497,25 @@ int main(int argc, char **argv)
     for (pages = 64; pages <= 128; pages *= 2) {
         const struct nrio_raw_info info = {0x40000, pages * PAGE_RECORD_SIZE, 0x1d80f1ad};
         reset(false, false);
+        const bool automatic = !access("stage2.bin", F_OK);
+        if (automatic) {
+            reset(true, false);
+            bad_stage = true;
+            assert(!nrio_convert_direct_boot(argv[3], &info, snapshot_buffer, false));
+            assert(!backup_ready && !erases);
+            bad_stage = false;
+            flash[5 * PAGE_RECORD_SIZE + PAGE_SIZE + 55] ^= 8;
+            assert(!nrio_convert_direct_boot(argv[3], &info, snapshot_buffer, false));
+            assert(!backup_ready && !erases);
+            reset(true, false);
+            char name[80];
+            snprintf(name,sizeof(name),"%s/safe-replacement.nds",argv[3]);
+            FILE *invalid = fopen(name,"wb");
+            assert(invalid && !fclose(invalid));
+            assert(!nrio_convert_direct_boot(argv[3], &info, snapshot_buffer, false));
+            assert(!backup_ready && !erases && !unlink(name));
+            reset(false, false);
+        }
         unsigned preview_id = next_region(argv[3]);
         assert(nrio_convert_direct_boot(argv[3], &info, snapshot_buffer, true));
         assert(!backup_ready && !erases && next_region(argv[3]) == preview_id);
@@ -1546,6 +1573,13 @@ int main(int argc, char **argv)
                 for (unsigned j = 0; j < 8; ++j) assert(word(sector + j * 4) == 0x20000 + j * 0x4000);
                 assert(word(sector + 32) == UINT32_MAX);
             }
+        }
+        if (automatic) {
+            struct nrio_boot_rom boot = nrio_inspect_boot(0x8000, info.sectors);
+            assert(boot.handoff == word(before + PAGE_RECORD_SIZE + PAGE_SIZE + 0x34));
+            assert(boot.size == 0x14600);
+            assert(nrio_recovery_read(0x20000 / SECTOR_SIZE, 1, sector));
+            assert(word(sector+0x68)==0);
         }
         assert(nrio_inspect_boot(0x8000, info.sectors).kind == NRIO_BOOT_PATCHED);
         assert(nrio_recovery_read(0x40000 / SECTOR_SIZE, 1, sector));

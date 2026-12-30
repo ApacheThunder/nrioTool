@@ -608,6 +608,36 @@ static void store_safe_mode_word(volatile u8 *out, u32 word)
     for (unsigned i = 0; i < 4; ++i) out[i] = (u8)(word >> (i * 8));
 }
 
+void nrio_relocate_safe_mode(const uint8_t *header, const uint8_t *payload,
+                             volatile uint8_t *out_header, volatile uint8_t *out_payload)
+{
+    // Same register-preserving ARM7 stub as patch_safe_mode.py.
+    static const u32 stub[] = {
+        0xe58f0050, 0xe58f1050, 0xe58f2050, 0xe58f3050, 0xe58fc050,
+        0xe10f3000, 0xe28f004c, 0xe59f102c, 0xe3a0200e, 0xe490c004,
+        0xe481c004, 0xe2522001, 0x1afffffb, 0xe128f003, 0xe59f0018,
+        0xe59f1018, 0xe59f2018, 0xe59f3018, 0xe59fc018, 0xe59ff000,
+        SAFE_MODE_STOCK_RAM, SAFE_MODE_STOCK_RAM, 0, 0, 0, 0, 0,
+    };
+    u8 patched_header[SECTOR_SIZE];
+    for (unsigned i = 0; i < SECTOR_SIZE; ++i) patched_header[i] = header[i];
+    store_safe_mode_word(patched_header + 0x34, SAFE_MODE_STAGE_RAM);
+    store_safe_mode_word(patched_header + 0x38, SAFE_MODE_STAGE_RAM);
+    store_safe_mode_word(patched_header + 0x3c, SECTOR_SIZE);
+    uint16_t crc = nrio_safe_mode_crc16(patched_header, 0x15e);
+    patched_header[0x15e] = (u8)crc;
+    patched_header[0x15f] = (u8)(crc >> 8);
+
+    for (unsigned i = 0; i < SECTOR_SIZE; ++i) {
+        out_header[i] = patched_header[i];
+        out_payload[i] = payload[i];
+    }
+    for (unsigned i = 0; i < sizeof(stub) / sizeof(stub[0]); ++i)
+        store_safe_mode_word(out_payload + i * sizeof(u32), stub[i]);
+    for (unsigned i = 0; i < SAFE_MODE_PAYLOAD_BYTES; ++i)
+        out_payload[sizeof(stub) + i] = payload[i];
+}
+
 bool prepare_live_safe_mode(u32 pages, u8 *records, struct nrio_raw_write_error *error,
                             u32 locations[2])
 {
@@ -632,31 +662,8 @@ bool prepare_live_safe_mode(u32 pages, u8 *records, struct nrio_raw_write_error 
             return fail_write(error, NRIO_RAW_WRITE_SAFE_MODE_PLAN, locations[1] / SECTORS_PER_PAGE, 0);
     }
 
-    // Same register-preserving ARM7 stub as patch_safe_mode.py.
-    static const u32 stub[] = {
-        0xe58f0050, 0xe58f1050, 0xe58f2050, 0xe58f3050, 0xe58fc050,
-        0xe10f3000, 0xe28f004c, 0xe59f102c, 0xe3a0200e, 0xe490c004,
-        0xe481c004, 0xe2522001, 0x1afffffb, 0xe128f003, 0xe59f0018,
-        0xe59f1018, 0xe59f2018, 0xe59f3018, 0xe59fc018, 0xe59ff000,
-        SAFE_MODE_STOCK_RAM, SAFE_MODE_STOCK_RAM, 0, 0, 0, 0, 0,
-    };
-    u8 patched_header[SECTOR_SIZE];
-    for (unsigned i = 0; i < SECTOR_SIZE; ++i) patched_header[i] = header[i];
-    store_safe_mode_word(patched_header + 0x34, SAFE_MODE_STAGE_RAM);
-    store_safe_mode_word(patched_header + 0x38, SAFE_MODE_STAGE_RAM);
-    store_safe_mode_word(patched_header + 0x3c, SECTOR_SIZE);
-    uint16_t crc = nrio_safe_mode_crc16(patched_header, 0x15e);
-    patched_header[0x15e] = (u8)crc;
-    patched_header[0x15f] = (u8)(crc >> 8);
-
-    for (unsigned i = 0; i < SECTOR_SIZE; ++i) {
-        safe_mode_plan.replacement[0][i] = patched_header[i];
-        safe_mode_plan.replacement[1][i] = payload[i];
-    }
-    for (unsigned i = 0; i < sizeof(stub) / sizeof(stub[0]); ++i)
-        store_safe_mode_word(safe_mode_plan.replacement[1] + i * sizeof(u32), stub[i]);
-    for (unsigned i = 0; i < SAFE_MODE_PAYLOAD_BYTES; ++i)
-        safe_mode_plan.replacement[1][sizeof(stub) + i] = payload[i];
+    nrio_relocate_safe_mode(header, payload, safe_mode_plan.replacement[0],
+                            safe_mode_plan.replacement[1]);
     for (u32 i = 0; i < pages * PAGE_RECORD_SIZE; ++i)
         safe_mode_plan.expected[i] = records[i];
 

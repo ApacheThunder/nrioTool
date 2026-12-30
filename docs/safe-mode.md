@@ -59,13 +59,36 @@ FPGA cart and still fail to start uDisk.
 planned physical ranges. It saves `nrioFiles/CONVERSION-PREVIEW.TXT` on
 independent storage. It does not write to NAND.
 
-Use **Advanced NAND tools → Convert direct-boot cart** for a recognized
-N-Card layout whose primary table boots a ROM at `0x40000`. Put a
-revision-compatible compact `safe-replacement.nds` in `nrioFiles/` on DSi
-SD or writable Slot-2 storage. Use a patched safe-mode ROM on DSi. A stale
-header CRC is fixed in the staged copy without altering your file.
+For a recognized direct-boot game at `0x40000`, launch this build of
+`nrioTool.nds` from the DSi SD root. Back up the game and SRAM before
+conversion. A full NAND dump is optional.
 
-The tool checks that the safe-mode ARM7 handoff matches the cart's boot
+1. In **Check Cart**, press **A** when offered **Review cart conversion**.
+   Review the read-only preview. Check that it says **Source: bundled safe mode**.
+2. Press **A** to review installation. nrioTool rechecks the cart and
+   backs up the affected blocks. Hold **L + R** and press **A** only if
+   the plan looks right. Keep power connected until verification finishes.
+3. Press **A** for setup. Keep an existing filesystem. If there is no map
+   and the scan is clean, you can choose **Review Quick Format 64 KiB**.
+   Formatting erases cart files. Choose **XuluMenu and restore files**
+   to install the menu and open the file browser.
+
+This build includes the compact stock safe-mode image from XuluMenu.
+It checks all three ARM7 boot records, matches the known handoff word
+(`1918027E` or `1118027E`) and prepares the DSi patch in RAM. Unknown or
+conflicting records stop the conversion. These checks verify the layout,
+not physical compatibility with every revision.
+
+**Advanced override:** An existing `nrioFiles/safe-replacement.nds` takes
+priority. It must match the cart and already be patched for DSi when
+running in DSi mode. Invalid replacements stop conversion. Move the file
+out of that folder to use the bundled image. Release 2.3 still requires
+the external file. The separate **Install/replace safe-mode ROM** action
+also still requires a replacement.
+
+### What conversion changes
+
+nrioTool checks that the safe-mode ARM7 handoff matches the cart's boot
 spare records. It builds a fresh primary table at `0x8000` for the new
 safe-mode ROM at `0x20000` and a secondary table at `0x40000` for bundled
 stock uDisk 1.45 at `0x80000`. Both tables use the stock 64 KiB layout

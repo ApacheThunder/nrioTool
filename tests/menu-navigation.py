@@ -35,8 +35,8 @@ def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,
     c.mem_write(stop+32,b'sd:/nrioFiles\0')
     c.reg_write(UC_ARM_REG_SP,stop-256)
     c.reg_write(UC_ARM_REG_LR,stop|1)
-    c.reg_write(UC_ARM_REG_R0,root if emergency or entry in ("disk","guide") else 0)
-    c.reg_write(UC_ARM_REG_R1,guide if entry=="guide" else 0)
+    c.reg_write(UC_ARM_REG_R0,root if emergency or entry in ("disk","guide","conversion") else 0)
+    c.reg_write(UC_ARM_REG_R1,guide if entry in ("guide","conversion") else 0)
     views=[]
     calls=[]
     def text_at(ptr):
@@ -63,6 +63,7 @@ def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,
         elif name=="nrio_setup_target_for":
             result=next(targets)
         elif name=="nrio_guided_recovery":
+            if entry=="conversion" and removed: stubs["nrio_slot1_changed"]=1
             calls.append(c.reg_read(UC_ARM_REG_R0))
             result=next(results)
         elif name in ("nrio_backup_browser","nrio_file_browser","nrio_snapshot_menu","nrioTool_export_recovery",
@@ -116,6 +117,7 @@ def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,
             calls.append("install")
         elif name=="nrioTool_sd_recovery":
             calls.append(c.reg_read(UC_ARM_REG_R0))
+            if entry=="conversion": result=next(results)
         c.reg_write(UC_ARM_REG_R0,int(result))
         c.reg_write(UC_ARM_REG_PC,c.reg_read(UC_ARM_REG_LR))
     stubs=dict(nrio_fat_screen=0,LoadTopScreen=0,WorkspaceEnd=0,DrawPicker=0,nrio_slot1_allowed=not foreign,
@@ -129,7 +131,7 @@ def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,
                  _ZN8filemenu8saveIdleEv=idle, _ZL20InitSlotForXMenuBootv=0,
                  nrioTool_prepare_xmenu_via_udisk=0 if map_ok else stop+128,
                  _Z7SetSCFGv=0, runLaunchEngine=0,launchCartXuluMenu=0)
-    if entry=="guide":
+    if entry in ("guide","conversion"):
         stubs.update(nrio_review_pending=snapshot,nrio_finish_reviewed=finish,nrio_manual_disk=0,nrio_setup_target_for=0,nrio_guided_recovery=0,nrio_file_browser=0,nrio_backup_browser=0,
                      nrio_snapshot_menu=0,nrioTool_export_recovery=0,_ZL8DumpNand12NandDumpMode=0,
                      nrioTool_quick_format=formatted,nrio_game_maps=maps,nrio_current_menu=current,_Z7DoErrorPKcb=0,
@@ -137,7 +139,7 @@ def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,
                      _Z15InstallXuluMenuv=installed)
     for name in stubs:
         c.hook_add(UC_HOOK_CODE,hook,name,begin=sym[name],end=sym[name])
-    start={"guide":"_ZL13RunSetupGuidePKc22nrio_recovery_followup","utility":"_ZL14RunUtilityMenuPKc","main":"_ZL8MainMenuv",
+    start={"conversion":"_ZL14RunGuidedSetupPKc22nrio_recovery_followup","guide":"_ZL13RunSetupGuidePKc22nrio_recovery_followup","utility":"_ZL14RunUtilityMenuPKc","main":"_ZL8MainMenuv",
            "menu":"_ZL15MainInstallMenuv","disk":"_ZL14RunDiskInstallPKcb"}[entry]
     c.emu_start(sym[start]|1,stop,count=500000)
     assert not keys and c.reg_read(UC_ARM_REG_PC)==stop,(views,keys)
@@ -285,3 +287,18 @@ assert guided([DOWN]*6+[A],guide=7)[1]==["check FAT"]
 assert guided([DOWN]*5+[A],guide=8)[1]==["check FAT"]
 assert replay([DOWN]*4+[A,UP,A,B,B])[1]==["check FAT"]
 print("PASS guided and diagnostic filesystem checker entry points")
+
+# Check Cart direct-boot review, then conversion, then filesystem recheck.
+def conversion(keys,results=(),**options):
+    return replay(keys,entry="conversion",guide=1,results=results,**options)[1]
+
+assert conversion([B])==[]
+assert conversion([A],[0])==[16]
+assert conversion([A],[10],removed=True)==[16]
+assert conversion([A],[10,0])==[16,14]
+assert conversion([A,B],[10,2],fs_checks=[0])==[16,14]
+assert conversion([A,DOWN,A,A,A],[10,2],fs_checks=[0])==[16,14,"install",browser]
+assert conversion([A],[10,2],fs_checks=[1])==[16,14,"_Z7DoErrorPKcb"]
+assert conversion([A,B],[10,2],fs_checks=[2,2])==[16,14]
+assert conversion([A,A,A,A,A],[10,2],fs_checks=[2,2])==[16,14,format_cart,"install",browser]
+print("PASS direct-boot preview, removal, cancel, format and menu setup")

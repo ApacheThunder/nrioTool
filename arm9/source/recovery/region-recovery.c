@@ -2432,6 +2432,52 @@ done:
     return ok;
 }
 
+// Prefer an explicit replacement. An unreadable or invalid override must
+// never silently change which firmware is installed.
+static uint8_t *conversion_image(const char *root, size_t limit, size_t *length,
+                                 const uint8_t *snapshot, bool *bundled)
+{
+    char path[56];
+    struct stat st;
+    int n = snprintf(path, sizeof(path), "%s/safe-replacement.nds", root);
+    if (n < 0 || (size_t)n >= sizeof(path)) return NULL;
+    if (!stat(path, &st)) return load_file(root, "safe-replacement.nds", limit, length);
+    if (errno != ENOENT) {
+        region_report("Cannot check safe-mode file.\n");
+        return NULL;
+    }
+
+    enum { SIZE = 0x14600, ARM7 = 0x14200 };
+    uint8_t *rom = SIZE <= limit ? malloc(SIZE) : NULL;
+    if (!rom || !nrio_asset_expand(NRIO_ASSET_STAGE2, rom, SIZE) ||
+        (nrio_update_crc32(UINT32_MAX, rom, SIZE) ^ UINT32_MAX) != 0x4d7f85f2u) {
+        region_report("Check bundled safe mode.\n");
+        free(rom);
+        return NULL;
+    }
+    // Only the last handoff word varies between the two known ARM7 stubs.
+    // Do not import executable bytes from spare or select by NAND ID.
+    const uint8_t *boot = snapshot + PAGE + SPARE + PAGE;
+    if (!nrio_safe_mode_handoff(boot) || memcmp(boot, rom + ARM7, 0x34) ||
+        memcmp(boot, boot + 3 * (PAGE + SPARE), 0x38) ||
+        memcmp(boot, boot + 4 * (PAGE + SPARE), 0x38)) {
+        region_report("Unknown or conflicting ARM7\nboot records. No changes.\n");
+        free(rom);
+        return NULL;
+    }
+    put_word(rom + ARM7 + 0x34, nrio_safe_mode_handoff(boot));
+    put_word(rom + 0x68, 0);  // No banner in the compact asset.
+    put_word(rom + 0x80, SIZE);
+    uint8_t header[SECTOR], payload[SECTOR];
+    nrio_relocate_safe_mode(rom, rom + ARM7, header, payload);
+    memcpy(rom, header, SECTOR);
+    memcpy(rom + ARM7, payload, SECTOR);
+    *length = SIZE;
+    *bundled = true;
+    region_report("Bundled safe mode, ARM7 %08lX\n", (unsigned long)word(boot + 0x34));
+    return rom;
+}
+
 /* Convert the direct-boot layout without importing another cart's tables.
    The live route identifies old firmware, but it need not still map all
    remnants of a previous ROM in the planned firmware write ranges. */
@@ -2442,7 +2488,7 @@ static bool convert_direct_boot(const char *root, const struct nrio_raw_info *in
            RUNTIME_END = UDISK_PAYLOAD_NAND_OFFSET + UDISK_BYTES,
            LEGACY_CHUNKS = (RUNTIME_END - NRIO_RAW_SECONDARY_TABLE) / MAP_BYTES };
     if (!root) {
-        puts("Need DSi SD or Slot-2 storage\nfor the ROM and backup.");
+        puts("Need DSi SD or Slot-2 storage\nfor the conversion backup.");
         return false;
     }
     uint32_t pages = nrio_recovery_pages_per_block();
@@ -2488,7 +2534,12 @@ static bool convert_direct_boot(const char *root, const struct nrio_raw_info *in
     }
 
     size_t length = 0;
-    uint8_t *image = load_file(root, "safe-replacement.nds", SAFE_BYTES, &length);
+    bool bundled = false;
+    if (!nrio_recovery_read_snapshot(0, snapshot, info->workspace_bytes)) {
+        report_region_write_error();
+        return false;
+    }
+    uint8_t *image = conversion_image(root, SAFE_BYTES, &length, snapshot, &bundled);
     if (!image) return false;
     bool converted = false;
     uint8_t *safe = NULL, *primary_map = NULL, *secondary_map = NULL, *payload = NULL;
@@ -2611,6 +2662,8 @@ static bool convert_direct_boot(const char *root, const struct nrio_raw_info *in
         strcpy(warning, "Old direct boot is overwritten.\n"
                "Install safe mode + uDisk 1.45.\nNo filesystem format.");
     }
+    strncat(warning, bundled ? "\nSource: bundled safe mode" : "\nSource: safe-replacement.nds",
+            sizeof(warning) - strlen(warning) - 1);
     converted = run_plan(root, info, snapshot, patches, count, "Convert direct-boot cart", false,
              payload, NULL, NULL, warning, preview ? PLAN_PREVIEW : PLAN_CONVERSION, NULL);
 done:

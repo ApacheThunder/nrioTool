@@ -1170,7 +1170,8 @@ static enum nrio_recovery_followup recovery_action(int action, const char *root,
     } else if (action == 14) {
         if (nrio_convert_direct_boot(root, &info, restore_image, false)) next = NRIO_FOLLOWUP_FINALIZE;
     } else if (action == 16) {
-        nrio_convert_direct_boot(root, &info, restore_image, true);
+        if (nrio_convert_direct_boot(root, &info, restore_image, true) && guided)
+            next = NRIO_FOLLOWUP_REVIEWED;
     } else if (action == 17) {
         int index = choose_capture(root, "Restore saved conversion", true);
         if (index >= 0) nrio_restore_conversion(root, (unsigned)index, &info, restore_image);
@@ -1210,6 +1211,8 @@ finish_action:
     if (disk_panel_active) {
         OperationPage(false, disk_title, disk_result ? disk_body : "See the result on the top screen.\nKeep your backups.",
                       guided && next!=NRIO_FOLLOWUP_NONE ? "A   Continue    B   Exit" : "A / B   Back", NULL);
+    } else if (next == NRIO_FOLLOWUP_REVIEWED) {
+        puts("\nA Review install  B Exit");
     } else puts(next == NRIO_FOLLOWUP_NONE ? "\nA or B Back" : "\nA Setup options  B Back");
     for (;;) {
         swiWaitForVBlank();
@@ -1239,7 +1242,7 @@ enum nrio_recovery_followup nrioTool_sd_recovery(int action, const char *root)
 
 enum nrio_recovery_followup nrio_guided_recovery(int action, const char *root)
 {
-    if (action!=0 && action!=8 && action!=NRIO_DISK_REVIEW && action!=NRIO_DISK_LINKER)
+    if (action!=0 && action!=8 && action!=16 && action!=NRIO_DISK_REVIEW && action!=NRIO_DISK_LINKER)
         return NRIO_FOLLOWUP_NONE;
     return recovery_action(action,root,true,NULL);
 }

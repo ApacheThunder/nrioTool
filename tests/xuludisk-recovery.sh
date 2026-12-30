@@ -2,12 +2,16 @@
 # Local files only. Supply nrioTool.nds for the full restore and fault matrix.
 # Set NRIO_TEST_DSI=1 to exercise the DSi safe-mode requirement.
 set -eu
-if [ "$#" -lt 2 ] || [ "$#" -gt 4 ]; then
+if [ "$#" -eq 2 ] && [ "$1" = --bundled ]; then
+    bundle=$(realpath "$2")
+elif [ "$#" -lt 2 ] || [ "$#" -gt 4 ]; then
     echo "Usage: $0 safe-replacement.nds XuluDisk.nds [nrioTool.nds [previous-XuluDisk.nds]]" >&2
+    echo "       $0 --bundled nrioTool.nds" >&2
     exit 2
+else
+    safe=$(realpath "$1")
+    disk=$(realpath "$2")
 fi
-safe=$(realpath "$1")
-disk=$(realpath "$2")
 if [ "$#" -ge 3 ]; then bundle=$(realpath "$3"); fi
 if [ "$#" = 4 ]; then prior=$(realpath "$4"); fi
 mode=
@@ -27,6 +31,11 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
     arm9/source/diagnostics/fireline-layout.c arm9/source/udisk/updater.c \
     arm9/source/udisk/menu/udisk-upgrade-check.c arm9/source/dump-cart/srl-dump.c \
     arm9/source/recovery_nand/restore.c -Wl,--gc-sections -o "$tmp/check"
+conversion_tests="$PWD/tests/bundled-conversion.py"
+if [ "$1" = --bundled ]; then
+    python3 "$conversion_tests" "$bundle" "$tmp/check"
+    exit 0
+fi
 if [ -n "${NRIO_LINKER_CAPTURE:-}" ]; then
     linker=$(realpath "$NRIO_LINKER_CAPTURE")
     (cd "$tmp" && ./check --linker "$linker" "$disk")
@@ -69,6 +78,8 @@ for pos, length, size, crc in struct.iter_unpack("<4I", bundle[12:108]):
 assert zlib.crc32(output) == 0x3dbef02e
 Path("stock.bin").write_bytes(output)
 PYTHON
+    python3 "$conversion_tests" "$bundle" "$tmp/check" > conversion.log
+    grep "^PASS automatic" conversion.log
     ./check --manual "$safe" "$disk"
     mkdir synthetic-short
     (cd synthetic-short && ../check --synthetic-short-menu "$safe" "$disk" ../stock.bin)

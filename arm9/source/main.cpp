@@ -1405,19 +1405,26 @@ static void RunGuidedSetup(const char *root, nrio_recovery_followup step) {
 					{MenuAction::ConvertDirectBoot, "Review cart conversion"},
 					{MenuAction::Back, "Exit without writing"},
 				};
-				step = PickAction("Direct-boot cart", items) == MenuAction::ConvertDirectBoot
-				     ? nrioTool_sd_recovery(14, root) : NRIO_FOLLOWUP_NONE;
+				if (PickAction("Direct-boot cart", items) != MenuAction::ConvertDirectBoot ||
+				    nrio_slot1_changed() || nrio_cart_probe_is_foreign() ||
+				    nrio_guided_recovery(16, root) != NRIO_FOLLOWUP_REVIEWED ||
+				    nrio_slot1_changed() || nrio_cart_probe_is_foreign()) return;
+				// Recheck the live cart and back up affected blocks before confirmation.
+				step = nrioTool_sd_recovery(14, root);
 				break;
 			}
 			case NRIO_FOLLOWUP_FINALIZE: {
-				nrio_fat_check check;
+				nrio_fat_check check{};
 				const auto fs = nrioTool_check_report_filesystem(&check);
 				if (fs == NRIO_CART_FS_READY) {
 					const MenuItem items[] = {
 						{MenuAction::Back, "Keep the existing files"},
+						{MenuAction::InstallFileMenu, "XuluMenu and restore files", wasDSi && sdMounted && nitroFSMounted},
 						{MenuAction::SetupStockMenu, "Review stock XMenu setup"},
 					};
-					if (PickAction("FAT map found", items) == MenuAction::SetupStockMenu)
+					const auto choice = PickAction("FAT map found", items);
+					if (choice == MenuAction::InstallFileMenu) SetupMenuAndRestore(root, false);
+					else if (choice == MenuAction::SetupStockMenu)
 						nrioTool_udisk_setup(NRIO_UDISK_STOCK_MENU, root);
 					return;
 				}
@@ -1434,7 +1441,7 @@ static void RunGuidedSetup(const char *root, nrio_recovery_followup step) {
 					DoError("Quick Format needs a separate\nlaunch from DSi SD or Slot-2.", false);
 					return;
 				}
-				nrio_fat_check check;
+				nrio_fat_check check{};
 				if (nrioTool_check_report_filesystem(&check) != NRIO_CART_FS_NO_MAP ||
 				    check.markers || check.rejected || check.read_errors) {
 					DoError("No clean missing-map result.\n"
