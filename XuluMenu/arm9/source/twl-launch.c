@@ -180,21 +180,23 @@ bool xulu_finish_twl_save(void)
 
 static enum xulu_stage_result prepare_twl_save(const char *path, unsigned save_type, bool enhanced, unsigned *overlay)
 {
-    char cwd[PATH_MAX];
-    if (!getcwd(cwd, sizeof(cwd))) {
+    // Keep launch paths out of DTCM. The libfat rename path and the save
+    // journal share the ARM9 stack with the linked driver's zone tables.
+    // Only the foreground launcher owns this buffer.
+    static char absolute[PATH_MAX];
+    if (!getcwd(absolute, sizeof absolute)) {
         puts("Could not resolve N-Card folder.");
         return XULU_STAGE_ERROR;
     }
-    // The browser returns a filename relative to the selected folder.
-    // The stock save journal needs a path rooted on the N-Card.
-    char absolute[PATH_MAX];
-    const size_t length = strlen(cwd);
-    const char *separator = length && cwd[length - 1] == '/' ? "" : "/";
-    const int written = snprintf(absolute, sizeof(absolute), "%s%s%s", cwd, separator, path);
-    if (written < 0 || (size_t)written >= sizeof(absolute)) {
+    size_t length = strlen(absolute);
+    bool separator = length && absolute[length-1]!='/';
+    if (length + separator >= sizeof absolute ||
+        strlen(path) >= sizeof absolute - length - separator) {
         puts("Game save path is too long.");
         return XULU_STAGE_ERROR;
     }
+    if (separator) absolute[length++]='/';
+    strcpy(absolute+length,path);
     save_writes_enabled = true;
     const enum xulu_stage_result saved = xulu_prepare_retail_save(absolute, save_type, enhanced, overlay);
     save_writes_enabled = false;
@@ -416,6 +418,14 @@ enum xulu_twl_result xulu_launch_twl(const char *path, bool enhanced)
         return XULU_TWL_FAILED;
     }
     const bool preview = enhanced && (pokemon || native_type==4);
+#if defined(XULU_MENU) && defined(XULU_IRAI_WRITE)
+    if (pokemon && enhanced && stage->header[18]==2 && native_type==4 &&
+        bw_needs_first_save(path,stage->header+12)) {
+        XULU_STEP("First save needs DS mode");
+        puts("Name your trainer and save.\nReopen XuluMenu before DSi.");
+        return XULU_TWL_OFFER_DS;
+    }
+#endif
 #ifdef XULU_IRAI_MENU
 #ifdef XULU_MENU
     if (enhanced && ar_selected.count && (!ar_native || !preview || native_type!=4)) {

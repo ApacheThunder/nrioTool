@@ -208,6 +208,45 @@ static bool same_record(const struct save_context *c)
            !memcmp(c->owner.bytes,now.bytes,record_bytes(&now));
 }
 
+#if defined(XULU_MENU) || defined(XULU_TEST_UNPUBLISHED)
+// Only an exact, unpublished ordinary launch record is safe to park.
+// Never guess at the owner of an active, torn, or banked transaction.
+static bool read_save_prefix(const char *path, void *out, size_t bytes);
+static bool park_unpublished(void)
+{
+    const char *tmp=JOURNAL_PATH ".xulu-new";
+    bool found;
+    if (!regular_or_missing(tmp,&found)) return false;
+    if (!found) return true;
+    struct stat st;
+    if (stat(tmp,&st) || st.st_size<12 || st.st_size>XULU_SAVE_RECORD_BYTES)
+        return false;
+    size_t n=st.st_size;
+    uint8_t *data=malloc(2*XULU_SAVE_RECORD_BYTES+XULU_SAVE_PATH_BYTES);
+    if (!data) return false;
+    uint8_t *expected=data+XULU_SAVE_RECORD_BYTES;
+    char *name=(char *)(expected+XULU_SAVE_RECORD_BYTES);
+    bool ok=read_save_prefix(tmp,data,n) && xulu_stock_save_parse(data,n,name) &&
+            xulu_stock_save_record(name,expected)==n && !memcmp(expected,data,n);
+    if (ok) {
+        ok=false;
+        for (unsigned i=0; i<100; ++i) {
+            char archive[48];
+            snprintf(archive,sizeof archive,XULU_SAVE_DEVICE "/dsystem/UNSENT%02u.SDB",i);
+            if (!regular_or_missing(archive,&found)) break;
+            if (found) continue;
+            ok=regular_or_missing(journal,&found) && !found &&
+               regular_or_missing(JOURNAL_PATH ".xulu-old",&found) && !found &&
+               matches_file(tmp,data,n,NULL) && !rename(tmp,archive) &&
+               matches_file(archive,data,n,NULL);
+            break;
+        }
+    }
+    free(data);
+    return ok;
+}
+#endif
+
 static bool pending(void *p, bool *exists)
 {
     struct save_context *c=p;
@@ -220,7 +259,15 @@ static bool pending(void *p, bool *exists)
     bool old;
     if (!regular_or_missing(JOURNAL_PATH ".xulu-old",&old) || old ||
         !regular_or_missing(journal,exists)) return false;
-    if (!*exists) return true;
+    if (!*exists) {
+#if defined(XULU_MENU) || defined(XULU_TEST_UNPUBLISHED)
+        if (!park_unpublished()) {
+            puts("Check LASTSAVE.SDB.xulu-new.\nKeep SRAM and save backups.");
+            return false;
+        }
+#endif
+        return true;
+    }
     if (!read_record(&c->owner)) return false;
     c->bound=true;
     // Stock completion markers are empty or exactly one zero sector.
@@ -688,6 +735,25 @@ static bool bw_clean_target(const char *target)
     if (!regular_or_missing(side,&found) || found) return false;
     snprintf(side,sizeof(side),"%s.xulu-new",target);
     return regular_or_missing(side,&found) && !found;
+}
+
+// A new Black/White game needs a named trainer before the DSi worker
+// can verify ownership. Never treat a read failure or a torn file as new.
+bool bw_needs_first_save(const char *path, const uint8_t *code)
+{
+    struct bw_paths names;
+    bool found;
+    if (!bw_title(code) || !bw_paths_for(&names,path) ||
+        !bw_clean_target(names.ds) || !bw_clean_target(names.dsi) ||
+        !regular_or_missing(names.note,&found) || found ||
+        !regular_or_missing(names.ds,&found)) return false;
+    if (!found) return true;
+    uint8_t *data=malloc(BANK_SAVE_BYTES);
+    bool fresh=data && read_save_prefix(names.ds,data,BANK_SAVE_BYTES) &&
+               blank_image(data,BANK_SAVE_BYTES) &&
+               matches_file(names.ds,data,BANK_SAVE_BYTES,NULL);
+    free(data);
+    return fresh;
 }
 
 static bool irai_manual_restore(const uint8_t *resident, const uint8_t *selected,
