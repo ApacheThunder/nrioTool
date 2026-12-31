@@ -419,6 +419,20 @@ static bool open_banks(struct bank_device *d, struct bank_pair *pair)
     return true;
 }
 
+#ifndef XULU_BRIDGE
+// Only for staging a new launch. A pending save still requires real bank data.
+static bool first_bank_launch(void)
+{
+    const char *blockers[] = {journal, JOURNAL_PATH ".xulu-old", JOURNAL_PATH ".xulu-new",
+                              "fat:/dsystem/BANKNEW.TMP", "fat:/dsystem/X4NEW20.TMP"};
+    for (unsigned i=0; i<sizeof(blockers)/sizeof(*blockers); ++i) {
+        bool exists;
+        if (!regular_or_missing(blockers[i],&exists) || exists) return false;
+    }
+    return true;
+}
+#endif
+
 static bool verified_overlay(const struct bank_pair *pair)
 {
     FILE *f=fopen(BANK_OVERLAY,"rb");
@@ -832,9 +846,10 @@ bool irai_restore_banks(const uint8_t *image, const char *path)
     if (ok) {
         enum bank_state a=bank_read_save(&d,&pair,0,check);
         enum bank_state b=bank_read_save(&d,&pair,1,check+BANK_BYTES);
-        ok=a!=BANK_INVALID && b!=BANK_INVALID && (a==BANK_DATA || b==BANK_DATA);
+        bool fresh=a==BANK_ERASED && b==BANK_ERASED;
+        ok=a!=BANK_INVALID && b!=BANK_INVALID && (!fresh || first_bank_launch());
         if (bw && !had_overlay) {
-            ok=ok && !create && a==BANK_DATA && b==BANK_DATA;
+            ok=ok && !create && (fresh || (a==BANK_DATA && b==BANK_DATA));
             for (unsigned i=0;ok && i<BANK_SAVE_BYTES;i++) ok=check[i]==0xff;
         }
     }
@@ -1037,7 +1052,10 @@ static enum xulu_stage_result begin_banked(const char *rom, unsigned *overlay)
         XULU_STEP("Checking both save banks...");
         enum bank_state a=bank_read_save(&d,&pair,0,check);
         enum bank_state b=bank_read_save(&d,&pair,1,check+BANK_BYTES);
-        ok=a!=BANK_INVALID && b!=BANK_INVALID && (a==BANK_DATA || b==BANK_DATA);
+        bool fresh=a==BANK_ERASED && b==BANK_ERASED;
+        ok=a!=BANK_INVALID && b!=BANK_INVALID &&
+           (!fresh || (patch==BANK_PATCH_READY && first_bank_launch()));
+        if (ok && fresh) XULU_STEP("Preparing empty banks...");
         if (!ok) {
             if (a==BANK_INVALID) puts("Bank 1 read or ECC failed.");
             if (b==BANK_INVALID) puts("Bank 2 read or ECC failed.");

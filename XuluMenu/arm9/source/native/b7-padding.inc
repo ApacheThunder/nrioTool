@@ -62,3 +62,20 @@ static uint32_t padding_address(uint32_t lba)
         !address || !erased_suffix(address,0)) return 0;
     return address;
 }
+
+// A copied XULUPAD.BIN may be missing, damaged or split across physical
+// blocks. Reuse only complete, already mapped game chunks with verified
+// erased data. Never use the unused suffix of an allocation or a free row.
+static uint32_t padding_from_game(const uint32_t *map, unsigned complete)
+{
+    // Probe both ends and a bounded sample of the ROM to avoid a full scan.
+    for (unsigned n=0; n<128 && n<complete && !nrio_bus_fault; ++n) {
+        unsigned i = n<32 ? complete-1-n : n<64 ? n-32 :
+                     (unsigned)(((uint64_t)(n-64)*complete)/64);
+        uint32_t address=map[i];
+        if (address && address!=UINT32_MAX && !(address%(uint32_t)BANK_CHUNK) &&
+            erased_suffix(address,0) && !nrio_bus_fault && erased_suffix(address,0))
+            return address;
+    }
+    return 0;
+}

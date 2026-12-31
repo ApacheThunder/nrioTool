@@ -511,12 +511,11 @@ rebuild: ;
 #ifndef XULU_BRIDGE
         unsigned capacity=retail && (bytes>0x10000000 || ((const uint8_t *)header)[0x14]<=11) ? padding_entries((const uint8_t *)header,bytes) : 0;
         uint32_t pad_lba=0, pad=0;
+        bool have_pad=false;
         if (capacity) {
             bool prior=pad_created;
-            if (!padding_lba(read,(void *)disk,&pad_lba,&pad_created)) {
-                if (!prior && pad_created) goto rebuild;
-                capacity=0;
-            }
+            have_pad=padding_lba(read,(void *)disk,&pad_lba,&pad_created);
+            if (!prior && pad_created) goto rebuild;
         }
 #endif
         // Fingerprint the original file before overlay substitution or FTL translation.
@@ -561,8 +560,8 @@ rebuild: ;
         plan.logical = logical;
 #ifndef XULU_BRIDGE
         if (capacity) {
-            pad=padding_address(pad_lba);
-            if (pad) result.entries=(bytes-1)/BANK_CHUNK+1;
+            if (have_pad) pad=padding_address(pad_lba);
+            if (pad || bytes>0x10000000) result.entries=(bytes-1)/BANK_CHUNK+1;
         }
 #endif
         status = b7_discover(map,&result,bytes,physical_sector,equal_pending_pages);
@@ -571,6 +570,19 @@ rebuild: ;
             // Preserve the stock extent unless only padding needs a redirect.
             const unsigned needed = (bytes-1)/BANK_CHUNK+1;
 #ifndef XULU_BRIDGE
+#ifdef XULU_MENU
+            if (capacity && bytes>0x10000000 && !pad) {
+                pad=padding_from_game(map,bytes/BANK_CHUNK);
+                if (!pad || nrio_bus_fault) {
+                    puts(nrio_bus_fault ? "NAND read failed in padding." :
+                        have_pad ? "XULUPAD.BIN failed verification." : "Cannot map DSYSTEM/XULUPAD.BIN.");
+                    puts("Check cart space and FAT.\nKeep the ROM and save.");
+                    free(logical);
+                    if (!mounted_nrio) DLDI_Shutdown();
+                    goto done;
+                }
+            }
+#endif
             // Never point a partial final chunk at the shared FF block.
             // Reuse a clean tail, or ask the verified repair path to pad it.
             if (pad && bytes%BANK_CHUNK && map[needed-1]!=UINT32_MAX &&
@@ -653,7 +665,8 @@ rebuild: ;
 #ifdef XULU_MENU
             if (bytes>0x10000000) {
                 if (result.entries!=32768 || !banked) {
-                    puts("Cannot verify upper map padding.");
+                    puts(!banked ? "Missing 4 Mbit ROM overlay." :
+                         !capacity ? "Check ROM size and capacity." : "Incomplete upper ROM map.");
                     nrio_use_stock_map_transfers(false);
                     goto done;
                 }

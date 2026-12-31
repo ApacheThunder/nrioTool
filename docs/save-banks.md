@@ -11,6 +11,11 @@ XuluMenu installer, snapshot tool and firmware actions remain separate.
 - **Registered. Both reads match.** The two distinct addresses came from
   this cart's SAVETYPE.SDB. Both 256 KiB regions passed the menu's page
   metadata and ECC checks. No setup is needed.
+- **Empty banks. No move needed.** After a format, a restored database
+  can point to two empty banks. Verify your .SAV backups and launch the
+  game in the updated XuluMenu. It can initialize the registered banks
+  from your save or start fresh if no file exists. If a save is pending,
+  preserve SRAM and the journal first.
 - **Registered. One bank erased.** The missing half may be live in SRAM.
   Preserve the cart and take a [read-only snapshot](../README.md#read-only-save-snapshots).
 - **Bank records conflict** or **Registered pair needs review.** Keep

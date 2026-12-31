@@ -138,36 +138,34 @@ bool udisk_format_volume(const struct udisk_format_io *io, uint32_t sectors,
            io->write_sectors(io->context, 0, 1, boot_sector);
 }
 
-enum { ALIGNED_32K_CLUSTER_SECTORS = 64 };
-
-unsigned udisk_aligned_32k_fat_bits(uint32_t sectors, uint32_t data_lba)
+static unsigned aligned_bits(unsigned spc, uint32_t sectors, uint32_t data_lba)
 {
     if (data_lba >= sectors) return 0;
-    const uint32_t clusters = (sectors - data_lba) / ALIGNED_32K_CLUSTER_SECTORS;
+    const uint32_t clusters = (sectors - data_lba) / spc;
     if (!clusters || clusters >= 65525) return 0;
     return clusters < 4085 ? 12 : 16;
 }
 
 /* Size the FAT from the actual cluster count, not the text label.
    Pad the reserved region so even cluster 2 starts on a B7 boundary. */
-bool udisk_build_aligned_32k_boot_sector(uint32_t sectors, uint8_t boot[512],
+bool udisk_build_aligned_boot_sector(unsigned spc, uint32_t sectors, uint8_t boot[512],
                                         uint32_t *data_lba)
 {
     enum { ALIGN = 32, ROOT_SECTORS = 32, MIN_RESERVED = 8 };
-    if (!boot || !data_lba || sectors > 0x400000) return false;
+    if ((spc != 32 && spc != 64) || !boot || !data_lba || sectors > 0x400000) return false;
     for (uint32_t fat_sectors = 1; fat_sectors <= 256; ++fat_sectors) {
         uint32_t root_end = MIN_RESERVED + 2 * fat_sectors + ROOT_SECTORS;
         uint32_t first = (root_end + ALIGN - 1) & ~(uint32_t)(ALIGN - 1);
         if (first >= sectors) break;
-        uint32_t clusters = (sectors - first) / ALIGNED_32K_CLUSTER_SECTORS;
-        const unsigned bits = udisk_aligned_32k_fat_bits(sectors, first);
+        uint32_t clusters = (sectors - first) / spc;
+        const unsigned bits = aligned_bits(spc, sectors, first);
         if (!bits) continue;
         bool fat16 = bits == 16;
         uint32_t entries = clusters + 2;
         uint32_t bytes = fat16 ? entries * 2 : (entries * 3 + 1) / 2;
         if (bytes > fat_sectors * 512) continue;
         if (!udisk_build_volume_boot_sector(sectors, boot)) return false;
-        boot[13] = ALIGNED_32K_CLUSTER_SECTORS;
+        boot[13] = spc;
         write_le(boot + 14, first - 2 * fat_sectors - ROOT_SECTORS, 2);
         write_le(boot + 17, ROOT_SECTORS * (512 / 32), 2);
         write_le(boot + 22, fat_sectors, 2);
@@ -178,14 +176,14 @@ bool udisk_build_aligned_32k_boot_sector(uint32_t sectors, uint8_t boot[512],
     return false;
 }
 
-bool udisk_format_aligned_32k(const struct udisk_format_io *io, uint32_t sectors,
+bool udisk_format_aligned(unsigned spc, const struct udisk_format_io *io, uint32_t sectors,
                              uint8_t workspace[UDISK_FORMAT_WORKSPACE_BYTES],
                              uint32_t *data_lba)
 {
     enum { CHUNK_SECTORS = UDISK_FORMAT_WORKSPACE_BYTES / 512 };
     uint8_t boot[512];
     if (!io || !io->write_sectors || !workspace ||
-        !udisk_build_aligned_32k_boot_sector(sectors, boot, data_lba)) return false;
+        !udisk_build_aligned_boot_sector(spc, sectors, boot, data_lba)) return false;
 
     uint32_t reserved = boot[14] | (uint32_t)boot[15] << 8;
     uint32_t fat_sectors = boot[22] | (uint32_t)boot[23] << 8;
@@ -211,6 +209,24 @@ bool udisk_format_aligned_32k(const struct udisk_format_io *io, uint32_t sectors
         lba += count;
     }
     return io->write_sectors(io->context, 0, 1, boot);
+}
+
+unsigned udisk_aligned_32k_fat_bits(uint32_t sectors, uint32_t data_lba)
+{
+    return aligned_bits(64, sectors, data_lba);
+}
+
+bool udisk_build_aligned_32k_boot_sector(uint32_t sectors, uint8_t boot[512],
+                                        uint32_t *data_lba)
+{
+    return udisk_build_aligned_boot_sector(64, sectors, boot, data_lba);
+}
+
+bool udisk_format_aligned_32k(const struct udisk_format_io *io, uint32_t sectors,
+                             uint8_t workspace[UDISK_FORMAT_WORKSPACE_BYTES],
+                             uint32_t *data_lba)
+{
+    return udisk_format_aligned(64, io, sectors, workspace, data_lba);
 }
 
 bool udisk_ftl_metadata_ranges(uint32_t data_base, uint32_t erase_bytes,

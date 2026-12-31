@@ -132,8 +132,9 @@ static bool check_pair(const struct bank_device *d, const struct bank_pair *p,
         }
     }
     if (state[0] == BANK_DATA || state[1] == BANK_DATA) return true;
-    if (review) strcpy(review->review, "Both banks erased");
-    return false;
+    // An idle, registered pair can be blank after a format. No damaged
+    // half exists to relocate. Only the read-only review accepts this.
+    return review != NULL;
 }
 
 bool bank_pair_check(const struct bank_device *d, const struct bank_pair *p,

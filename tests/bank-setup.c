@@ -277,6 +277,12 @@ int main(int argc, char **argv)
             assert(strstr(inspect(), "needs review") && strstr(job.review,"Data reads differ"));
             alternating = 0;
             assert(strstr(inspect(), "ECC verified") && !*job.review);
+            for (unsigned i=0;i<2;++i) memset(page(allowed[i]),255,SETUP_BANK);
+            unsigned prior=writes;
+            assert(strstr(inspect(), "Empty banks") && !*job.review);
+            put(LAST,"pending",7);
+            assert(strstr(inspect(), "Save pending") && !*job.review);
+            assert(!unlink(LAST) && writes==prior);
             assert(programs == 768);
         }
         printf("PASS %u pages: existing, conflicts, starter, nonadjacent empty pair, ECC, repeat\n",

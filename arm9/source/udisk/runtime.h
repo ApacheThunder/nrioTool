@@ -42,6 +42,10 @@ struct udisk_format_io {
    32-sector root, and enough reserved sectors for 16 KiB alignment. */
 enum { UDISK_ALIGNED_32K_MAX_PREFIX_SECTORS = 576 };
 /* Report the FAT width for an already validated 32 KiB layout. */
+bool udisk_build_aligned_boot_sector(unsigned spc, uint32_t sectors, uint8_t boot[512],
+                                     uint32_t *data_lba);
+bool udisk_format_aligned(unsigned spc, const struct udisk_format_io *io, uint32_t sectors,
+                          uint8_t workspace[UDISK_FORMAT_WORKSPACE_BYTES], uint32_t *data_lba);
 unsigned udisk_aligned_32k_fat_bits(uint32_t sectors, uint32_t data_lba);
 bool udisk_build_aligned_32k_boot_sector(uint32_t sectors, uint8_t boot[512],
                                         uint32_t *data_lba);

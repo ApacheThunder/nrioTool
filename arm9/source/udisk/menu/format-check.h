@@ -13,12 +13,17 @@ static inline unsigned nrio_cluster_kib(const uint8_t boot[512])
     return n / 2;
 }
 
-static inline bool nrio_format_matches(const uint8_t boot[512], uint32_t sectors, bool aligned32)
+static inline bool nrio_format_matches_kib(const uint8_t boot[512], uint32_t sectors, unsigned kib)
 {
     uint8_t expected[512];
     uint32_t first;
-    return nrio_cluster_kib(boot) == (aligned32 ? 32u : 64u) &&
-           (aligned32 ? udisk_build_aligned_32k_boot_sector(sectors, expected, &first)
+    return nrio_cluster_kib(boot) == kib &&
+           (kib != 64 ? udisk_build_aligned_boot_sector(kib * 2, sectors, expected, &first)
                       : udisk_build_volume_boot_sector(sectors, expected)) &&
            !memcmp(boot, expected, sizeof expected);
+}
+
+static inline bool nrio_format_matches(const uint8_t boot[512], uint32_t sectors, bool aligned32)
+{
+    return nrio_format_matches_kib(boot, sectors, aligned32 ? 32 : 64);
 }

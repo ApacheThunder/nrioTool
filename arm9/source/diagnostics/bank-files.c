@@ -159,6 +159,10 @@ const char *bank_inspect(const struct bank_device *d, struct bank_job *j, bank_p
         if (!original(j)) return "Database changed. Stop.";
         if (info(NEW, NULL) != 0)
             return "Registered. Staging file found.";
+        if (j->states[0] == BANK_ERASED && j->states[1] == BANK_ERASED) {
+            if (!journal_idle()) return "Both banks empty. Save pending.\nKeep SRAM and journal.";
+            return "Empty banks. No move needed.\nCheck your .SAV backup.\nLaunch with updated XuluMenu.";
+        }
         if (j->states[0] == BANK_ERASED || j->states[1] == BANK_ERASED)
             return "Registered. One bank erased.\nPreserve SRAM and journal.";
         return "Registered. Both reads match.\nBank ECC verified.";

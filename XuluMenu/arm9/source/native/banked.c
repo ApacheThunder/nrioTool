@@ -148,8 +148,13 @@ bool bank_restore(const struct bank_device *d, const struct bank_pair *p, const 
         if (states[i] == BANK_INVALID)
             return false;
     }
-    if (states[0] == BANK_ERASED && states[1] == BANK_ERASED)
-        return false;
+    // A restored SAVETYPE.SDB can name two never-programmed banks.
+    // Recheck every data and spare byte before programming without erase.
+    if (states[0] == BANK_ERASED && states[1] == BANK_ERASED) {
+        for (unsigned i = 0; i < 2; ++i)
+            if (bank_read(d, p, i, verify + i * BANK_BYTES) != BANK_ERASED)
+                return false;
+    }
     for (unsigned i = 0; i < 2; i++) {
         const uint8_t *src = save + i * BANK_BYTES;
         uint8_t *check = verify + i * BANK_BYTES;
