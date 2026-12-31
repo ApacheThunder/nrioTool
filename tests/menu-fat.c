@@ -5,7 +5,7 @@
 
 static uint8_t disk[48][512];
 static unsigned writes, order[64], fail, corrupt;
-static const struct nrio_fat_pair pair={4,8,22,false};
+static const struct nrio_fat_pair pair={4,8,22,false,false};
 static struct nrio_menu_fat cache;
 
 static bool rd(uint32_t at,uint32_t n,void *data)
@@ -61,7 +61,7 @@ int main(void)
         assert(cache.failed && !disk[20][8] && !nrio_menu_flush(&cache,&pair,rd,wr));
     }
     start();
-    struct nrio_fat_pair fat12={4,8,22,true};
+    struct nrio_fat_pair fat12={4,8,22,true,false};
     page[4][511]=0xaf; page[5][0]=0x5a;
     assert(nrio_menu_write(&cache,&fat12,4,2,page[4],rd,wr));
     assert(nrio_menu_flush(&cache,&fat12,rd,wr));

@@ -36,6 +36,7 @@
 #include "cart/slot1-watch.h"
 #include "../nrio-driver/ftl/read-stats.h"
 #include "udisk/menu/udisk-setup.h"
+#include "udisk/runtime.h"
 #include "file-browser/file-browser.h"
 #include "udisk/update-file.h"
 #include "ui/button-legend.h"
@@ -979,7 +980,7 @@ enum class MenuAction {
 	DumpMain, DumpStage2, DumpUdisk, DumpFireline, DumpBanner, DumpCartRom, Dumps, QuickNandDump, FullNandDump, UdiskMapDump,
 	BootCart, BatchChecks, ReviewB7, XuluStatus, InstallFileMenu, RestoreStockMenu, BankSetup, SaveSnapshot, RawSram, Retention, XuluSettings, BootXMenu, CompareXMenuMap, BootGm9, Usb, Diagnostics,
 	CheckCart, ColdRecovery, ExportRecovery, ExportSupport, CompareC1, SaveBlock0, Advanced, BuildUpdate,
-	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, RepairBootPadding, ReplaceSafeMode, ConvertDirectBoot, PreviewConversion, UndoConversion, RepairUdisk, UdiskSetup, QuickFormat, FullFormat, Format32kTest,
+	PatchSafeMode, PatchMainMarker, BypassSafeMode, InstallBanner, RestoreArm7, RestoreBlock0, ForceBlock0, RepairBootPadding, ReplaceSafeMode, ConvertDirectBoot, PreviewConversion, UndoConversion, RepairUdisk, UdiskSetup, QuickFormat, FullFormat, Cluster64, Cluster32, Cluster16,
 	ContinueSetup, ManualSetup, ManualDisk, FatCheck, DiskManager, DiskReview, DiskInstall, InstallUdisk, InstallCustomUdisk, SetupStockMenu, CopyXMenu, RemoveUpdater,
 	DumpFatSector, RestoreFatSector, DumpFatImage, FormatHelp,
 };
@@ -1330,7 +1331,7 @@ static __attribute__((noinline)) bool RunSetupGuide(const char *root, nrio_recov
             {MenuAction::PatchSafeMode,"Review DSi safe-mode patch",target==NRIO_SETUP_PATCH},
             {MenuAction::DiskReview,"Review XuluDisk",target==NRIO_SETUP_LINKER},
             {MenuAction::InstallUdisk,"Review stock uDisk 1.45",target==NRIO_SETUP_STOCK},
-            {MenuAction::QuickFormat,"Review Quick Format 64 KiB",target==NRIO_SETUP_FORMAT},
+            {MenuAction::QuickFormat,"Review Quick Format",target==NRIO_SETUP_FORMAT},
             {MenuAction::Back,"Exit setup"},
         };
         auto action=SetupChoice("Guided Setup",guided::stepText(target),actions);
@@ -1449,7 +1450,7 @@ static void RunGuidedSetup(const char *root, nrio_recovery_followup step) {
 					return;
 				}
 				const MenuItem items[] = {
-					{MenuAction::QuickFormat, "Review Quick Format 64 KiB"},
+					{MenuAction::QuickFormat, "Review Quick Format"},
 					{MenuAction::Back, "Exit without formatting"},
 				};
 				if (PickAction("No FAT map found", items) == MenuAction::QuickFormat &&
@@ -1516,12 +1517,27 @@ static void RunDiskManager(const char *root) {
     }
 }
 
+extern "C" unsigned nrio_pick_format_size(uint32_t sectors, bool full) {
+    const MenuItem items[] = {
+        {MenuAction::Cluster64, udisk_format_type(sectors,64)==12 ?
+            "FAT12 64 KiB (recommended)" : "FAT16 64 KiB (recommended)"},
+        {MenuAction::Cluster32, "FAT16 32 KiB", udisk_format_type(sectors,32)!=0},
+        {MenuAction::Cluster16, udisk_format_type(sectors,16)==32 ?
+            "FAT32 16 KiB (experimental)" : "FAT16 16 KiB"},
+    };
+    switch (PickAction(full ? "Full Format" : "Quick Format", items)) {
+        case MenuAction::Cluster64: return 64;
+        case MenuAction::Cluster32: return 32;
+        case MenuAction::Cluster16: return 16;
+        default: return 0;
+    }
+}
+
 static void RunUdiskSetupMenu(const char *backupRoot) {
 	const bool canFormat = CanFormatCart();
 	const MenuItem items[] = {
-		{MenuAction::QuickFormat, "Quick Format 64 KiB", canFormat},
-		{MenuAction::FullFormat, "Full Format 64 KiB", canFormat},
-		{MenuAction::Format32kTest, "Quick Format 32 KiB (test)", canFormat},
+		{MenuAction::QuickFormat, "Quick Format", canFormat},
+		{MenuAction::FullFormat, "Full Format", canFormat},
 		{MenuAction::FormatHelp, "Format unavailable", !canFormat},
 		{MenuAction::InstallUdisk, "Install stock uDisk 1.45"},
 		{MenuAction::RepairUdisk, "Repair stock uDisk", backupRoot != nullptr},
@@ -1534,7 +1550,6 @@ static void RunUdiskSetupMenu(const char *backupRoot) {
 		switch (PickAction("uDisk setup", items)) {
 			case MenuAction::QuickFormat: if (nrioTool_quick_format(backupRoot)) OfferMenuFiles(backupRoot); break;
 			case MenuAction::FullFormat: if (nrioTool_full_format(backupRoot)) OfferMenuFiles(backupRoot); break;
-			case MenuAction::Format32kTest: if (nrioTool_test_32k_format(backupRoot)) OfferMenuFiles(backupRoot); break;
 			case MenuAction::FormatHelp:
 				DoError("Format needs a separate launch.\n"
 				        "Mount DSi SD or use Slot-2.\n"

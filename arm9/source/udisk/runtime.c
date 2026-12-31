@@ -138,6 +138,61 @@ bool udisk_format_volume(const struct udisk_format_io *io, uint32_t sectors,
            io->write_sectors(io->context, 0, 1, boot_sector);
 }
 
+// Two FATs, a reserved area with backup boot records, and cluster 2 as
+// the root. Round each table to 16 sectors so the data area is B7 aligned.
+bool udisk_build_fat32_boot(uint32_t sectors, uint8_t boot[512], uint32_t *first)
+{
+    if (!boot || !first || sectors < 0x200000 || sectors > 0x400000) return false;
+    uint32_t span = ((sectors / 32 + 2 + 127) / 128 + 15) & ~15u;
+    uint32_t data = 32 + 2 * span;
+    if ((sectors - data) / 32 < 65525) return false;
+    for (unsigned i = 0; i < 512; ++i) boot[i] = 0;
+    boot[0] = 0xeb; boot[1] = 0x58; boot[2] = 0x90;
+    for (unsigned i = 0; i < 8; ++i) {
+        boot[3+i] = "DSGBAFLS"[i];
+        boot[82+i] = "FAT32   "[i];
+    }
+    write_le(boot+11, 512, 2);
+    boot[13] = 32; boot[14] = 32; boot[16] = 2;
+    boot[21] = 0xf8; boot[24] = 32; boot[26] = 2;
+    write_le(boot+32, sectors, 4);
+    write_le(boot+36, span, 4);
+    boot[44] = 2; boot[48] = 1; boot[50] = 6;
+    boot[64] = 0x80; boot[66] = 0x29; boot[67] = 0x91;
+    for (unsigned i = 0; i < 11; ++i) boot[71+i] = "FLASHFORMAT"[i];
+    boot[510] = 0x55; boot[511] = 0xaa;
+    *first = data;
+    return true;
+}
+
+// Generate one sector at a time so the DS never needs a 1 MiB FAT buffer.
+void udisk_fat32_sector(const uint8_t boot[512], uint32_t first, uint32_t lba, uint8_t out[512])
+{
+    if (lba == 0 || lba == 6) {
+        for (unsigned i = 0; i < 512; ++i) out[i] = boot[i];
+        return;
+    }
+    for (unsigned i = 0; i < 512; ++i) out[i] = 0;
+    if (lba == 1 || lba == 7) {
+        write_le(out, 0x41615252, 4);
+        write_le(out+484, 0x61417272, 4);
+        uint32_t sectors = (uint32_t)boot[32] | ((uint32_t)boot[33]<<8) |
+                           ((uint32_t)boot[34]<<16) | ((uint32_t)boot[35]<<24);
+        write_le(out+488, (sectors-first)/32-1, 4); // Cluster 2 holds the root.
+        write_le(out+492, 3, 4);
+    }
+    if (lba == 1 || lba == 2 || lba == 7 || lba == 8) {
+        out[510] = 0x55; out[511] = 0xaa;
+    } else if (lba == 32 || lba == 32+(first-32)/2) {
+        write_le(out, 0x0ffffff8, 4);
+        write_le(out+4, 0x0fffffff, 4);
+        write_le(out+8, 0x0fffffff, 4);
+    } else if (lba == first) {
+        for (unsigned i = 0; i < 11; ++i) out[i] = boot[71+i];
+        out[11] = 8;
+    }
+}
+
 static unsigned aligned_bits(unsigned spc, uint32_t sectors, uint32_t data_lba)
 {
     if (data_lba >= sectors) return 0;
@@ -153,6 +208,8 @@ bool udisk_build_aligned_boot_sector(unsigned spc, uint32_t sectors, uint8_t boo
 {
     enum { ALIGN = 32, ROOT_SECTORS = 32, MIN_RESERVED = 8 };
     if ((spc != 32 && spc != 64) || !boot || !data_lba || sectors > 0x400000) return false;
+    if (spc == 32 && sectors >= 0x200000 && udisk_build_fat32_boot(sectors, boot, data_lba))
+        return true;
     for (uint32_t fat_sectors = 1; fat_sectors <= 256; ++fat_sectors) {
         uint32_t root_end = MIN_RESERVED + 2 * fat_sectors + ROOT_SECTORS;
         uint32_t first = (root_end + ALIGN - 1) & ~(uint32_t)(ALIGN - 1);
@@ -185,6 +242,13 @@ bool udisk_format_aligned(unsigned spc, const struct udisk_format_io *io, uint32
     if (!io || !io->write_sectors || !workspace ||
         !udisk_build_aligned_boot_sector(spc, sectors, boot, data_lba)) return false;
 
+    if (!boot[22] && !boot[23]) {
+        for (uint32_t lba=1; lba<*data_lba+spc; ++lba) {
+            udisk_fat32_sector(boot, *data_lba, lba, workspace);
+            if (!io->write_sectors(io->context, lba, 1, workspace)) return false;
+        }
+        return io->write_sectors(io->context, 0, 1, boot);
+    }
     uint32_t reserved = boot[14] | (uint32_t)boot[15] << 8;
     uint32_t fat_sectors = boot[22] | (uint32_t)boot[23] << 8;
     uint32_t root = reserved + 2 * fat_sectors;

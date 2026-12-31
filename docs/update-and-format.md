@@ -29,7 +29,7 @@ Verify the copies on a PC. You can exit and run **Check Cart** again after check
 
 - **Compatible filesystem** — Keep the firmware and skip formatting. Follow [Game launch setup](#game-launch-setup), then select **Install XuluMenu** if offered.
 - **Supported older firmware** — Review the DSi safe-mode patch if offered. Then review the recommended **stock uDisk 1.45** update or **XuluDisk** installation. XuluDisk has a separate read-only review before the installer. Keep power connected. Press **A** after a verified step to continue. The guide rechecks the layout.
-- **Firmware ready, no compatible FAT map** — **Review Quick Format 64 KiB** is for confirmed legacy or empty filesystems only. **Formatting erases all cart files and saves.** Missing files or a mount error alone do not mean it is safe to format. After a successful format, follow the game map and XuluMenu checks.
+- **Firmware ready, no compatible FAT map** — **Review Quick Format** is for confirmed legacy or empty filesystems only. **Formatting erases all cart files and saves.** Missing files or a mount error alone do not mean it is safe to format. After a successful format, follow the game map and XuluMenu checks.
 - **Unfamiliar layout or startup override** — Select **Manual setup / recovery** on the backup screen. Check the report before choosing the next step. If reads failed, reseat the cart and recheck it.
 
 Firmware writes and formatting retain their own **L + R + A** confirmations. Cancelling a review stops that step. During game launch setup or manual XuluDisk review, use **Finish pending save** if offered. Other firmware actions may still direct you to the cart menu.
@@ -59,7 +59,7 @@ On DSi with SD access, choose **Check Cart → A Next → Manual setup / recover
 | A cart that no longer boots | **Recover unbootable cart** when available, or **Advanced NAND tools** for safe mode, boot-region backups and restore. Use a verified backup from this cart. |
 | A recognized firmware update | **XuluDisk Manager** for the standard installer or **uDisk setup / format** for stock uDisk 1.45 and custom uDisk. |
 | An unfamiliar firmware version | **Manual XuluDisk review**. This also appears in **XuluDisk Manager**. Review is read-only. |
-| A new filesystem after upgrading a confirmed old layout | **uDisk setup / format → Quick Format 64 KiB**. Formatting erases files and saves. Never use it to test a failed mount. |
+| A new filesystem after upgrading a confirmed old layout | **uDisk setup / format → Quick Format**. Formatting erases files and saves. Never use it to test a failed mount. |
 | A working compatible filesystem | **Install XuluMenu**, then **Restore with File Browser** to copy your files from SD. |
 | New readings after recovery | **Recheck cart** to update the recommendations. |
 
@@ -75,7 +75,7 @@ XuluMenu and XuluDisk target the filesystem layout used by **uDisk 1.45**. A wor
 
 1. Run **Check Cart**. On a DSi, [copy the old files and take a save snapshot](diagnose-and-back-up.md#back-up-older-n-cards). Verify the SD copies on a PC. A firmware backup alone does not include your games and saves.
 2. Open **Utility Menu → Recovery → Advanced NAND tools → uDisk setup → Install stock uDisk 1.45** if your layout supports the stock upgrade. Alternatively, use **Utility Menu → XuluDisk Manager → Review / verify (read only)** to check for a supported direct XuluDisk installation. Keep power connected through verification. For an unfamiliar layout, see [Manual setup and recovery](#manual-setup-and-recovery). Stop on read errors and recheck the cart.
-3. Run **Check Cart** again. Firmware installation does not convert a legacy filesystem. If you upgraded from a confirmed legacy layout and still need a new filesystem, return to **uDisk setup → Quick Format 64 KiB**. **Formatting erases all cart files and saves.** Only proceed after verifying the backups. If the compatible filesystem already mounts, skip formatting.
+3. Run **Check Cart** again. Firmware installation does not convert a legacy filesystem. If you upgraded from a confirmed legacy layout and still need a new filesystem, return to **uDisk setup → Quick Format**. **Formatting erases all cart files and saves.** Only proceed after verifying the backups. If the compatible filesystem already mounts, skip formatting.
 4. Choose **Install XuluMenu** and restore your games and saves. Keep the new `xmenu.dat` and avoid copying old firmware updaters or launch overrides back onto the cart.
 
 ## XuluDisk Manager
@@ -465,9 +465,9 @@ firmware. They do not fix an erased block 0. Copy readable files off the
 cart first if you want to keep them.
 
 1. Launch with mounted internal SD in DSi mode. An installed DSi System Menu title works with mounted SD even without a launcher path. On DS or DS Lite, use separate writable Slot-2 DLDI storage. Formatting from a DS-mode Slot-1 launch is blocked.
-2. Open **uDisk setup**. Choose **Quick Format 64 KiB** to rebuild FAT and skip known bad blocks or blocks it cannot erase. Choose **Full Format 64 KiB** if you also want to write-test usable data blocks and record new failures. Full Format takes longer. For diagnosis without erasing files, run the [read-only NAND health scan](diagnose-and-back-up.md#check-nand-health) instead.
-3. Read the prompt. Hold **L + R** and press **A** only if you’re ready to erase the files, and leave the console powered until it finishes. If it refuses the layout, keep the Check Cart report. Do not treat format refusal as proof that the cart cannot mount.
-4. Wait for **Verified 32 KiB clusters** or **Verified 64 KiB clusters**.
+2. Open **uDisk setup**. Choose **Quick Format** to rebuild FAT and skip known bad blocks or blocks it cannot erase. Choose **Full Format** if you also want to write-test usable data blocks and record new failures. Full Format takes longer. For diagnosis without erasing files, run the [read-only NAND health scan](diagnose-and-back-up.md#check-nand-health) instead.
+3. Choose the filesystem and cluster size. Read the prompt. Hold **L + R** and press **A** only if you’re ready to erase the files, and leave the console powered until it finishes. If it refuses the layout, keep the Check Cart report. Do not treat format refusal as proof that the cart cannot mount.
+4. Wait for the requested cluster size to be verified.
    After the physical writes, nrioTool opens the cart driver read-only and
    compares logical sector zero with the requested FAT boot sector. A read
    error or mismatch stops automatic menu setup. Check the cart and keep
@@ -477,24 +477,28 @@ cart first if you want to keep them.
 Quick Format has been tested on physical carts. Full Format has host
 regression coverage and still needs hardware verification.
 
-### Experimental 32 KiB format
+### Filesystem and cluster size
 
-**Quick Format 32 KiB (test)** is a separate Quick Format option
-in **uDisk setup**. It uses 32 KiB clusters and aligns the filesystem
-data to 16 KiB boundaries for the cart’s ROM mapping. It also checks
-for a supported direct-boot layout where XuluMenu occupies the
-secondary table location. It does not change the standard Quick or
-Full Format defaults.
+Quick and Full format use the same options. Pick one row in nrioTool,
+or press Left or Right in XuluDisk. The stock 64 KiB layout is marked
+**(recommended)**. Formatting erases games, menu files and saves.
 
-The formatter picks FAT12 or FAT16 from the final data-cluster count and
-reports the type on screen and in `UDISK-FORMAT.TXT`. FAT16 needs at least
-4,085 data clusters. The 128 MiB NSMB cart is too small for FAT16 at 32 KiB
-per cluster once the reserved NAND area is excluded. Larger volumes use
-FAT16 automatically when they meet that threshold.
+| Cart | Recommended | Other options |
+| --- | --- | --- |
+| 128 MiB | FAT12 64 KiB | FAT16 16 KiB |
+| 256 MiB | FAT12 64 KiB | FAT16 32 or 16 KiB |
+| 512 MiB or 1 GiB | FAT16 64 KiB | FAT16 32 or 16 KiB |
+| 2 GiB | FAT16 64 KiB | FAT16 32 KiB or FAT32 16 KiB |
 
-Apache Thunder reported a successful hardware test. Compatibility
-across cart revisions and with stock uDisk is not established, so use
-standard Quick Format if you do not need 32 KiB clusters.
+XuluMenu maps 16 KiB chunks. The formatter aligns the data area to those
+chunks. The number of clusters determines the FAT type, so the format
+screen lists only compatible combinations. The 2 GiB FAT32 layout uses
+two FATs and a backup boot record. It passed emulator checks with uDisk
+1.45. Physical boot and USB compatibility remain experimental.
+
+A full 512 MiB file needs a 1 GiB or larger cart with enough free space.
+The reserved NAND regions leave less than 512 MiB on a 512 MiB cart.
+Game compatibility also depends on the dual-map support in XuluMenu.
 
 ### Check Cart and lab builds
 

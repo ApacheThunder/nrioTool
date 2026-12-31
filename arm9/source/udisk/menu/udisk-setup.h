@@ -19,7 +19,7 @@ enum nrio_map_status nrio_game_maps(const char *backup_root);
 bool nrio_current_menu(void);
 bool nrioTool_quick_format(const char *backup_root);
 bool nrioTool_full_format(const char *backup_root);
-bool nrioTool_test_32k_format(const char *backup_root);
+unsigned nrio_pick_format_size(uint32_t sectors, bool full);
 enum { NRIO_UDISK_MAP_START = 0x200000, NRIO_UDISK_MAP_SIZE = 0x100000 };
 
 const char *nrioTool_prepare_xmenu_via_udisk(uint32_t *cluster, uint32_t *staged);

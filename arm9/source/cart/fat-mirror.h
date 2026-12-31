@@ -1,11 +1,11 @@
-// Keep paired FAT12/16 entries in sync for libfat file operations. Raw sector
+// Keep paired FAT12/16/32 entries in sync for libfat file operations. Raw sector
 // tools (including repair and undo) must address each copy independently.
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
 
-struct nrio_fat_pair { uint32_t start, length, data; bool packed; };
+struct nrio_fat_pair { uint32_t start, length, data; bool packed, wide; };
 static inline unsigned pair16(const uint8_t *p) { return p[0]|((unsigned)p[1]<<8); }
 static inline uint32_t pair32(const uint8_t *p) { return pair16(p)|((uint32_t)pair16(p+2)<<16); }
 
@@ -14,14 +14,21 @@ static inline void nrio_pair_detect(struct nrio_fat_pair *pair,const uint8_t *b,
     *pair=(struct nrio_fat_pair){0};
     unsigned spc=b[13],root=pair16(b+17),fat=pair16(b+22),first=pair16(b+14);
     uint32_t total=pair16(b+19)?pair16(b+19):pair32(b+32);
+    bool wide=!fat && !root;
+    if (wide) {
+        fat=pair32(b+36);
+        if (!fat || fat>capacity/2 || (pair16(b+40)&0x80) || pair16(b+42)) return;
+    }
+    if (first>capacity || fat>(capacity-first)/2) return;
     uint32_t data=first+fat*2+(root+15)/16;
-    if (b[16]!=2 || !spc || spc>128 || (spc&(spc-1)) || !first || !root || !fat ||
+    if (b[16]!=2 || !spc || spc>128 || (spc&(spc-1)) || !first || (!root && !wide) || !fat ||
         pair16(b+11)!=512 || pair16(b+510)!=0xaa55 || total>capacity || total<=data ||
         (pair16(b+19)&&pair32(b+32))) return;
     uint32_t clusters=(total-data)/spc;
-    if (!clusters || clusters>=65525) return;
+    if (!clusters || (clusters>=65525)!=wide || clusters>=0x0ffffff5) return;
     bool packed=clusters<4085;
-    if ((clusters+2)*(packed?12u:16u)>fat*4096u) return;
+    if ((uint64_t)(clusters+2)*(wide?32u:packed?12u:16u)>(uint64_t)fat*4096u) return;
+    pair->wide=wide;
     pair->packed=packed;
     pair->data=data;
     pair->start=first;
@@ -43,7 +50,16 @@ static inline bool nrio_pair_write(const struct nrio_fat_pair *pair,uint32_t sec
         bool changed=false;
         if (sector>=pair->start && sector<pair->start+pair->length) {
             if (!readfn(sector,1,primary) || !readfn(sector+pair->length,1,secondary)) return false;
-            if (pair->packed) {
+            if (pair->wide) {
+                for (unsigned i=0;i<128;++i) {
+                    uint32_t old=primary[i]&0x0fffffff, next=pair32(data+i*4)&0x0fffffff;
+                    uint32_t other=secondary[i]&0x0fffffff;
+                    if (old==next || other==next) continue;
+                    if (other && other!=old) return false;
+                    secondary[i]=(secondary[i]&0xf0000000u)|next;
+                    changed=true;
+                }
+            } else if (pair->packed) {
                 // FAT12 entries may straddle sectors. Only duplicate changes
                 // when both old sectors match or the mirror is already current.
                 if (memcmp(secondary,data,512)) {

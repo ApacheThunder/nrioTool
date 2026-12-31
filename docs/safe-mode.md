@@ -75,8 +75,8 @@ conversion. A full NAND dump is optional.
    backs up the affected blocks. Hold **L + R** and press **A** only if
    the plan looks right. Keep power connected until verification finishes.
 3. Press **A** for setup. Keep an existing filesystem. If there is no map
-   and the scan is clean, you can choose **Review Quick Format 64 KiB**.
-   Formatting erases cart files. Choose **XuluMenu and restore files**
+   and the scan is clean, you can choose **Review Quick Format**.
+   Pick the recommended 64 KiB layout unless testing an alternative. Formatting erases cart files. Choose **XuluMenu and restore files**
    to install the menu and open the file browser.
 
 New direct-boot conversions use one **experimental universal safe-mode

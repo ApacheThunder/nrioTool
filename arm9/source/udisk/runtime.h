@@ -41,7 +41,19 @@ struct udisk_format_io {
 /* 32 KiB experiment: at most 256 sectors per FAT16 copy, a
    32-sector root, and enough reserved sectors for 16 KiB alignment. */
 enum { UDISK_ALIGNED_32K_MAX_PREFIX_SECTORS = 576 };
-/* Report the FAT width for an already validated 32 KiB layout. */
+/* The menu exposes only layouts that can map 16 KiB game chunks.
+   Use the physical capacity for selection and the final BPB for verification. */
+static inline unsigned udisk_format_type(uint32_t chip_sectors, unsigned kib)
+{
+    if (kib == 64) return chip_sectors <= 0x80000 ? 12 : 16;
+    if (kib == 32 && chip_sectors >= 0x80000) return 16;
+    if (kib == 16) return chip_sectors > 0x200000 ? 32 : 16;
+    return 0;
+}
+
+bool udisk_build_fat32_boot(uint32_t sectors, uint8_t boot[512], uint32_t *first);
+void udisk_fat32_sector(const uint8_t boot[512], uint32_t first, uint32_t lba, uint8_t out[512]);
+
 bool udisk_build_aligned_boot_sector(unsigned spc, uint32_t sectors, uint8_t boot[512],
                                      uint32_t *data_lba);
 bool udisk_format_aligned(unsigned spc, const struct udisk_format_io *io, uint32_t sectors,

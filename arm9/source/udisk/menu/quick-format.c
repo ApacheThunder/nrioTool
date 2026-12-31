@@ -144,7 +144,7 @@ static bool format_plan(const struct nrio_raw_info *info,
 
 // Drop raw access and rebuild the translation map just as the next
 // application would. Never retry a destructive operation on a mismatch.
-static bool verify_format(bool aligned32, uint32_t sectors, FILE *log)
+static bool verify_format(unsigned kib, uint32_t sectors, FILE *log)
 {
     static uint8_t boot[512] __attribute__((aligned(4)));
     nrio_recovery_shutdown();
@@ -152,13 +152,13 @@ static bool verify_format(bool aligned32, uint32_t sectors, FILE *log)
     bool read = io && io->readSectors(0, 1, boot);
     if (io) nrioTool_close_cart_sectors();
     unsigned actual = read ? nrio_cluster_kib(boot) : 0;
-    bool ok = read && nrio_format_matches(boot, sectors, aligned32);
+    bool ok = read && nrio_format_matches_kib(boot, sectors, kib);
     if (log) fprintf(log, "FAT readback %s, requested %u KiB, observed %u KiB (0 = unavailable)\n",
-                     ok ? "verified" : "failed", aligned32 ? 32u : 64u, actual);
+                     ok ? "verified" : "failed", kib, actual);
     if (!ok) {
         puts("Format wrote data.");
         puts(!read ? "Cannot reread FAT boot sector." : "FAT boot sector mismatch.");
-        printf("Requested %u KiB clusters.\n", aligned32 ? 32u : 64u);
+        printf("Requested %u KiB clusters.\n", kib);
         if (actual) printf("Cart reports %u KiB.\n", actual);
         puts("Run Check Cart before setup.\nDo not format again.");
     } else {
@@ -167,7 +167,7 @@ static bool verify_format(bool aligned32, uint32_t sectors, FILE *log)
     return ok;
 }
 
-static bool run_format(const char *root, bool full, bool aligned32)
+static bool run_format(const char *root, bool full)
 {
     struct nrio_raw_info info;
     bool ok = false;
@@ -184,14 +184,21 @@ static bool run_format(const char *root, bool full, bool aligned32)
     }
 
     consoleClear();
-    const char *title = aligned32 ? "Quick Format 32 KiB" : full ? "Full Format 64 KiB" : "Quick Format 64 KiB";
+    const unsigned kib = nrio_pick_format_size(info.sectors, full);
+    const unsigned fat_bits = udisk_format_type(info.sectors, kib);
+    if (!fat_bits) {
+        nrio_recovery_shutdown();
+        return false;
+    }
+    char title[48];
+    snprintf(title,sizeof title,"%s FAT%u / %u KiB",full ? "Full" : "Quick",fat_bits,kib);
     puts(title);
     puts("\nThis erases all cart files.\n"
          "Back up anything you need.\n"
          "Boot firmware is not updated.");
     puts("Can create a missing filesystem.");
     if (full) puts("\nTests every usable block.\nThis can take a long time.\nKeep the console powered.");
-    if (aligned32) puts("\nFAT12/16 picked by capacity.\nStock uDisk boot untested.");
+    if (kib!=64) puts("\nStock uDisk boot untested.");
     puts("\nL+R+A Format   B Back");
     if (!nrio_udisk_confirm(title,
                             "!Erase all N-Card files?\nBack up important files first.\n"
@@ -217,7 +224,7 @@ static bool run_format(const char *root, bool full, bool aligned32)
         snprintf(path, sizeof(path), "%s/UDISK-FORMAT.TXT", root);
         log = fopen(path, "a");
     }
-    if (log) fprintf(log, "\nNative %s Format. NAND %08lX\n", aligned32 ? "experimental 32 KiB aligned" : full ? "Full" : "Quick",
+    if (log) fprintf(log, "\nNative %s Format. NAND %08lX\n", full ? "Full" : "Quick",
                      (unsigned long)info.nand_id);
     const struct udisk_native_format_io io = {log, read_page, erase_block, program_page, format_progress};
     struct udisk_native_format_report result;
@@ -227,21 +234,18 @@ static bool run_format(const char *root, bool full, bool aligned32)
     puts(title);
     WorkspaceAt(8, 136);
     puts("Do not turn off the console.");
-    ok = aligned32 ? udisk_native_aligned_32k_format(&io, info.sectors, plan.pages, &result, &data_lba)
-              : full ? udisk_native_full_format(&io, info.sectors, plan.pages, &result)
-                   : udisk_native_quick_format(&io, info.sectors, plan.pages, &result);
+    ok = udisk_native_cluster_format(&io, info.sectors, plan.pages, &result, full, kib, &data_lba);
     MenuProgressCancel();
     consoleClear();
-    const unsigned fat_bits = aligned32 && ok ? udisk_aligned_32k_fat_bits(result.sectors, data_lba) : 0;
     bool written = ok;
-    if (written) ok = verify_format(aligned32, result.sectors, log);
+    if (written) ok = verify_format(kib, result.sectors, log);
     if (ok) {
         printf("FAT sectors %lu\nSkipped blocks %lu\n", (unsigned long)result.sectors,
                (unsigned long)result.bad_blocks);
         if (full) printf("Tested blocks %lu\nNew failures %lu\n",
             (unsigned long)result.tested_blocks,
             (unsigned long)(result.bad_blocks - result.known_bad_blocks));
-        if (aligned32) printf("FAT%u, data LBA %lX\n", fat_bits, (unsigned long)data_lba);
+        if (kib!=64) printf("FAT%u, data LBA %lX\n", fat_bits, (unsigned long)data_lba);
         puts("Install the menu files next.");
     } else if (!written) {
         consoleClear();
@@ -259,8 +263,8 @@ static bool run_format(const char *root, bool full, bool aligned32)
     if (log) {
         fprintf(log, "Stage %u, page %08lX, map %08lX, %lu skipped blocks\n", (unsigned)result.stage,
                 (unsigned long)result.page, (unsigned long)result.map_address, (unsigned long)result.bad_blocks);
-        if (aligned32 && ok) fprintf(log, "FAT%u, 64 sectors/cluster, data LBA %08lX\n",
-                                    fat_bits, (unsigned long)data_lba);
+        if (kib!=64 && ok) fprintf(log, "FAT%u, %u sectors/cluster, data LBA %08lX\n",
+                                    fat_bits, kib*2, (unsigned long)data_lba);
         if (full) fprintf(log, "Tested %lu, previously marked %lu, bitmap %08lX\n",
                           (unsigned long)result.tested_blocks, (unsigned long)result.known_bad_blocks,
                           (unsigned long)result.bitmap_address);
@@ -277,9 +281,8 @@ done:
 }
 
 
-bool nrioTool_quick_format(const char *root) { return run_format(root, false, false); }
-bool nrioTool_full_format(const char *root) { return run_format(root, true, false); }
-bool nrioTool_test_32k_format(const char *root) { return run_format(root, false, true); }
+bool nrioTool_quick_format(const char *root) { return run_format(root, false); }
+bool nrioTool_full_format(const char *root) { return run_format(root, true); }
 
 #include <errno.h>
 #include <stdlib.h>

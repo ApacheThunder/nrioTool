@@ -7,7 +7,10 @@ The module links ahead of the archive so each FAT12/16 allocation, free
 and trim uses the same cache for both FATs. A packed FAT12 entry can
 cross a sector boundary. Its neighboring nibble comes from the
 corresponding copy. Single-table volumes use only their existing table.
-FAT32 retains libfat's active-table behavior.
+FAT32 updates both copies on verified mirrored N-Card volumes and
+retains the high four bits in each copy. Active-table volumes use the
+selected table. The formatter's FAT32 layout keeps its free count in
+the same cache as allocation changes.
 
 The change keeps future writes synchronized on clean volumes. It cannot
 make two separate sector writes atomic on power loss, and never assumes

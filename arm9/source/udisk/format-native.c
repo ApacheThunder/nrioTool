@@ -282,13 +282,19 @@ static bool format(const struct udisk_native_format_io *io, uint32_t chip_sector
     const uint32_t blocks = (chip_sectors - base / SECTOR) / block_sectors;
     if (blocks < BLOCKS_PER_ZONE || blocks >= UDISK_FTL_TABLE_BYTES / 2) return false;
 
-    const uint32_t fat_capacity = aligned_data_lba ? UDISK_ALIGNED_32K_MAX_PREFIX_SECTORS :
+    const bool fat32 = spc == 32 && chip_sectors > 0x200000;
+    const uint32_t fat_capacity = fat32 ? 1 : aligned_data_lba ? UDISK_ALIGNED_32K_MAX_PREFIX_SECTORS :
                                                FAT_PREFIX_BYTES / SECTOR;
     struct format_work *w = malloc(sizeof(*w) + fat_capacity * SECTOR);
     if (!w) return false;
     bool ok = false;
     w->fat_capacity = fat_capacity;
-    if (aligned_data_lba) {
+    if (fat32) {
+        uint32_t first;
+        if (!aligned_data_lba || !udisk_build_fat32_boot(
+            LOGICAL_PER_ZONE * ((blocks / BLOCKS_PER_ZONE) * block_sectors - erase_pages),
+            w->fat, &first)) goto done;
+    } else if (aligned_data_lba) {
         /* Check every possible post-scan volume size before the first erase.
            Bad blocks can only reduce the count of complete zones. */
         uint8_t boot[SECTOR];
@@ -359,7 +365,10 @@ static bool format(const struct udisk_native_format_io *io, uint32_t chip_sector
     w->used_sectors = 0;
     memset(w->fat, 0xff, w->fat_capacity * SECTOR);
     const struct udisk_format_io fat_io = {w, stage_fat_write};
-    if (aligned_data_lba) {
+    if (fat32) {
+        if (!udisk_build_fat32_boot(r->sectors, w->fat, aligned_data_lba)) goto done;
+        w->used_sectors = *aligned_data_lba + spc;
+    } else if (aligned_data_lba) {
         if (!udisk_format_aligned(spc, &fat_io, r->sectors, w->fat_work, aligned_data_lba)) goto done;
     } else if (!udisk_format_volume(&fat_io, r->sectors, w->fat_work)) {
         goto done;
@@ -381,7 +390,12 @@ static bool format(const struct udisk_native_format_io *io, uint32_t chip_sector
             uint32_t lba = at >= sector_base ? at - sector_base : UINT32_MAX;
             uint32_t count = lba < w->used_sectors ? w->used_sectors - lba : 0;
             if (count > PAGE / SECTOR) count = PAGE / SECTOR;
-            const uint8_t *data = count ? w->fat + lba * SECTOR : NULL;
+            const uint8_t *data = NULL;
+            if (count && fat32) {
+                for (unsigned s = 0; s < count; ++s)
+                    udisk_fat32_sector(w->fat, *aligned_data_lba, lba+s, w->fat_work+s*SECTOR);
+                data = w->fat_work;
+            } else if (count) data = w->fat + lba * SECTOR;
             build_record(w->page, data, count * SECTOR, (uint8_t)marker);
             if (!program_and_read(io, w, r, address / PAGE + i)) goto done;
         }
@@ -410,6 +424,14 @@ bool udisk_native_full_format(const struct udisk_native_format_io *io, uint32_t 
                               uint32_t erase_pages, struct udisk_native_format_report *r)
 {
     return format(io, chip_sectors, erase_pages, r, true, 128, NULL);
+}
+
+bool udisk_native_cluster_format(const struct udisk_native_format_io *io, uint32_t sectors,
+                                 uint32_t pages, struct udisk_native_format_report *r,
+                                 bool full, unsigned kib, uint32_t *data_lba)
+{
+    if (!udisk_format_type(sectors, kib) || (kib != 64 && !data_lba)) return false;
+    return format(io, sectors, pages, r, full, kib*2, kib==64 ? NULL : data_lba);
 }
 
 bool udisk_native_aligned_32k_format(const struct udisk_native_format_io *io,
