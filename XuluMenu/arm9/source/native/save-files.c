@@ -586,7 +586,7 @@ static bool finish_banked(struct save_context *c, const char *reviewed)
         goto done;
     }
     bool present;
-    ok=same_record(c) && recover_previous(path,&present);
+    ok=same_record(c);
 #ifdef XULU_IRAI_WRITE
     // A banked native save is owned by the sibling .nds image. Bind
     // writeback to the same game and revision as the active overlay.
@@ -594,10 +594,11 @@ static bool finish_banked(struct save_context *c, const char *reviewed)
     size_t owner_bytes=12+3*(strlen(c->path)+1);
     // A damaged shared owner must not silently become an ordinary DS
     // writeback. The seven-byte trailer never ends on a 512-byte boundary.
+    if (!ok || record_bytes(&c->owner)<owner_bytes) { ok=false; goto done; }
     size_t extra=record_bytes(&c->owner)-owner_bytes;
     bool shared=extra==7;
     if ((shared && memcmp(c->owner.bytes+owner_bytes,"TWL",3)) ||
-        (!shared && extra && extra<7 &&
+        (!shared && extra &&
          !memcmp(c->owner.bytes+owner_bytes,"TWL",extra<3?extra:3))) {
         puts("Incomplete DSi save owner.");
         ok=false;
@@ -632,12 +633,17 @@ static bool finish_banked(struct save_context *c, const char *reviewed)
         memcpy(rom,path,len-suffix);
         strcpy(rom+len-suffix,".nds");
         uint8_t mapped[32];
-        ok=ok && present && read_save_prefix(rom,title,sizeof(title)) &&
+        ok=ok && read_save_prefix(rom,title,sizeof(title)) &&
+           (!shared || !memcmp(title+12,c->owner.bytes+owner_bytes+3,4)) &&
            read_save_prefix(BANK_OVERLAY,mapped,sizeof(mapped)) &&
            !memcmp(title,mapped,sizeof(title)) && (title[18]==2 || title[18]==3) &&
            verified_overlay(&pair) && (!bw_title(title+12) || bw_named_save(data,title+12));
     }
-    if (trial && !ok) {
+    // Verify the recorded title before recovering or rotating any files.
+#endif
+    ok=ok && recover_previous(path,&present);
+#ifdef XULU_IRAI_WRITE
+    if (trial && (!ok || !present)) {
         puts("DSi save incomplete. Kept.");
         ok=false;
         goto done;
