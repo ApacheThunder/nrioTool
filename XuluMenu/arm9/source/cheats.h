@@ -19,6 +19,7 @@ struct ar_catalog {
 };
 const char *ar_catalog_open(const char *rom, struct ar_catalog *cat);
 const char *ar_save_choices(const char *rom, const struct ar_catalog *cat);
+bool ar_runtime_data(const char *rom, const uint8_t *payload, unsigned bytes);
 const char *ar_prepare(const char *rom);
 void ar_toggle(struct ar_catalog *cat, unsigned index);
 unsigned ar_total(const struct ar_catalog *cat);

@@ -55,7 +55,7 @@ void ar_tick(const struct ar_list *codes) {
             if (skip) { ++skip; continue; }
             unsigned n=t<7?4:2;
             if (!a) a=offset;
-            if ((!ram(a,n) && !(n==2 && (a==0x04000130 || a==0x04000136 ||
+            if ((!ram(a,n) && !(n==2 && (a==0x04000100 || a==0x04000130 || a==0x04000136 ||
                  a==0x027fffa8))) || a&(n-1)) return;
             uint32_t x=load(a,n);
             if (n==2) { x&=~(v>>16); v&=65535; }

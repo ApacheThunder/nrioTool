@@ -5,3 +5,5 @@
 {0x4f445249, 0xfeaa2536, 0x79eef59e},
 {0x4f445249, 0x69780fbd, 0x6ce6dad9},
 {0x4f445249, 0x6d164c76, 0x6ce6dad9},
+// Moon Black 2 beta 4.2 retains padding after the compressed ARM9.
+{0x4f455249, 0xd7a23057, 0x3647565e},

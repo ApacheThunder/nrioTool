@@ -1,4 +1,7 @@
 // Build only complete data overlays. Never run pack code or modify the ROM.
+#ifdef XULU_MENU
+#include "../cheats.h"
+#endif
 #include "../../../data/apfix.h"
 
 static unsigned ap16(const uint8_t *p) { return p[0] | (unsigned)p[1]<<8; }
@@ -87,9 +90,18 @@ static bool ap_prepare(const char *path, unsigned bytes, char cache[32], struct 
             entry=row;
         }
     }
-    if (!entry || entry[14]) { ok=true; goto done; }
+    if (!entry) { ok=true; goto done; }
     unsigned pos=ap32(entry+6), len=ap32(entry+10);
     if (pos>AP_BYTES || len>AP_BYTES-pos) goto done;
+    if (entry[14]) {
+#ifdef XULU_MENU
+        if (entry[14]==1 && !entry[15] && ap16(entry+4)!=0xffff &&
+            !policy.native_dsi && !policy.banked && bytes<=0x10000000)
+            ar_runtime_data(path,raw+pos,len);
+#endif
+        ok=true;
+        goto done;
+    }
     keys=malloc(XOV_LIMIT*sizeof(*keys));
     if (!keys) goto done;
     if (!ap_records(raw+pos,len,h,bytes,keys,&count,NULL,policy)) { ok=true; goto done; }

@@ -108,7 +108,7 @@ static const char *problem(const struct ar_line *p,unsigned n,unsigned *cost) {
         if ((t<=2 || t==11 || t>=14) && a>=0x02380000) return "Address outside game RAM";
         if (t>=3 && t<=10) {
             if (a && !(a>=0x02000000 && a<0x02380000) &&
-                !(t>=7 && (a==0x04000130 || a==0x04000136 || a==0x027fffa8))) return "Unsupported condition address";
+                !(t>=7 && (a==0x04000100 || a==0x04000130 || a==0x04000136 || a==0x027fffa8))) return "Unsupported condition address";
             ++depth;
         } else if (t==11 && v) return "Unsupported pointer command";
         else if (t==12) {
@@ -229,6 +229,38 @@ static const char *database(FILE *f,struct identity id,struct ar_catalog *c) {
     }
     return bad;
 }
+// A packed runtime record is separate from XOV. Only accept conditional
+// fixed-address RAM operations, with no inline programs or computed targets.
+// Do not replace selected codes or splice a partial record into their list.
+bool ar_runtime_data(const char *rom,const uint8_t *payload,unsigned bytes)
+{
+    if (ar_native || ar_selected.count || !payload || !bytes ||
+        bytes%sizeof(struct ar_line) || bytes>sizeof ar_selected.line) return false;
+    unsigned count=bytes/sizeof(struct ar_line), cost=0;
+    bool guarded=false, wrote=false;
+    for (unsigned i=0; i<count; ++i) {
+        uint32_t op=word(payload+i*8), value=word(payload+i*8+4);
+        unsigned addr=op&0x0fffffff, type=op>>28;
+        if (op==0xd2000000 && !value) {
+            if (!guarded || !wrote) return false;
+            guarded=wrote=false;
+            continue;
+        }
+        if (type!=5 && type!=7 && type>2) return false;
+        unsigned width=type==2 ? 1 : (type==1 || type==7 ? 2 : 4);
+        bool input=type==7 && (addr==0x04000100 || addr==0x04000130 || addr==0x04000136 || addr==0x027fffa8);
+        if (!input && (addr<0x02000000 || addr>0x02380000-width || addr%width)) return false;
+        if (type>=5) guarded=true;
+        else if (!guarded) return false;
+        else wrote=true;
+    }
+    if (guarded || !profile(rom,&ar_selected)) return false;
+    memcpy(ar_selected.line,payload,bytes);
+    if (problem(ar_selected.line,count,&cost)) return false;
+    ar_selected.count=count;
+    return true;
+}
+
 static uint32_t digest(const struct ar_catalog *cat) {
     uint32_t sum=crc32(0,(const uint8_t *)cat->pool,cat->used*sizeof(struct ar_line));
     for (unsigned i=0;i<cat->count;i++)
