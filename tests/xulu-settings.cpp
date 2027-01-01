@@ -15,7 +15,7 @@ int main() {
     assert(c.load() && c.original);
     c.prefs.value[AutoXMenu]=0;
     c.prefs.value[SaveDetails]=1;
-    assert(c.prefs.value[CheckGameData]);
+    assert(!c.prefs.value[CheckGameData]);
     assert(!c.prefs.value[SeparateDSiSaves]);
     c.prefs.value[SeparateDSiSaves]=1;
     c.prefs.value[CheckGameData]=0;

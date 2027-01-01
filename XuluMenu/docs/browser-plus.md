@@ -180,7 +180,7 @@ used to store browser preferences.
 | SaveDetails | 0 | Show the retail save profile and on-disk size |
 | AutoXMenu | 1 | Try xmenu.dat after the overrides and numbered slots on DS cart boot |
 | SeparateDSiSaves | 0 | Use one save for both modes. Set to 1 for independent DSi progress. |
-| CheckGameData | 1 | Check game data on banked launches. Off skips the full scan and can miss damaged data. Hold L while launching to check once. |
+| CheckGameData | 0 | Check game data on banked launches. Off skips the full scan and can miss damaged data. Hold L while launching to check once. |
 | Theme | Default, then built-in | Empty selects DSYSTEM, a single dot selects built-in, otherwise the subfolder name |
 
 In nrioTool on DSi, open **Utility Menu → XuluMenu → Settings**.

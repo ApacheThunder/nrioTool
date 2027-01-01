@@ -256,7 +256,7 @@ copy, rotates the previous settings to `XULU.CBK` and checks the final file.
 
 **Separate saves** defaults to Off. Updated XuluMenu builds use `Game.SAV` in both launch modes for compatible enhanced games. Turn this on to retain an independent `.dsi.SAV`. Resolve conflicts in XuluMenu.
 
-**Check game data** defaults to On. Turn it off to skip the full scan on banked game launches. This can miss damaged data. Hold L while launching with A to check once. Install the updated XuluMenu for this setting to take effect.
+**Check game data** defaults to Off unless you previously saved a setting. Off skips the full scan on banked game launches. This can miss damaged data. Hold L while launching with A to check once. Install the updated XuluMenu for this setting to take effect.
 Choose the theme in XuluMenu. The editor preserves the theme and unknown keys.
 
 **Auto XMenu** defaults to On. The updated DS uDisk replacement checks
