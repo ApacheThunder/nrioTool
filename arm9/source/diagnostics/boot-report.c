@@ -136,7 +136,13 @@ static void add_boot_spare(struct report_page *p)
     }
     line(p, "ARM7 copies: %s", comparisons[report.arm7_copies]);
     line(p, "Table overlap: %s", comparisons[report.table_overlap]);
-    line(p, "Match does not approve write.");
+    if (report.arm7_copies == NRIO_SPARE_DIFFER) {
+        line(p, "Keep a block 0 backup.");
+        line(p, "If boot fails, review");
+        line(p, "Advanced NAND tools >");
+        line(p, "Restore ARM7 spare.");
+        line(p, "Cancel if the cart boots.");
+    } else line(p, "Match does not approve write.");
 }
 
 static bool read_sector(void *unused, uint32_t lba, uint8_t data[SECTOR])

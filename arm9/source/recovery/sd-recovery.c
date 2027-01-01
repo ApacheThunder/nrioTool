@@ -100,7 +100,7 @@ static bool write_chunk(FILE *file, const uint8_t *data, size_t size, uint32_t *
 }
 
 static bool save_backup_impl(const char *root, bool prepared, const struct nrio_raw_info *initial,
-                             const uint8_t *records)
+                             const uint8_t *records, uint8_t (*anchors)[SECTOR])
 {
     struct backup_info info = {
         .nand_id = initial->nand_id,
@@ -110,6 +110,10 @@ static bool save_backup_impl(const char *root, bool prepared, const struct nrio_
     };
     if (info.pages != 64 && info.pages != 128) return false;
     if (!read_anchors(info.anchors)) return false;
+    if (anchors) {
+        if (!informative_anchors(info.anchors)) return false;
+        memcpy(anchors, info.anchors, sizeof(info.anchors));
+    }
     memcpy(info.tag, backup_tag, sizeof(info.tag));
 
     char directory[40], main_path[56], spare_path[56], info_path[56];
@@ -163,13 +167,13 @@ static bool save_backup_impl(const char *root, bool prepared, const struct nrio_
 
 static bool save_backup(const char *root, bool prepared, const struct nrio_raw_info *initial)
 {
-    return save_backup_impl(root, prepared, initial, NULL);
+    return save_backup_impl(root, prepared, initial, NULL, NULL);
 }
 
 static bool save_snapshot_block0(const char *root, const struct nrio_raw_info *info,
                                  const uint8_t *records)
 {
-    return save_backup_impl(root, false, info, records);
+    return save_backup_impl(root, false, info, records, NULL);
 }
 
 static void repair_boot_padding(const char *root, const struct nrio_raw_info *info)
@@ -547,17 +551,24 @@ static void install_banner(const char *root, const struct nrio_raw_info *info)
 
 static void restore_banner_spare(const char *root, const struct nrio_raw_info *info)
 {
+    if (!root) { puts("Need SD or Slot-2 for backup."); return; }
     if (!nrio_recovery_prepare_banner_spare_restore()) {
-        puts("No matching banner ECC damage.");
+        puts("No verified ARM7 repair.");
         nrio_show_write_error();
         return;
     }
-    if (!save_backup(root, true, info)) {
+    uint8_t anchors[2][SECTOR];
+    if (!save_backup_impl(root, true, info, NULL, anchors)) {
         puts("Could not save the block-0 backup.");
         return;
     }
-    puts("Restore banner page ARM7 spare.\nCurrent banner data is preserved.");
+    printf("Restore ARM7 spare page %u.\nRewrite all of block 0.\nKeep power connected.\n", nrio_arm7_repair_page());
     if (nrio_confirm_write()) {
+        uint8_t current[2][SECTOR];
+        if (!read_anchors(current) || memcmp(current, anchors, sizeof(current))) {
+            puts("Boot anchors changed. No write.");
+            return;
+        }
         puts("Rewriting and verifying block 0.");
         if (nrio_recovery_install_sd_banner()) puts("ARM7 spare restore verified.");
         else nrio_show_write_error();

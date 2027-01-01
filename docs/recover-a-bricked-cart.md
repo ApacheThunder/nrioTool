@@ -29,7 +29,7 @@ that the failed FTP replacement had left on SD.
 
 ## Pick the repair that matches the damage
 
-- **The cart white-screened just after changing its banner.** Try [Restore banner ARM7](#recover-after-a-banner-write) if the report or history points to the old banner writer.
+- **The cart white-screened just after changing its banner.** Try [Restore ARM7 spare](#recover-after-a-banner-write) if the report or history points to the old banner writer.
 - **Block 0 was damaged and you have a pre-fault backup from this cart.** Use [Restore block 0](#restore-block-0-from-a-backup).
 - **A read-only check reports unstable main bytes at page `0xF`.** Try [Repair boot padding](safe-mode.md#repair-unstable-boot-padding) before using a force restore.
 - **Block 0 is damaged and you have a raw image, but the normal restore cannot validate the cart.** Use [Force restore boot region](#force-restore-boot-region) only if you know the image is suitable.
@@ -71,7 +71,11 @@ This can't generate a recovery image for a wiped cart or repair anything past th
 
 ## Recover after a banner write
 
-**Advanced NAND tools → Restore banner ARM7** checks for one specific failure from the old banner writer. If the intact ARM7 spare copies from pages 1 and 5 agree and page 4 matches the old ECC damage pattern, the tool can reconstruct page 4’s spare record without a donor cart or a prior backup. It saves the current block before asking for confirmation and preserves the visible banner. Apache Thunder confirmed that this repair restored boot on an ExpressCard.
+**Advanced NAND tools → Restore ARM7 spare** checks for two specific failures. Keep a working cart unchanged if Check Cart reports different ARM7 copies. This operation rewrites the entire first erase block. Power loss can leave the cart unable to boot.
+
+**One-bit handoff error.** On a compact layout with safe mode inside block 0, two complete ARM7 spare records must agree with each other and the embedded program. The third may differ by one bit in its signal only. Conflicting recognized signals stop repair. Review the page number and keep the verified backup on separate media. This path has been tested on a copy of a DS-Linker dump.
+
+**Old banner writer.** If the intact ARM7 spare copies from pages 1 and 5 agree and page 4 matches the old ECC damage pattern, the tool can reconstruct page 4’s spare record without a donor cart or a prior backup. It saves the current block before asking for confirmation and preserves the visible banner. Apache Thunder confirmed that this repair restored boot on an ExpressCard.
 
 For a new banner, use **Install custom banner** with `nrioFiles/banner.bin`. Supply a v1 banner of `0x800` bytes, or `0x840` bytes with a zero-filled final `0x40` bytes. The current installer updates both copies and preserves recognized ARM7 boot records. It regenerates ECC only where it recognizes the original spare record as ECC.
 

@@ -1582,7 +1582,7 @@ static void RunAdvancedMenu(const char *startupRecoveryRoot) {
 		{MenuAction::RestoreBlock0, "Restore block 0"},
 		{MenuAction::ForceBlock0, "Force restore boot region"},
 		{MenuAction::RepairBootPadding, "Repair boot padding"},
-		{MenuAction::RestoreArm7, "Restore banner ARM7"},
+		{MenuAction::RestoreArm7, "Restore ARM7 spare"},
 		{MenuAction::PatchMainMarker, "Patch main ARM9 marker"},
 	};
 	while (!ErrorState) {

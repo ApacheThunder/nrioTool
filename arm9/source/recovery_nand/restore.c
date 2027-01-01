@@ -452,6 +452,7 @@ static u32 live_banner_pages;
 enum { BANNER_COPIES = 2 };
 static bool live_banner_has_ecc[BANNER_COPIES];
 static bool live_banner_spare_only;
+static unsigned live_spare_page;
 static u8 live_banner_spare[SPARE_SIZE];
 static u8 live_banner[PAGE_SIZE];
 
@@ -787,9 +788,74 @@ bool prepare_sd_banner(u32 pages, u8 *records, const u8 *banner, struct nrio_raw
     return true;
 }
 
+// A single damaged handoff must agree with two independent witnesses:
+// the other two complete spare records and the mapped safe-mode program.
+// Only consider a ROM wholly inside the block rechecked before erase.
+static u32 boot_crc32_update(u32 crc, const u8 *data, u32 length);
+static unsigned repair_handoff_page(u32 pages, const u8 *records, u8 *replacement)
+{
+    const u8 *map = main_sector(records, NRIO_RAW_PRIMARY_TABLE / SECTOR_SIZE);
+    u32 first = load_word(map);
+    u32 limit = pages * PAGE_SIZE;
+    if (first < SAFE_MODE_MIN_ADDRESS || first % SAFE_MODE_ROM_BLOCK ||
+        first >= limit || load_word(main_sector(records, NRIO_RAW_PRIMARY_TABLE / SECTOR_SIZE - 1) + SECTOR_SIZE - 4) == 0x45464151) return 0;
+    const u8 *header = main_sector(records, first / SECTOR_SIZE);
+    u32 source = load_word(header + 0x30), size = load_word(header + 0x80);
+    if (load_word(header) != 0xea00002e || load_word(header + 12) != 0x23232323 ||
+        load_word(header + 0x84) != SECTOR_SIZE || header[0x12] ||
+        nrio_safe_mode_crc16(header, 0x15e) != (header[0x15e] | header[0x15f] << 8) ||
+        source < SECTOR_SIZE || source % SECTOR_SIZE || size > limit - first ||
+        source >= size || size - source < SECTOR_SIZE) return 0;
+    for (u32 i = 0; i <= source / SAFE_MODE_ROM_BLOCK; ++i)
+        if (load_word(map + 4*i) != first + i*SAFE_MODE_ROM_BLOCK) return 0;
+    const u8 *stub = main_sector(records, (first + source) / SECTOR_SIZE);
+    u32 dest = load_word(header + 0x38), length = load_word(header + 0x3c);
+    if (load_word(header + 0x34) != dest) return 0;
+    if (dest == SAFE_MODE_STAGE_RAM && length == SECTOR_SIZE &&
+        nrio_safe_mode_crc16(stub, 0x6c) == 0x1a2d) stub += 0x6c;
+    else if (dest != SAFE_MODE_STOCK_RAM || length != SAFE_MODE_PAYLOAD_BYTES) return 0;
+    u32 signal = nrio_safe_mode_handoff(stub);
+    if (!signal) return 0;
+    const unsigned slots[] = {1, 4, 5};
+    const u8 *good = NULL;
+    unsigned bad = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        const u8 *copy = records + slots[i]*PAGE_RECORD_SIZE + PAGE_SIZE;
+        if (equal(copy, stub, SAFE_MODE_PAYLOAD_BYTES)) {
+            if (good && !equal(copy, good, SPARE_SIZE)) return 0;
+            good = copy;
+        } else {
+            u32 diff = signal ^ load_word(copy + 0x34);
+            if (bad || !equal(copy, stub, 0x34) || nrio_safe_mode_handoff(copy) ||
+                !diff || (diff & (diff - 1))) return 0;
+            bad = slots[i];
+        }
+    }
+    if (!bad || !good) return 0;
+    u32 crc = boot_crc32_update(UINT32_MAX, good, SPARE_SIZE) ^ UINT32_MAX;
+    if (crc != (signal == 0x1918027e ? 0xd046221cu : 0x6b9e8004u) ||
+        !equal(good + 56, records + bad*PAGE_RECORD_SIZE + PAGE_SIZE + 56, 8)) return 0;
+    for (unsigned i=0; i<SPARE_SIZE; ++i) replacement[i] = good[i];
+    return bad;
+}
+
+unsigned nrio_arm7_repair_page(void)
+{
+    return live_banner_pages && live_banner_spare_only ? live_spare_page : 0;
+}
+
 bool prepare_banner_spare_restore(u32 pages, u8 *records, struct nrio_raw_write_error *error)
 {
+    discard_live_safe_mode();
     if (!read_banner_block(pages, records, error)) return false;
+    live_spare_page = repair_handoff_page(pages, records, live_banner_spare);
+    if (live_spare_page) {
+        stage_banner_snapshot(pages, records, true);
+        if (read_matching_snapshot(pages, records, error)) return true;
+        discard_live_safe_mode();
+        return false;
+    }
+    live_spare_page = BANNER_PAGE;
     const u8 *record = records + BANNER_PAGE * PAGE_RECORD_SIZE;
     const u8 *current = record + PAGE_SIZE;
     const u8 *page1 = records + PAGE_RECORD_SIZE + PAGE_SIZE;
@@ -822,7 +888,7 @@ bool install_sd_banner(u32 pages, u8 *records, struct nrio_raw_write_error *erro
     if (!live_banner_pages || pages != live_banner_pages ||
         !read_matching_snapshot(pages, records, error)) return false;
     if (live_banner_spare_only) {
-        u8 *record = records + BANNER_PAGE * PAGE_RECORD_SIZE;
+        u8 *record = records + live_spare_page * PAGE_RECORD_SIZE;
         for (unsigned i = 0; i < SPARE_SIZE; ++i) record[PAGE_SIZE + i] = live_banner_spare[i];
         return program_and_verify_block(0, pages, records, false, error);
     }

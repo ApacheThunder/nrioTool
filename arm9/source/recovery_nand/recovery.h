@@ -101,6 +101,7 @@ bool nrio_recovery_install_safe_mode(void);
 bool nrio_recovery_check_safe_mode_header(const uint8_t sector[512]);
 bool nrio_recovery_select_safe_mode_payload(const uint8_t sector[512]);
 bool nrio_recovery_prepare_sd_banner(const uint8_t banner[2048]);
+unsigned nrio_arm7_repair_page(void);
 bool nrio_recovery_prepare_banner_spare_restore(void);
 bool nrio_recovery_install_sd_banner(void);
 bool nrio_recovery_prepare_block0_restore(const void *backup, uint32_t bytes);
