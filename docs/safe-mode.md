@@ -89,11 +89,16 @@ ARM7 boot records. Check Cart shows **Universal ARM7 (11 and 19)** under
 A 16 Gbit DS-Linker with XuluDisk cold-booted into XuluMenu on a DSi after
 **Install/replace safe mode**. Two EeviCart reads matched the published
 83,456-byte image. All 163 sectors matched through the startup map as well.
-The existing cart used the `1918027E` route. The `1118027E` route has passed
-emulator tests. Physical USB recovery and direct-boot conversion on a real
-single-game cart still need testing. Version 2.3 does not recognize this image.
+This DS-Linker used the `1918027E` route.
 
-Keep working safe mode in place. The replacement test preserved the original
+An ExpressCard owner also reported that universal safe mode worked on
+their cart. The ARM7 boot signal for that unit is unconfirmed.
+
+The `1118027E` route has passed emulator tests. Physical confirmation of
+that route, USB recovery and single-game cart conversion is still pending.
+Version 2.3 does not recognize this image.
+
+Keep working safe mode in place. The DS-Linker test preserved the original
 spare records, including a pre-existing difference on page 5. A successful
 boot does not establish that other conflicting records are safe to convert.
 After testing, remove the override from the SD to use the bundled image for
