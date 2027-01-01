@@ -201,47 +201,74 @@ inline const char *install(nrio_file_id menu, bool *verified=nullptr) {
     const int saved=present(backup);
     if (saved<0) return "Cannot read XMENU.BAK.";
     if (updating) showStep("Existing XuluMenu detected.");
-    if (updating && !saved) return "Missing stock menu backup.\nRestore this cart's original\nXMENU.BAK to cart:/DSYSTEM/\nthen retry. Menu unchanged.";
     if (!config.load()) return "Check XULU.INI or XULU.CBK.";
+    // A readable, unfamiliar backup belongs to the user. Leave it in place.
+    // A genuine I/O failure is different: the cart may have disconnected.
+    bool unrecognized=false;
     if (saved) {
-        if (!nrio_file_identify(backup,limit,&original) || !stock(backup))
-            return "Cart backup failed validation.\nKeep DSYSTEM/XMENU.BAK.\nCheck the original stock copy\nbefore retrying.";
-        if (fromStock && !same(original,old)) return "Cart backup and menu differ.\nBoth files were kept.\nCheck the stock menu version.";
-    } else if (fromStock) original=old;
-    else if (!nrio_asset_info(NRIO_ASSET_XMENU,&original.bytes,&original.crc))
-        return "No stock resources available.";
-
+        struct stat st;
+        if (stat(backup,&st) || !S_ISREG(st.st_mode)) return "Cannot read XMENU.BAK.";
+        unrecognized=st.st_size==0 || (uintmax_t)st.st_size>limit;
+        if (!unrecognized) {
+            if (!nrio_file_identify(backup,limit,&original)) return "Cannot read XMENU.BAK.";
+            unrecognized=!stock(backup);
+        }
+    }
+    const bool conflict=saved && fromStock && !unrecognized && !same(original,old);
+    const bool alternateCart=unrecognized || conflict;
+    const bool needStock=!saved || alternateCart;
+    if (needStock) {
+        if (fromStock) original=old;
+        else if (!nrio_asset_info(NRIO_ASSET_XMENU,&original.bytes,&original.crc))
+            return "No stock resources available.";
+    }
     if (!directory("cart:/DSYSTEM") || !directory("sd:/nrioFiles")) return "Cannot open backup folders.\nCheck space and write access\non the cart and SD card.";
+    // XuluMenu is a rollback image, never a source of stock bank code.
+    char rollback[48]={};
+    if (updating && needStock) {
+        snprintf(rollback,sizeof rollback,"sd:/nrioFiles/PREVIOUS/%08lX.DAT",(unsigned long)old.crc);
+        if (!directory("sd:/nrioFiles/PREVIOUS") ||
+            (!present(rollback) && nrio_copy_new_file(live,rollback,"sd:/nrioFiles/XPR.TMP",old)!=NRIO_FILE_OK) ||
+            !nrio_file_matches(rollback,old))
+            return "Cannot back up old XuluMenu.\nCheck nrioFiles/PREVIOUS.\nCurrent menu unchanged.";
+        showStep("Previous XuluMenu saved to SD.");
+    }
+
     showStep("Verifying stock backups...");
-    if (!saved) {
-        auto result=fromStock ?
-            nrio_copy_new_file(live,backup,"cart:/DSYSTEM/XMB.TMP",original) :
-            nrio_write_new_file(backup,"cart:/DSYSTEM/XMB.TMP",original,bundled,nullptr);
-        if (result!=NRIO_FILE_OK || !nrio_file_matches(backup,original) || !stock(backup))
+    char cartAlt[48];
+    const char *cartPath=backup;
+    if (alternateCart) {
+        showStep("Warning: XMENU.BAK kept.");
+        if (!directory("cart:/DSYSTEM/MENUS")) return "Cannot open DSYSTEM/MENUS.";
+        snprintf(cartAlt,sizeof cartAlt,"cart:/DSYSTEM/MENUS/%08lX.BAK",(unsigned long)original.crc);
+        cartPath=cartAlt;
+    }
+    if (needStock) {
+        if (present(cartPath)==0) {
+            auto result=fromStock ?
+                nrio_copy_new_file(live,cartPath,"cart:/DSYSTEM/XMB.TMP",original) :
+                nrio_write_new_file(cartPath,"cart:/DSYSTEM/XMB.TMP",original,bundled,nullptr);
+            if (result!=NRIO_FILE_OK) return "Stock backup failed.";
+        }
+        if (!nrio_file_matches(cartPath,original) || !stock(cartPath))
             return "Stock backup failed.";
     }
-    // A different cart may already own the original SD filename. Only
-    // separate two verified stock releases. Never move or overwrite either.
+    // Never replace a different SD backup, even when its version is unknown.
     char alternate[48];
     const char *sdPath=sdBackup;
     if (present(sdBackup)==1 && !nrio_file_matches(sdBackup,original)) {
-        nrio_file_id bundledId{}, other{}, current{};
-        if (nrio_asset_info(NRIO_ASSET_XMENU,&bundledId.bytes,&bundledId.crc) &&
-            identifyStock(sdBackup,bundledId,other) && !same(other,original) &&
-            identifyStock(backup,bundledId,current) && same(current,original)) {
-            if (!directory(stockFolder)) return "Cannot create SD backup folder.\nCheck nrioFiles/MENUS.";
-            sdPath=stockPath(original,alternate);
-        }
+        if (!directory(stockFolder)) return "Cannot create SD backup folder.\nCheck nrioFiles/MENUS.";
+        sdPath=stockPath(original,alternate);
     }
     const bool createSD=present(sdPath)==0;
     if (createSD &&
-        nrio_copy_new_file(backup,sdPath,"sd:/nrioFiles/XMB.TMP",original)!=NRIO_FILE_OK)
+        nrio_copy_new_file(cartPath,sdPath,"sd:/nrioFiles/XMB.TMP",original)!=NRIO_FILE_OK)
         return "Cannot save stock menu to SD.\nCheck free space and write\naccess, then retry.";
-    if (sdPath!=sdBackup && !nrio_file_matches(sdPath,original))
-        return "Backup conflict in SD MENUS.\nBoth files kept. No menu swap.";
-    if (!nrio_file_matches(sdPath,original)) return "SD backup does not match.\nKeep the existing file.\nMove nrioFiles/XMENU.BAK\nto a safe folder and retry.\nCart menu unchanged.";
+    if (!nrio_file_matches(sdPath,original))
+        return "SD backup conflict or error.\nKeep both files. No menu swap.";
 
-    showStep(saved ? "Cart XMENU.BAK verified." : "Cart XMENU.BAK created.");
+    showStep(alternateCart ? cartPath+6 : saved ? "Cart XMENU.BAK verified." :
+             fromStock ? "Original XMenu backed up." : "Bundled stock XMenu saved.");
     if (sdPath!=sdBackup) showStep(sdPath+4);
     else showStep(createSD ? "SD XMENU.BAK created." : "SD XMENU.BAK verified.");
     showStep(updating ? "Updating xmenu.dat..." : "Installing xmenu.dat...");
@@ -252,8 +279,10 @@ inline const char *install(nrio_file_id menu, bool *verified=nullptr) {
         return "Cannot copy the new menu.\nCheck cart space and retry.\nCurrent menu unchanged.";
     if (!nrio_file_matches(staged,menu)) return "Check XULU.NEW on cart.";
     // Copying the new menu may take long enough for storage to change.
-    if (!nrio_file_matches(backup,original) || !nrio_file_matches(sdPath,original))
+    if (!nrio_file_matches(cartPath,original) || !nrio_file_matches(sdPath,original))
         return "Stock backup changed.\nMenu not replaced.";
+    if (*rollback && !nrio_file_matches(rollback,old))
+        return "Previous menu backup changed.\nMenu not replaced.";
     if (exists && (!nrio_file_matches(live,old) || rename(live,previous)))
         return "Cannot preserve old menu.";
     if (present(live)!=0 || rename(staged,live)) {
@@ -265,12 +294,14 @@ inline const char *install(nrio_file_id menu, bool *verified=nullptr) {
         return "Menu verification failed.";
     }
     // Keep the rollback until both copies still match after publication.
-    if (!nrio_file_matches(backup,original))
+    if (!nrio_file_matches(cartPath,original))
         return !exists ? "Cart backup check failed.\nKeep the SD backup." :
                "Cart XMENU.BAK recheck failed.\nKeep SD backup and XULU.OLD.";
     if (!nrio_file_matches(sdPath,original))
         return !exists ? "SD backup check failed.\nKeep the cart backup." :
                "SD XMENU.BAK recheck failed.\nKeep cart backup and XULU.OLD.";
+    if (*rollback && !nrio_file_matches(rollback,old))
+        return "Check SD backup. Keep XULU.OLD.";
     if (exists && (!nrio_file_matches(previous,old) || unlink(previous)))
         return "Installed. Check XULU.OLD.";
     if (!config.prefs.value[browser::AutoXMenu]) {
@@ -281,7 +312,8 @@ inline const char *install(nrio_file_id menu, bool *verified=nullptr) {
     if (present(testBoot) && nrio_file_matches(testBoot,menu) && !present(parked)) {
         if (rename(testBoot,parked)) return "Installed. Check boot.nds.";
     }
-    showStep(saved ? "Cart XMENU.BAK unchanged." : "Cart XMENU.BAK rechecked.");
+    if (alternateCart) showStep("Warning: XMENU.BAK kept.");
+    else showStep(saved ? "Cart XMENU.BAK unchanged." : "Cart XMENU.BAK rechecked.");
 
     for (auto path:overrides) if (present(path)) {
         char notice[48];
@@ -290,6 +322,10 @@ inline const char *install(nrio_file_id menu, bool *verified=nullptr) {
         return updating ? "Menu updated. Override kept." : "Menu installed. Override kept.";
     }
     if (verified) *verified=true;
+    if (unrecognized)
+        return "XuluMenu verified. Warning:\nUnknown XMENU.BAK kept.\n4 Mbit saves may fail.\nStock copy in DSYSTEM/MENUS.";
+    if (conflict)
+        return "XuluMenu verified. Warning:\nDifferent XMENU.BAK kept.\nOld stock in DSYSTEM/MENUS.";
     return updating ? "XuluMenu updated and verified." : "XuluMenu installed and verified.";
 }
 }

@@ -262,8 +262,7 @@ booting the cart again.
    and copy the files and saves you want to keep off the cart separately.
 2. **Check the starting state.** In **Utility Menu → Diagnostics → Run checks (read only)**,
    note the boot files and save state. A first install may have no
-   backups or registered banks. Resolve a pending save, unreadable journal
-   or backup mismatch before proceeding. If the cart already matches the
+   backups or registered banks. Resolve a pending save or unreadable journal before proceeding. If the cart already matches the
    verified bundle, skip installation.
 3. **Install once.** Keep power connected. Choose **Utility Menu → XuluMenu → Install XuluMenu (file)**. This starts immediately. Wait for the
    verified result. If the tool reports an override, preserve that file and
@@ -277,6 +276,12 @@ booting the cart again.
    Confirm XuluMenu opens without launching nrioTool. If another program
    opens, compare the first file for your firmware with `xmenu.dat` and
    check Auto XMenu on replacement firmware. Keep working uDisk 1.45 firmware in place.
+
+### Menu backups
+
+- If `DSYSTEM/XMENU.BAK` is missing, nrioTool copies a recognized stock `xmenu.dat` there before installing XuluMenu. If XuluMenu is already running on the cart, an update saves that version under `sd:/nrioFiles/PREVIOUS/` and uses the bundled stock menu for `XMENU.BAK`.
+- If the backup is unfamiliar or differs from the stock menu being replaced, nrioTool keeps it, shows a warning and puts the verified stock copy in `cart:/DSYSTEM/MENUS/`. A different SD backup is also preserved, with the new copy under `sd:/nrioFiles/MENUS/`.
+- An unrecognized `XMENU.BAK` can prevent 4 Mbit saves and stock restoration. Keep a copy of that file before replacing it with a verified stock menu. Check **XuluMenu → Status** for **Resources OK**.
 
 ### If a backup check fails during a menu update
 
