@@ -27,7 +27,7 @@ firmware and menu files before applying the same patch again.
 
 ## Replace or reinstall safe mode
 
-1. Prefer a ROM known to work on this exact cart revision. Use **Dump Cart Data → Dump Safe Mode SRL** to keep a copy if the current ROM is readable. Put the intended replacement at `nrioFiles/safe-replacement.nds` on independent storage.
+1. Keep a verified **Dump block 0** backup on separate storage. Also use **Dump Cart Data → Dump Safe Mode SRL** if the current ROM is readable. For the bundled universal image, leave `nrioFiles/safe-replacement.nds` absent. To use a specific compatible ROM, place it there. An unreadable or invalid override stops installation.
 2. Select **Advanced NAND tools → Install/replace safe-mode ROM**. The tool uses the ROM on the cart as its reference where one is present. A stale `safe-original.nds` on the SD is not required and does not decide what matches the cart.
 3. Review the plan before confirming with **L + R + A**. On a direct-boot cart, the tool can install missing safe mode if it can verify a suitable area and boot route. **Secondary firmware is kept** means the existing secondary route is retained. If it warns that there is no secondary route, normal boot may not work until you set up uDisk. Cancel if you don’t have a plan for that.
 4. Wait for the verification screen, rerun Check Cart, then test normal boot through to uDisk or XuluMenu.
@@ -107,8 +107,7 @@ future conversions.
 priority. It must match the cart and already be patched for DSi when
 running in DSi mode. Invalid replacements stop conversion. Move the file
 out of that folder to use the bundled image. Release 2.3 still requires
-the external file. The separate **Install/replace safe-mode ROM** action
-also still requires a replacement.
+the external file. In current builds, **Install/replace safe mode** also uses the bundled image when no override exists. Look for **Install universal safe mode** on the confirmation screen. This action preserves the spare records. For an existing mapped safe ROM, two complete matching copies and the live program can corroborate a single incorrect signal bit in the third copy. New conversions still require three matching records.
 
 ### What conversion changes
 

@@ -1612,6 +1612,84 @@ static bool prepare_safe_image(uint8_t *image, size_t length)
     return false;
 }
 
+// Prefer an explicit replacement. An unreadable or invalid override must
+// never silently change which firmware is installed.
+static uint8_t *safe_image_source(const char *root, size_t limit, size_t *length,
+                                 uint8_t *snapshot, bool *bundled,
+                                 const struct nrio_raw_info *manual, bool existing)
+{
+    *bundled = false;
+    if (!root || !snapshot) return NULL;
+    char path[56];
+    struct stat st;
+    int n = snprintf(path, sizeof(path), "%s/safe-replacement.nds", root);
+    if (n < 0 || (size_t)n >= sizeof(path)) return NULL;
+    if (!stat(path, &st)) return load_file(root, "safe-replacement.nds", limit, length);
+    if (errno != ENOENT) {
+        region_report("Cannot check safe-mode file.\n");
+        return NULL;
+    }
+
+    // Conversion has already captured block 0. Manual installation must
+    // take its own snapshot before inspecting the original boot records.
+    unsigned pages=nrio_recovery_pages_per_block();
+    if (manual && ((pages!=64 && pages!=128) ||
+        manual->workspace_bytes!=pages*(PAGE+SPARE) ||
+        !nrio_recovery_read_snapshot(0,snapshot,manual->workspace_bytes))) {
+        region_report("Cannot read boot records.\nNo changes made.\n");
+        return NULL;
+    }
+    enum { SIZE = 0x14600, ARM7 = 0x14200 };
+    uint8_t *rom = SIZE <= limit ? malloc(SIZE) : NULL;
+    if (!rom || !nrio_asset_expand(NRIO_ASSET_STAGE2, rom, SIZE) ||
+        (nrio_update_crc32(UINT32_MAX, rom, SIZE) ^ UINT32_MAX) != 0x4d7f85f2u) {
+        region_report("Check bundled safe mode.\n");
+        free(rom);
+        return NULL;
+    }
+    // Only the last handoff word varies between the two known ARM7 stubs.
+    // Do not import executable bytes from spare or select by NAND ID.
+    const uint8_t *boot = snapshot + PAGE + SPARE + PAGE;
+    uint8_t corroborated[SPARE];
+    // For replacement only, an existing mapped program can corroborate
+    // two intact copies. Never use this exception for a new boot route.
+    unsigned bad=existing && manual ? nrio_arm7_single_bit_copy(pages,snapshot,corroborated) : 0;
+    if (bad) {
+        region_report("ARM7 p%u differs by one bit.\nKeeping original spare data.\n", bad);
+        boot=corroborated;
+    }
+    if (!nrio_safe_mode_handoff(boot) || memcmp(boot, rom + ARM7, 0x34) || (!bad && (
+        memcmp(boot, boot + 3 * (PAGE + SPARE), 0x38) ||
+        memcmp(boot, boot + 4 * (PAGE + SPARE), 0x38)))) {
+        region_report("Unknown or conflicting ARM7\nboot records. No changes.\n");
+        free(rom);
+        return NULL;
+    }
+    // Same 56-byte ARM7 loop as the N-Card lab's dual-wait.s. Ignore only
+    // bit 27 of the signal, so 1118027E and 1918027E both release the wait.
+    // Keep the stock ARM9, literals and DSi relocation wrapper unchanged.
+    put_word(rom + ARM7 + 0x1c, 0xe3c22302); // bic r2, r2, #0x08000000
+    put_word(rom + ARM7 + 0x20, 0xe1510002); // cmp r1, r2
+    put_word(rom + ARM7 + 0x24, 0x1afffffb); // bne poll
+    put_word(rom + ARM7 + 0x28, 0xe510f02c); // ldr pc, [r0, #-44]
+    put_word(rom + ARM7 + 0x34, 0x1118027e);
+    put_word(rom + 0x68, 0);  // No banner in the compact asset.
+    put_word(rom + 0x80, SIZE);
+    uint8_t header[SECTOR], payload[SECTOR];
+    nrio_relocate_safe_mode(rom, rom + ARM7, header, payload);
+    memcpy(rom, header, SECTOR);
+    memcpy(rom + ARM7, payload, SECTOR);
+    if ((nrio_update_crc32(UINT32_MAX, rom, SIZE) ^ UINT32_MAX) != 0x007b460au) {
+        region_report("Universal image check failed.\n");
+        free(rom);
+        return NULL;
+    }
+    *length = SIZE;
+    *bundled = true;
+    region_report("Bundled safe mode, ARM7 %08lX\n", (unsigned long)word(boot + 0x34));
+    return rom;
+}
+
 /* Publish a new safe-mode route without writing over the active ROM. */
 static void install_missing_safe(const char *root, const struct nrio_raw_info *info,
                                  uint8_t *snapshot, struct nrio_boot_rom primary)
@@ -1632,7 +1710,8 @@ static void install_missing_safe(const char *root, const struct nrio_raw_info *i
     }
 
     size_t length;
-    uint8_t *image = load_file(root, "safe-replacement.nds", MAX_BYTES, &length);
+    bool bundled;
+    uint8_t *image = safe_image_source(root, MAX_BYTES, &length, snapshot, &bundled, info, false);
     uint8_t *table = malloc(NRIO_RAW_TABLE_BYTES), *before = malloc(MAX_BYTES);
     uint8_t *primary_before = malloc(NRIO_RAW_TABLE_BYTES);
     struct nrio_sector_patch *patches = malloc((MAX_BYTES + NRIO_RAW_TABLE_BYTES) / SECTOR * sizeof(*patches));
@@ -1717,7 +1796,7 @@ static void install_missing_safe(const char *root, const struct nrio_raw_info *i
                  (unsigned long)skipped, warning);
         warning = placement_warning;
     }
-    run_plan(root, info, snapshot, patches, count, "Install missing safe mode", false,
+    run_plan(root, info, snapshot, patches, count, bundled ? "Install universal safe mode" : "Install missing safe mode", false,
              NULL, NULL, NULL, warning, PLAN_WRITE, NULL);
     free(padded);
 done:
@@ -1726,6 +1805,21 @@ done:
     free(before);
     free(table);
     free(image);
+}
+
+// Check the complete installed ROM before deciding that a manual
+// request is already satisfied. No spare repair is needed for a no-op.
+static bool installed_universal(const struct nrio_raw_info *info, const struct nrio_boot_rom *rom)
+{
+    if (rom->kind!=NRIO_BOOT_PATCHED || rom->size!=0x14600) return false;
+    for (uint32_t off=0;off<rom->size;off+=MAP_BYTES) {
+        uint32_t address;
+        if (!read_mapping(NRIO_RAW_PRIMARY_TABLE,off,&address) || address!=rom->address+off)
+            return false;
+    }
+    uint32_t crc;
+    return nrio_boot_fingerprint(read_upgrade_sector,NULL,info->sectors,rom->address,rom->size,&crc)
+           ==NRIO_BOOT_HASH_OK && crc==0x007b460au;
 }
 
 static void install_safe_replacement(const char *root, const struct nrio_raw_info *info,
@@ -1753,12 +1847,26 @@ static void install_safe_replacement(const char *root, const struct nrio_raw_inf
         return;
     }
 
+    if (root && boot.handoff==NRIO_HANDOFF_DUAL) {
+        char path[56];
+        struct stat st;
+        int n=snprintf(path,sizeof path,"%s/safe-replacement.nds",root);
+        if (n>0 && (size_t)n<sizeof path && stat(path,&st) && errno==ENOENT &&
+            installed_universal(info,&boot)) {
+            nrio_disk_panel("Universal safe mode","Already installed and verified.\nNo changes made.",true);
+            region_report("Universal safe mode verified. No writes.\n");
+            return;
+        }
+    }
+
     size_t replacement_length = 0;
-    uint8_t *replacement = load_file(root, "safe-replacement.nds", SAFE_LIMIT, &replacement_length);
+    bool bundled;
+    uint8_t *replacement = safe_image_source(root, SAFE_LIMIT, &replacement_length,
+                                             snapshot, &bundled, info, !mapped_compact);
     uint8_t *original = NULL, *expected = NULL, *desired = NULL;
     struct nrio_sector_patch *patches = NULL;
     if (!replacement) {
-        nrio_disk_panel("Safe mode unchanged", "Need a readable ROM in\nnrioFiles/safe-replacement.nds\nUse a ROM for this cart.\nNo changes made.", true);
+        nrio_disk_panel("Safe mode unchanged", "Check boot records and any\nnrioFiles/safe-replacement.nds\noverride. No changes made.", true);
         goto done;
     }
     if (!prepare_safe_image(replacement, replacement_length)) goto done;
@@ -1901,7 +2009,7 @@ static void install_safe_replacement(const char *root, const struct nrio_raw_inf
     original = NULL;
     free(replacement);
     replacement = NULL;
-    run_plan(root, info, snapshot, patches, count, "Install safe-mode replacement",
+    run_plan(root, info, snapshot, patches, count, bundled ? "Install universal safe mode" : "Install safe-mode replacement",
              !mapped_compact, NULL, NULL, NULL, warning, PLAN_WRITE, mapped_compact ? &layout : NULL);
 
 done:
@@ -2135,15 +2243,7 @@ static bool linker_primary(const struct nrio_raw_info *info, const struct nrio_b
         return rom->size==0x14e40 && nrio_safe_mode_identity(info->sectors,rom,&id) &&
                id.arm9_crc==0x903b7b00;
     }
-    if (rom->kind!=NRIO_BOOT_PATCHED || rom->size!=0x14600) return false;
-    for (uint32_t off=0;off<rom->size;off+=MAP_BYTES) {
-        uint32_t address;
-        if (!read_mapping(NRIO_RAW_PRIMARY_TABLE,off,&address) || address!=rom->address+off)
-            return false;
-    }
-    uint32_t crc;
-    return nrio_boot_fingerprint(read_upgrade_sector,NULL,info->sectors,rom->address,rom->size,&crc)
-           ==NRIO_BOOT_HASH_OK && crc==0x007b460au;
+    return installed_universal(info,rom);
 }
 
 static bool linker_route(const struct nrio_raw_info *info, struct nrio_boot_rom primary,
@@ -2462,64 +2562,6 @@ done:
     return ok;
 }
 
-// Prefer an explicit replacement. An unreadable or invalid override must
-// never silently change which firmware is installed.
-static uint8_t *conversion_image(const char *root, size_t limit, size_t *length,
-                                 const uint8_t *snapshot, bool *bundled)
-{
-    char path[56];
-    struct stat st;
-    int n = snprintf(path, sizeof(path), "%s/safe-replacement.nds", root);
-    if (n < 0 || (size_t)n >= sizeof(path)) return NULL;
-    if (!stat(path, &st)) return load_file(root, "safe-replacement.nds", limit, length);
-    if (errno != ENOENT) {
-        region_report("Cannot check safe-mode file.\n");
-        return NULL;
-    }
-
-    enum { SIZE = 0x14600, ARM7 = 0x14200 };
-    uint8_t *rom = SIZE <= limit ? malloc(SIZE) : NULL;
-    if (!rom || !nrio_asset_expand(NRIO_ASSET_STAGE2, rom, SIZE) ||
-        (nrio_update_crc32(UINT32_MAX, rom, SIZE) ^ UINT32_MAX) != 0x4d7f85f2u) {
-        region_report("Check bundled safe mode.\n");
-        free(rom);
-        return NULL;
-    }
-    // Only the last handoff word varies between the two known ARM7 stubs.
-    // Do not import executable bytes from spare or select by NAND ID.
-    const uint8_t *boot = snapshot + PAGE + SPARE + PAGE;
-    if (!nrio_safe_mode_handoff(boot) || memcmp(boot, rom + ARM7, 0x34) ||
-        memcmp(boot, boot + 3 * (PAGE + SPARE), 0x38) ||
-        memcmp(boot, boot + 4 * (PAGE + SPARE), 0x38)) {
-        region_report("Unknown or conflicting ARM7\nboot records. No changes.\n");
-        free(rom);
-        return NULL;
-    }
-    // Same 56-byte ARM7 loop as the N-Card lab's dual-wait.s. Ignore only
-    // bit 27 of the signal, so 1118027E and 1918027E both release the wait.
-    // Keep the stock ARM9, literals and DSi relocation wrapper unchanged.
-    put_word(rom + ARM7 + 0x1c, 0xe3c22302); // bic r2, r2, #0x08000000
-    put_word(rom + ARM7 + 0x20, 0xe1510002); // cmp r1, r2
-    put_word(rom + ARM7 + 0x24, 0x1afffffb); // bne poll
-    put_word(rom + ARM7 + 0x28, 0xe510f02c); // ldr pc, [r0, #-44]
-    put_word(rom + ARM7 + 0x34, 0x1118027e);
-    put_word(rom + 0x68, 0);  // No banner in the compact asset.
-    put_word(rom + 0x80, SIZE);
-    uint8_t header[SECTOR], payload[SECTOR];
-    nrio_relocate_safe_mode(rom, rom + ARM7, header, payload);
-    memcpy(rom, header, SECTOR);
-    memcpy(rom + ARM7, payload, SECTOR);
-    if ((nrio_update_crc32(UINT32_MAX, rom, SIZE) ^ UINT32_MAX) != 0x007b460au) {
-        region_report("Universal image check failed.\n");
-        free(rom);
-        return NULL;
-    }
-    *length = SIZE;
-    *bundled = true;
-    region_report("Bundled safe mode, ARM7 %08lX\n", (unsigned long)word(boot + 0x34));
-    return rom;
-}
-
 /* Convert the direct-boot layout without importing another cart's tables.
    The live route identifies old firmware, but it need not still map all
    remnants of a previous ROM in the planned firmware write ranges. */
@@ -2581,7 +2623,7 @@ static bool convert_direct_boot(const char *root, const struct nrio_raw_info *in
         report_region_write_error();
         return false;
     }
-    uint8_t *image = conversion_image(root, SAFE_BYTES, &length, snapshot, &bundled);
+    uint8_t *image = safe_image_source(root, SAFE_BYTES, &length, snapshot, &bundled, NULL, false);
     if (!image) return false;
     bool converted = false;
     uint8_t *safe = NULL, *primary_map = NULL, *secondary_map = NULL, *payload = NULL;

@@ -792,8 +792,9 @@ bool prepare_sd_banner(u32 pages, u8 *records, const u8 *banner, struct nrio_raw
 // the other two complete spare records and the mapped safe-mode program.
 // Only consider a ROM wholly inside the block rechecked before erase.
 static u32 boot_crc32_update(u32 crc, const u8 *data, u32 length);
-static unsigned repair_handoff_page(u32 pages, const u8 *records, u8 *replacement)
+unsigned nrio_arm7_single_bit_copy(u32 pages, const u8 *records, u8 *replacement)
 {
+    if (!records || !replacement || pages!=128) return 0;
     const u8 *map = main_sector(records, NRIO_RAW_PRIMARY_TABLE / SECTOR_SIZE);
     u32 first = load_word(map);
     u32 limit = pages * PAGE_SIZE;
@@ -848,7 +849,7 @@ bool prepare_banner_spare_restore(u32 pages, u8 *records, struct nrio_raw_write_
 {
     discard_live_safe_mode();
     if (!read_banner_block(pages, records, error)) return false;
-    live_spare_page = repair_handoff_page(pages, records, live_banner_spare);
+    live_spare_page = nrio_arm7_single_bit_copy(pages, records, live_banner_spare);
     if (live_spare_page) {
         stage_banner_snapshot(pages, records, true);
         if (read_matching_snapshot(pages, records, error)) return true;

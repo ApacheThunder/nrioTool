@@ -1632,6 +1632,43 @@ int main(int argc, char **argv)
                 assert(fwrite(sector,1,SECTOR_SIZE,rom)==SECTOR_SIZE);
             }
             assert(!fclose(rom));
+            // Manual replacement must work without an SD image. A stale
+            // override, conflicting signal or damaged bundle must stop it.
+            char manual[32], path[80];
+            snprintf(manual,sizeof manual,"manual-%u-%02x",pages,flash[PAGE_RECORD_SIZE+PAGE_SIZE+55]);
+            assert(!mkdir(manual,0777));
+            unsigned pos=raw_offset(0x20420);
+            // Simulate a stock-style main-only update with no ECC for this sector.
+            memset(flash+raw_offset(0x20000)+PAGE_SIZE+32,255,16);
+            flash[pos]^=1;
+            unsigned prior=erases;
+            backup_ready=false;
+            snprintf(path,sizeof path,"%s/safe-replacement.nds",manual);
+            FILE *bad=fopen(path,"wb");
+            assert(bad && !fclose(bad));
+            nrio_install_region(manual,&info,snapshot_buffer,false,false);
+            assert(!backup_ready && erases==prior && !unlink(path));
+            bad_stage=true;
+            nrio_install_region(manual,&info,snapshot_buffer,false,false);
+            assert(!backup_ready && erases==prior);
+            bad_stage=false;
+            flash[5*PAGE_RECORD_SIZE+PAGE_SIZE+55]^=8;
+            nrio_install_region(manual,&info,snapshot_buffer,false,false);
+            assert(!backup_ready && erases==prior);
+            flash[5*PAGE_RECORD_SIZE+PAGE_SIZE+55]^=8;
+            nrio_install_region(manual,&info,snapshot_buffer,false,false);
+            assert(backup_ready && erases==prior+1);
+            FILE *reference=fopen(output,"rb");
+            assert(reference);
+            for (unsigned off=0;off<boot.size;off+=SECTOR_SIZE) {
+                assert(fread(sector,1,SECTOR_SIZE,reference)==SECTOR_SIZE);
+                assert(!memcmp(flash+raw_offset(boot.address+off),sector,SECTOR_SIZE));
+            }
+            assert(!fclose(reference));
+            backup_ready=false;
+            nrio_install_region(manual,&info,snapshot_buffer,false,false);
+            assert(!backup_ready && erases==prior+1);
+            puts("PASS manual universal image, bad override, conflicts and damaged bundle");
             // Damage the new wait loop. No universal or legacy classification.
             const unsigned where = raw_offset(boot.arm7_address)+0x6c+0x1c;
             flash[where] ^= 1;
