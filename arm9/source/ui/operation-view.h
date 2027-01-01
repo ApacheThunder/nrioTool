@@ -2,6 +2,17 @@
 #include "browser-art.h"
 
 namespace operation {
+inline void startup(browserArt::Canvas canvas, bool autoBoot) {
+    using namespace picker;
+    backdrop(canvas.p,canvas.art);
+    canvas.panel(36,68,184,56,WORK_EDGE);
+    canvas.panel(37,69,182,54,WORK_PANEL);
+    canvas.panel(37,69,182,27,WORK_FOCUS);
+    canvas.box(37,92,182,4,WORK_FOCUS);
+    text(canvas.p,40,76,176,autoBoot?"Launching XuluMenu":"Checking Cart",Selected,ui::Center);
+    text(canvas.p,40,100,176,"Please wait...",Normal,ui::Center);
+}
+
 // One tab separates a label from a value. Paths use their own full row.
 // Keep the same seven-row budget for confirmations and progress messages.
 inline void render(browserArt::Canvas &canvas,const char *title,const char *body,
