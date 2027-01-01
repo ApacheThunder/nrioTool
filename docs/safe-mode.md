@@ -79,8 +79,7 @@ conversion. A full NAND dump is optional.
    Pick the recommended 64 KiB layout unless testing an alternative. Formatting erases cart files. Choose **XuluMenu and restore files**
    to install the menu and open the file browser.
 
-New direct-boot conversions use one **experimental universal safe-mode
-image** with the DSi relocation and a wait loop that accepts either
+New direct-boot conversions use one **universal safe-mode image** with the DSi relocation and a wait loop that accepts either
 `1918027E` or `1118027E`. The cart must still have three matching, recognized
 ARM7 boot records. Check Cart shows **Universal ARM7 (11 and 19)** under
 **Boot tables** after conversion. The original records remain visible under
