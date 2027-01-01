@@ -91,7 +91,7 @@ struct verified_source {
     bool sunny, compact_primary, preserve_map, linker, legacy_fat, manual;
     uint32_t boot_crc;
     uint32_t map_crc;
-    uint32_t short_bytes, expanded_crc;
+    uint32_t short_bytes, expanded_crc, legacy_extent;
     struct nrio_boot_rom primary;
     uint32_t primary_map[SAFE_LIMIT / MAP_BYTES];
     const uint8_t *table;
@@ -476,9 +476,9 @@ static bool legacy_geometry(const struct nrio_raw_info *info)
 // The active table, not the brand, establishes which sectors belong to
 // uDisk. Check each sector twice, and pin even unused bytes for rechecks.
 static bool inspect_disk_map(const struct nrio_raw_info *info, uint32_t *result,
-                             uint32_t *short_bytes, bool manual)
+                             uint32_t *extent, bool manual)
 {
-    if (short_bytes) *short_bytes = 0;
+    if (extent) *extent = 0;
     uint32_t crc = UINT32_MAX;
     static uint8_t sector[SECTOR], again[SECTOR];
     bool terminated = false;
@@ -502,12 +502,12 @@ static bool inspect_disk_map(const struct nrio_raw_info *info, uint32_t *result,
     *result = crc ^ UINT32_MAX;
     if (!terminated || !entries || memcmp(sector + SECTOR - 4, "gao", 4)) return false;
     const uint32_t revision = word(sector + SECTOR - 8);
+    if (extent) *extent = entries * MAP_BYTES;
     // Only the managed installer can expand a whole-allocation legacy map.
     // The source ROM, unused tail and primary route are checked separately.
     if (entries < UDISK_BYTES / MAP_BYTES) {
-        if (!short_bytes || entries % (UDISK_ALLOCATION_BYTES / MAP_BYTES) ||
+        if (!extent || entries % (UDISK_ALLOCATION_BYTES / MAP_BYTES) ||
             (revision != 2 && revision != 3)) return false;
-        *short_bytes = entries * MAP_BYTES;
         return true;
     }
     // Manual replacement never expands or rewrites the map. An unfamiliar
@@ -516,8 +516,12 @@ static bool inspect_disk_map(const struct nrio_raw_info *info, uint32_t *result,
     if (manual) return entries <= (0x200000u - UDISK_PAYLOAD_NAND_OFFSET) / MAP_BYTES;
     if (entries == 72 && revision == 3 && *result == LINKER_MAP)
         return legacy_geometry(info);
-    // Revision 2 uses the same 48-entry table. Preserve its original footer.
-    return entries == UDISK_BYTES / MAP_BYTES ? (revision == 2 || revision == 3) : revision == 1;
+    // Legacy hidden menus also use seven or eight whole allocations.
+    // The managed write stays within the first six and keeps the map intact.
+    if (entries >= UDISK_BYTES / MAP_BYTES && entries <= MAX_CUSTOM_BYTES / MAP_BYTES &&
+        !(entries % (UDISK_ALLOCATION_BYTES / MAP_BYTES)) &&
+        (revision == 2 || revision == 3)) return true;
+    return entries > UDISK_BYTES / MAP_BYTES && revision == 1;
 }
 
 static bool disk_map(const struct nrio_raw_info *info, uint32_t *result)
@@ -595,6 +599,8 @@ static bool disk_route_matches(const struct nrio_raw_info *info, uint32_t expect
     return rom.address == UDISK_PAYLOAD_NAND_OFFSET && rom.kind == expected;
 }
 
+static bool legacy_file_menu(struct nrio_boot_rom rom, uint32_t mapped);
+
 static bool original_disk_matches(const struct nrio_raw_info *info,
                                   const struct verified_source *route, uint32_t crc)
 {
@@ -605,6 +611,12 @@ static bool original_disk_matches(const struct nrio_raw_info *info,
     if (route->linker) {
         uint32_t map;
         return crc == LINKER_PREFIX && disk_map(info, &map) && map == LINKER_MAP;
+    }
+    if (route->legacy_extent) {
+        uint32_t map, extent;
+        return inspect_disk_map(info,&map,&extent,false) && map==route->map_crc &&
+               extent==route->legacy_extent &&
+               legacy_file_menu(nrio_inspect_boot(NRIO_RAW_SECONDARY_TABLE,info->sectors),extent);
     }
     if (!route->short_bytes) return disk_route_matches(info, crc, route->map_crc);
     uint32_t current, bytes;
@@ -2830,8 +2842,9 @@ static bool legacy_file_menu(struct nrio_boot_rom rom, uint32_t mapped)
 {
     static const char marker[] = "==>> XuluMenu <<==";
     uint8_t data[SECTOR];
-    if (rom.kind != NRIO_BOOT_COMPACT || rom.address != UDISK_PAYLOAD_NAND_OFFSET ||
-        rom.size < SECTOR || rom.size > mapped ||
+    if ((rom.kind != NRIO_BOOT_COMPACT && rom.kind != NRIO_BOOT_XULU) ||
+        rom.address != UDISK_PAYLOAD_NAND_OFFSET ||
+        rom.size < SECTOR || rom.size > mapped || rom.size > MAX_CUSTOM_BYTES ||
         !nrio_recovery_read(rom.address / SECTOR, 1, data) ||
         word(data + 0x80) != rom.size || !replacement_header(data, rom.size)) return false;
     const uint32_t start = word(data + 0x20), end = start + word(data + 0x2c);
@@ -2955,11 +2968,13 @@ static bool install_custom(const char *root, const struct nrio_raw_info *info, u
             route.primary_map[off/MAP_BYTES]=addr;
         }
         puts("Checking uDisk map...");
-        if (!inspect_disk_map(info, &route.map_crc, safe && !manual ? &route.short_bytes : NULL, manual!=NULL)) {
+        uint32_t extent = UDISK_BYTES;
+        if (!inspect_disk_map(info, &route.map_crc, safe && !manual ? &extent : NULL, manual!=NULL)) {
             nrio_disk_panel("Map check stopped", "Cannot verify where uDisk fits.\nRun Check Cart before retrying.\nNo firmware changes.", true);
             puts("Map or read mismatch.");
             return false;
         }
+        if (extent < UDISK_BYTES) route.short_bytes = extent;
         bool marked;
         if (!inspect_disk_source(info,compact_primary,&live_crc,&marked)) {
             nrio_disk_panel("Cannot read uDisk", "Cart reads failed or differed.\nPower off, reseat the cart,\nthen run Check Cart.\nNo firmware changes.", true);
@@ -3005,7 +3020,8 @@ static bool install_custom(const char *root, const struct nrio_raw_info *info, u
             return false;
         }
         const bool legacy = safe && !manual && !linker && !marked && !xuludisk_release(live_crc) &&
-            legacy_file_menu(current, route.short_bytes ? route.short_bytes : UDISK_BYTES);
+            legacy_file_menu(current, extent);
+        if (legacy && !route.short_bytes) route.legacy_extent=extent;
         if (route.short_bytes && (!legacy || !boot_snapshot(info, snapshot, &route.boot_crc))) {
             nrio_disk_panel("Check short uDisk map", "Cannot verify the old menu.\nKeep the cart unchanged.", true);
             return false;

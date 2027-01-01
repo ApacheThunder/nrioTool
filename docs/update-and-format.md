@@ -113,6 +113,16 @@ Each block is checked again as it is written. Leave the storage inserted
 and power connected until verification finishes. A failure after the
 first erase can still leave a partially written image.
 
+### Older hidden XuluMenu installations
+
+Some hidden menus use seven or eight consecutive 128 KiB allocations.
+The manager checks the menu signature across the mapped ROM, including
+the part beyond XuluDisk’s six allocations. It keeps both boot tables
+and leaves the extra allocations unchanged. On the 8 Gbit FPGA DS-Linker
+capture, the review lists three 256 KiB firmware blocks. Keep your
+working patched safe mode. There is no need to replace block 0 or format
+a working filesystem for this update.
+
 ### DS-Linker 1.23O with a missing FAT map
 
 For the tested dump layout, the manager can review a 72-entry revision-3

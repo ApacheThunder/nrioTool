@@ -36,6 +36,10 @@ if [ "$1" = --bundled ]; then
     python3 "$conversion_tests" "$bundle" "$tmp/check"
     exit 0
 fi
+if [ -n "${NRIO_WIDE_MENU:-}" ]; then
+    wide=$(realpath "$NRIO_WIDE_MENU")
+    (cd "$tmp" && ./check --wide "$wide" "$disk")
+fi
 if [ -n "${NRIO_FPGA_BLOCK0:-}" ]; then
     python3 tests/fpga-block0.py "$NRIO_FPGA_BLOCK0" "$tmp/check" "${NRIO_UNIVERSAL_ROM:?Supply the universal safe-mode image}"
 fi

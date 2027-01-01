@@ -94,7 +94,8 @@ bool nand_program_page(u32 page, const u8 *in)
 }
 uint32_t nrio_recovery_pages_per_block(void) { return pages; }
 static unsigned fail_header_read;
-static bool fpga_anchors;
+static bool fpga_anchors, wide_menu;
+static uint8_t menu_tail[0x40000];
 bool nrio_recovery_read(uint32_t sector, uint32_t count, void *out)
 {
     if (fail_final_lba && erases && sector == fail_final_lba) {
@@ -107,6 +108,11 @@ bool nrio_recovery_read(uint32_t sector, uint32_t count, void *out)
     // this range, and classification uses the known secondary header.
     if (fpga_anchors && sector==0x16f800/SECTOR_SIZE && count==1) {
         memset(out,255,SECTOR_SIZE);
+        return true;
+    }
+    if (wide_menu && sector>=END/SECTOR_SIZE) {
+        assert(sector+count<=(END+sizeof menu_tail)/SECTOR_SIZE);
+        memcpy(out,menu_tail+sector*SECTOR_SIZE-END,count*SECTOR_SIZE);
         return true;
     }
     assert(sector + count <= END / SECTOR_SIZE);
@@ -1556,8 +1562,59 @@ static int fpga_replay(const char *path, const char *replacement)
     return 0;
 }
 
+// The eighth allocation holds the legacy menu marker and ARM7. The
+// transport allows reads there but the mock NAND limits writes to six.
+static int wide_replay(const char *capture,const char *disk)
+{
+    identify_fixture(disk);
+    wide_menu=true;
+    pages=128;
+    const struct nrio_raw_info info={0x200000,pages*PAGE_RECORD_SIZE,0x2514d3ec};
+    assert(!mkdir("wide",0777));
+    copy_image(disk,"wide/XuluDisk.nds");
+    FILE *in=fopen(capture,"rb");
+    assert(in && fread(main_dump,1,END,in)==END);
+    assert(fread(menu_tail,1,sizeof menu_tail,in)==sizeof menu_tail && !fclose(in));
+    memset(before,255,sizeof before);
+    for (unsigned i=0;i<MAX_PAGES;i++)
+        memcpy(before+i*PAGE_RECORD_SIZE,main_dump+i*PAGE_SIZE,PAGE_SIZE);
+    reset(false,false);
+    nrio_manage_xuludisk("wide",&info,snapshot_buffer,false);
+    assert(!erases && backup_ready && !memcmp(before,flash,STORAGE));
+    // This menu's signature lies beyond the six target allocations.
+    reset(true,false);
+    assert(!memcmp(menu_tail+0x26220,"==>> XuluMenu <<==",18));
+    menu_tail[0x26220]^=1;
+    nrio_manage_xuludisk("wide",&info,snapshot_buffer,false);
+    assert(!erases && !backup_ready);
+    menu_tail[0x26220]^=1;
+    const unsigned damage[]={0x40000+55*4,0x40000+64*4,0x5fffc};
+    for(unsigned i=0;i<sizeof damage/sizeof *damage;i++) {
+        reset(true,false);
+        flash[raw_offset(damage[i])]^=1;
+        nrio_manage_xuludisk("wide",&info,snapshot_buffer,false);
+        assert(!erases && !backup_ready);
+    }
+    reset(true,false);
+    change_after_confirm=raw_offset(0x40000+63*4);
+    nrio_manage_xuludisk("wide",&info,snapshot_buffer,false);
+    assert(!erases && backup_ready && !change_after_confirm);
+    reset(true,false);
+    nrio_manage_xuludisk("wide",&info,snapshot_buffer,false);
+    assert(backup_ready && erases==3 && erase_order[2]==0x80000);
+    assert(!memcmp(before,flash,raw_offset(0x80000)));
+    assert(nrio_recovery_read(0x80000/512,sizeof stock/512,main_dump));
+    assert((nrio_update_crc32(UINT32_MAX,main_dump,sizeof stock)^UINT32_MAX)==fixture_disk_crc);
+    backup_ready=false;
+    nrio_manage_xuludisk("wide",&info,snapshot_buffer,false);
+    assert(erases==3 && !backup_ready);
+    puts("PASS extended hidden XuluMenu, cancel, damaged map, late changes, install and repeat");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc==4 && !strcmp(argv[1],"--wide")) return wide_replay(argv[2],argv[3]);
     if (argc==4 && !strcmp(argv[1],"--fpga")) return fpga_replay(argv[2],argv[3]);
     if (argc==4 && !strcmp(argv[1],"--manual")) {
         manual_disk_replay(argv[2],argv[3]);
