@@ -281,7 +281,7 @@ booting the cart again.
 
 - If `DSYSTEM/XMENU.BAK` is missing, nrioTool copies a recognized stock `xmenu.dat` there before installing XuluMenu. If XuluMenu is already running on the cart, an update saves that version under `sd:/nrioFiles/PREVIOUS/` and uses the bundled stock menu for `XMENU.BAK`.
 - If the backup is unfamiliar or differs from the stock menu being replaced, nrioTool keeps it, shows a warning and puts the verified stock copy in `cart:/DSYSTEM/MENUS/`. A different SD backup is also preserved, with the new copy under `sd:/nrioFiles/MENUS/`.
-- An unrecognized `XMENU.BAK` can prevent 4 Mbit saves and stock restoration. Keep a copy of that file before replacing it with a verified stock menu. Check **XuluMenu → Status** for **Resources OK**.
+- This version includes the 4 Mbit save resources. An unrecognized `XMENU.BAK` can still prevent stock restoration. Keep a copy of that file before replacing it with a verified stock menu. Check **XuluMenu → Status** for **Resources OK**.
 
 ### If a backup check fails during a menu update
 

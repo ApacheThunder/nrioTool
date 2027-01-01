@@ -48,17 +48,18 @@ bool nrio_asset_expand(unsigned id, void *output, size_t length)
            bytes == length && crc32(0L, output, bytes) == a.crc;
 }
 
-bool nrio_asset_stream(unsigned id, FILE *output)
+// Validate the entire compressed asset even when the caller needs only a slice.
+static bool stream_asset(unsigned id, FILE *output, uint8_t *part, size_t start, size_t length)
 {
     struct asset a;
-    if (!find_asset(id, &a) || !output) return false;
+    if (!find_asset(id, &a) || start > a.length || length > a.length - start) return false;
     z_stream stream = {0};
     stream.next_in = (Bytef *)a.packed;
     stream.avail_in = a.packed_length;
     if (inflateInit(&stream) != Z_OK) return false;
 
     bool ok = false;
-    uint8_t buffer[2048];
+    static uint8_t buffer[2048];
     uLong crc = 0;
     for (;;) {
         stream.next_out = buffer;
@@ -67,7 +68,13 @@ bool nrio_asset_stream(unsigned id, FILE *output)
         size_t bytes = sizeof(buffer) - stream.avail_out;
         if (stream.total_out > a.length ||
             (status != Z_OK && status != Z_STREAM_END) ||
-            (bytes && fwrite(buffer, 1, bytes, output) != bytes)) break;
+            (output && bytes && fwrite(buffer, 1, bytes, output) != bytes)) break;
+        if (part) {
+            size_t pos = stream.total_out - bytes;
+            size_t lo = pos > start ? pos : start;
+            size_t hi = stream.total_out < start + length ? stream.total_out : start + length;
+            if (lo < hi) memcpy(part + (lo - start), buffer + (lo - pos), hi - lo);
+        }
         crc = crc32(crc, buffer, bytes);
         if (status == Z_STREAM_END) {
             ok = stream.total_in == a.packed_length && stream.total_out == a.length && crc == a.crc;
@@ -76,4 +83,14 @@ bool nrio_asset_stream(unsigned id, FILE *output)
     }
     inflateEnd(&stream);
     return ok;
+}
+
+bool nrio_asset_stream(unsigned id, FILE *output)
+{
+    return output && stream_asset(id, output, NULL, 0, 0);
+}
+
+bool nrio_asset_slice(unsigned id, size_t offset, void *out, size_t length)
+{
+    return out && length && stream_asset(id, NULL, out, offset, length);
 }

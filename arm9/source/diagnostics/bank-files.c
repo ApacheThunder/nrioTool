@@ -95,14 +95,7 @@ static bool original(const struct bank_job *j)
 
 static bool pattern(uint8_t *out)
 {
-    const char *path =
-        info(DIR_CART "XMENU.BAK", NULL) == 0 ? "cart:/xmenu.dat" : DIR_CART "XMENU.BAK";
-    FILE *f = fopen(path, "rb");
-    if (!f)
-        return false;
-    bool ok =
-        !fseek(f, 0x8ab3c, SEEK_SET) && fread(out, 1, BANK_BYTES, f) == BANK_BYTES && !ferror(f);
-    return !fclose(f) && ok &&
+    return nrio_asset_slice(NRIO_ASSET_XMENU, 0x8ab3c, out, BANK_BYTES) &&
            (nrio_update_crc32(UINT32_MAX, out, BANK_BYTES) ^ UINT32_MAX) == 0x34f51407u;
 }
 
@@ -185,7 +178,7 @@ const char *bank_inspect(const struct bank_device *d, struct bank_job *j, bank_p
     if (!j->image || !j->pattern)
         return "Insufficient memory.";
     if (!pattern(j->pattern))
-        return "Check stock XMENU.BAK.";
+        return "Check bundled bank pattern.";
     if (!bank_capture_region(d, j->image, false, progress) ||
         !bank_capture_region(d, j->image, true, progress))
         return "NAND or FTL read mismatch.";

@@ -30,6 +30,7 @@ struct nrio_xulu_manifest {
 
 bool nrio_asset_info(unsigned id, size_t *bytes, uint32_t *crc);
 bool nrio_asset_expand(unsigned id, void *output, size_t length);
+bool nrio_asset_slice(unsigned id, size_t offset, void *out, size_t length);
 bool nrio_asset_stream(unsigned id, FILE *output);
 
 #ifdef __cplusplus

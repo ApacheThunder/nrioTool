@@ -361,7 +361,7 @@ int main(int argc,char **argv) {
     assert(readFile(oldSD)=="unrelated" && readFile(live)==other && !present(backup));
     fresh("mixed");string hybrid=original;hybrid.replace(0,16,menu,0,16);put(live,hybrid);
     run("Unrecognized menu on cart.\nxmenu.dat was kept.\nCheck Utility Menu > XuluMenu\n> Status before replacing it.");assert(!present(backup) && !present(sdBackup));
-    const char *warning="XuluMenu verified. Warning:\nUnknown XMENU.BAK kept.\n4 Mbit saves may fail.\nStock copy in DSYSTEM/MENUS.";
+    const char *warning="XuluMenu verified. Warning:\nUnknown XMENU.BAK kept.\nCheck before stock restore.\nStock copy in DSYSTEM/MENUS.";
     fresh("backup-is-xulu");put(live,other);put(backup,menu);
     bool verified=false;
     assert(!strcmp(install(id,&verified),warning) && verified);

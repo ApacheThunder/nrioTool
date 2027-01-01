@@ -1,8 +1,8 @@
 // Stock XMenu's selector-4 patch layout, with all offsets checked before use.
-// The two payloads are read from the user's own stock menu at launch time.
+// The launch resources are immutable. Only patch the working overlay.
 #include "banked.h"
 #include "sdk5-layout.h"
-#include <errno.h>
+#include "bank-resources.inc"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -38,13 +38,6 @@ static uint32_t payload_crc(const uint8_t *out, unsigned len)
             crc = (crc >> 1) ^ ((0u - (crc & 1)) & 0xedb88320);
     }
     return ~crc;
-}
-
-static bool stock(FILE *f, long offset, uint8_t *out, unsigned len, uint32_t expected)
-{
-    if (fseek(f, 0x200 + offset, SEEK_SET) || fread(out, 1, len, f) != len)
-        return false;
-    return payload_crc(out, len) == expected;
 }
 
 // Verify the unchanging part of the stock worker independently of the
@@ -478,60 +471,42 @@ enum bank_patch_result bank_try_patch(uint8_t image[BANK_BYTES], const struct ba
         return BANK_PATCH_ERROR;
     uint8_t *arm = image + BANK_CHUNK + within, *w = NULL;
     unsigned length = 0;
-    uint8_t *resources = malloc(0x314 + SHIM_SIZE);
-    if (!resources)
+    _Static_assert(sizeof(bank_resources)==0x314+SHIM_SIZE+WORKER_SIZE, "bank resources");
+    const uint8_t *resources = bank_resources;
+    const uint8_t *shim = resources + 0x314;
+    const uint8_t *worker = shim + SHIM_SIZE;
+    if (payload_crc(resources, 0x314) != 0x39f3fd0c ||
+        payload_crc(shim, SHIM_SIZE) != 0xa6926f0e ||
+        payload_crc(worker, WORKER_SIZE) != 0x8c36de51) {
+        puts("Damaged 4 Mbit resources.");
         return BANK_PATCH_ERROR;
-#if defined(XULU_MENU) || defined(XULU_STANDALONE_TWL)
-    // Prefer the preserved original. For a side-by-side test the root
-    // may still contain stock XMenu. Both paths require all three CRCs.
-    FILE *f = fopen("fat:/DSYSTEM/XMENU.BAK", "rb");
-    if (!f && errno==ENOENT) f=fopen("fat:/xmenu.dat","rb");
-#else
-    FILE *f = fopen("fat:/xmenu.dat", "rb");
-#endif
-    bool ok = f && stock(f, PATTERNS, resources, 0x314, 0x39f3fd0c) &&
-              stock(f, 0x88c50, resources + 0x314, SHIM_SIZE, 0xa6926f0e) &&
-              stock(f, 0x88fd8, image + 0x200, WORKER_SIZE, 0x8c36de51);
-    if (f && fclose(f))
-        ok = false;
-    if (!ok)
-#if defined(XULU_MENU) || defined(XULU_STANDALONE_TWL)
-        puts("Need stock DSYSTEM/XMENU.BAK.");
-#else
-        puts("Need stock xmenu.dat.");
-#endif
-    if (ok) {
-        // Only the stock reference checker models XMenu's IRQ forwarder.
-        // Our loader needs the game's native interrupt vector.
+    }
+    memcpy(image + 0x200, worker, WORKER_SIZE);
+    bool ok;
+    // Only the stock reference checker models XMenu's IRQ forwarder.
+    // Our loader needs the game's native interrupt vector.
 #ifdef XULU_BANK_CHECK
-        for (unsigned i = 0; i + 4 <= n; i += 4)
-            if (get32(arm + i) == 0x0380fffc)
-                set32(arm + i, 0x027fca48);
+    for (unsigned i = 0; i + 4 <= n; i += 4)
+        if (get32(arm + i) == 0x0380fffc)
+            set32(arm + i, 0x027fca48);
 #endif
 #ifndef XULU_BANK_CHECK
-        const struct sdk5_layout *layout=(image[18]==2 || image[18]==3)
-            ? sdk5_layout_for(arm,n) : NULL;
-        if (!memcmp(image+12,"VDEE",4)) {
-            ok=image[18]==2 && !image[30] && !image[0x96] && !image[0x97] &&
-                payload_crc(image,512)==0x53d98661u && compact_save(arm,n,resources+0x314);
-            // This dispatcher cannot fall back to an unpatched 4 Mbit launch.
-            if (!ok) { free(resources); return BANK_PATCH_ERROR; }
-        } else if (layout) {
-            ok = patch_sdk5_ds(arm,layout,resources+0x314);
-        } else
+    const struct sdk5_layout *layout=(image[18]==2 || image[18]==3)
+        ? sdk5_layout_for(arm,n) : NULL;
+    if (!memcmp(image+12,"VDEE",4)) {
+        ok=image[18]==2 && !image[30] && !image[0x96] && !image[0x97] &&
+            payload_crc(image,512)==0x53d98661u && compact_save(arm,n,shim);
+        // This dispatcher cannot fall back to an unpatched 4 Mbit launch.
+        if (!ok) return BANK_PATCH_ERROR;
+    } else if (layout) {
+        ok = patch_sdk5_ds(arm,layout,shim);
+    } else
 #endif
-        {
-            ok = autoload(arm,n,resources,&w,&length) &&
-                 redirect(w,length,resources,resources+0x314,image+12);
-        }
-        if (!ok) {
-            free(resources);
-            return BANK_PATCH_MISS;
-        }
+    {
+        ok = autoload(arm,n,resources,&w,&length) &&
+             redirect(w,length,resources,shim,image+12);
     }
-    free(resources);
-    if (!ok)
-        return BANK_PATCH_ERROR;
+    if (!ok) return BANK_PATCH_MISS;
 #ifndef XULU_BANK_CHECK
     // The verified XMenu worker uses a page-relative start and exclusive
     // end. Its final chunk passes a count instead. Correct the copy only.

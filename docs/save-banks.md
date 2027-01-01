@@ -38,8 +38,8 @@ carts with a mounted DSi SD. The scan is read-only. Setup is experimental
 and writes the two selected NAND regions after confirmation. Back up the
 cart first. Do not test on your only working cart.
 
-1. Install the menu files first. A matching stock XMENU.BAK or original
-   stock xmenu.dat provides the qualification pattern. Missing SAVETYPE.SDB
+1. Install the menu files first. nrioTool reads the bank test pattern from its
+   verified internal bundle. Missing SAVETYPE.SDB
    can be initialized from the bundled starter. An empty or malformed file
    stops setup. Any live journal, overlay or interrupted setup also blocks it.
 2. The planner verifies a recognized 64- or 128-page erase geometry and the

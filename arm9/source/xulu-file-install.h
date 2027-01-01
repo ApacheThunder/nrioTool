@@ -323,7 +323,7 @@ inline const char *install(nrio_file_id menu, bool *verified=nullptr) {
     }
     if (verified) *verified=true;
     if (unrecognized)
-        return "XuluMenu verified. Warning:\nUnknown XMENU.BAK kept.\n4 Mbit saves may fail.\nStock copy in DSYSTEM/MENUS.";
+        return "XuluMenu verified. Warning:\nUnknown XMENU.BAK kept.\nCheck before stock restore.\nStock copy in DSYSTEM/MENUS.";
     if (conflict)
         return "XuluMenu verified. Warning:\nDifferent XMENU.BAK kept.\nOld stock in DSYSTEM/MENUS.";
     return updating ? "XuluMenu updated and verified." : "XuluMenu installed and verified.";

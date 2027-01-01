@@ -84,6 +84,13 @@ bool nrio_asset_expand(unsigned id, void *buf, size_t n)
     memcpy(buf, starter, size);
     return true;
 }
+bool nrio_asset_slice(unsigned id, size_t offset, void *out, size_t length)
+{
+    assert(id==NRIO_ASSET_XMENU && offset==0x8ab3c && length==BANK_BYTES);
+    FILE *f=fopen(getenv("MENU"),"rb");
+    assert(f && !fseek(f,offset,SEEK_SET) && fread(out,1,length,f)==length && !fclose(f));
+    return true;
+}
 static uint8_t *page(uint32_t at)
 {
     assert(at >= BANK_FIRST && at < BANK_LIMIT && !(at % BANK_PAGE));
@@ -147,7 +154,7 @@ static void fresh(unsigned pages, bool has_db)
     sprintf(dir, "../case%03d", ++id);
     assert(!mkdir(dir, 0700) && !chdir(dir));
     assert(!mkdir("sd:", 0700) && !mkdir("cart:", 0700) && !mkdir("cart:/DSYSTEM", 0700));
-    assert(!symlink(getenv("MENU"), "cart:/DSYSTEM/XMENU.BAK"));
+    if (id%2) put("cart:/DSYSTEM/XMENU.BAK", "bad", 3);
     if (has_db)
         put(DB, starter, size);
     memset(nand, 255, sizeof nand);
