@@ -259,6 +259,33 @@ inline const char *stageMenu(nrio_file_id menu) {
     return ready || nrio_file_matches(staged,menu) ? nullptr : "Check XULU.NEW on cart.";
 }
 
+// Only retry creation of a missing file. Never overwrite an existing
+// backup. A transient read immediately after rename needs no second write.
+inline const char *ensureStockCopy(const char *path,nrio_file_id expected,bool fromStock) {
+    const char *tmp="cart:/DSYSTEM/XMB.TMP";
+    for (unsigned attempt=0;attempt<2;++attempt) {
+        const int found=present(path);
+        if (found<0) return "Cannot check stock backup.\nRun Check Cart.";
+        if (!found) {
+            if (stagingFile(tmp)) return "Check cart DSYSTEM/XMB.TMP.";
+            if (fromStock && !nrio_file_matches(live,expected))
+                return "Stock menu changed.\nKeep xmenu.dat.";
+            const auto result=fromStock ? nrio_copy_new_file(live,path,tmp,expected) :
+                nrio_write_new_file(path,tmp,expected,bundled,nullptr);
+            if (result==NRIO_FILE_NO_SPACE) return "Cart reports no space.\nCannot save stock backup.";
+            if (result==NRIO_FILE_FLUSH_FAILED) return "Stock backup sync failed.\nRun Check Cart.";
+            if (result!=NRIO_FILE_OK && attempt) {
+                if (result==NRIO_FILE_VERIFY_FAILED) return "Stock copy readback failed.\nKeep xmenu.dat. Run Check Cart.";
+                if (result==NRIO_FILE_RENAME_FAILED) return "Stock copy rename failed.\nCheck cart DSYSTEM/XMB.TMP.";
+                return "Cannot write stock backup.\nKeep xmenu.dat. Run Check Cart.";
+            }
+        }
+        if (nrio_file_matches(path,expected) && stock(path)) return nullptr;
+        if (!attempt) showStep("Rechecking stock backup...");
+    }
+    return "Stock backup mismatch.\nExisting files kept.\nCheck DSYSTEM and SD.";
+}
+
 inline const char *install(nrio_file_id menu, bool *verified=nullptr) {
     if (verified) *verified=false;
     static XuluConfig config{};
@@ -330,15 +357,7 @@ inline const char *install(nrio_file_id menu, bool *verified=nullptr) {
         cartPath=cartAlt;
     }
     if (needStock) {
-        if (present(cartPath)==0) {
-            if (stagingFile("cart:/DSYSTEM/XMB.TMP")) return "Check cart DSYSTEM/XMB.TMP.";
-            auto result=fromStock ?
-                nrio_copy_new_file(live,cartPath,"cart:/DSYSTEM/XMB.TMP",original) :
-                nrio_write_new_file(cartPath,"cart:/DSYSTEM/XMB.TMP",original,bundled,nullptr);
-            if (result!=NRIO_FILE_OK) return "Stock backup failed.";
-        }
-        if (!nrio_file_matches(cartPath,original) || !stock(cartPath))
-            return "Stock backup failed.";
+        if (const char *error=ensureStockCopy(cartPath,original,fromStock)) return error;
     }
     // Never replace a different SD backup, even when its version is unknown.
     char alternate[48];

@@ -7,13 +7,24 @@ using namespace filemenu;
 using std::string;
 static string original,menu;
 static nrio_file_id id;
-static int fault;
+static int fault, stockWrites, backupReads;
 static const char *damageAfterSwap;
 static bool published;
 static bool readOnly, denyBackupRead;
 extern "C" FILE *__real_fopen(const char *,const char *);
 extern "C" FILE *__wrap_fopen(const char *path,const char *mode) {
     assert(!readOnly || !strcmp(mode,"rb"));
+    if (!strcmp(path,backup) && !strcmp(mode,"rb")) {
+        ++backupReads;
+        if ((fault==16 && backupReads==1) || fault==17) {errno=EIO;return nullptr;}
+    }
+    if (!strcmp(path,"cart:/DSYSTEM/XMB.TMP") && !strcmp(mode,"wb")) {
+        ++stockWrites;
+        if ((fault==14 && stockWrites==1) || fault==15 || fault==18) {
+            errno=fault==18?ENOSPC:EIO;
+            return nullptr;
+        }
+    }
     if (denyBackupRead && !strcmp(path,backup)) { errno=EIO;return nullptr; }
     if (!strcmp(path,"cart:/XULU.TMP") && !strcmp(mode,"wb") && (fault==11 || fault==12)) {
         errno=fault==11 ? ENOSPC : EIO;
@@ -88,7 +99,7 @@ static void fresh(const char *name) {
     assert(!chdir("..") && !mkdir(name,0777) && !chdir(name));
     for (auto dir:{"sd:","cart:","cart:/DSYSTEM","nitro:","sd:/nrioFiles"}) assert(!mkdir(dir,0777));
     put(source,menu);
-    fault=0;denyBackupRead=false;
+    fault=0;stockWrites=backupReads=0;denyBackupRead=false;
 }
 static void run(const char *msg) {
     const char *result=install(id);
@@ -370,6 +381,20 @@ int main(int argc,char **argv) {
     assert(readFile(XuluConfig::live)=="AutoXMenu=0\n" && readFile(testBoot)==menu);
     fresh("no-backups");put(live,menu);repeat();
     assert(!present(backup) && !present(sdBackup));
+    for (int error=14;error<=18;++error) {
+        fresh(("stock-fault-"+std::to_string(error)).c_str());
+        string prior=menu;prior.back()^=1;put(live,prior);fault=error;
+        if (error==14 || error==16) {
+            run("XuluMenu updated and verified.");
+            assert(readFile(live)==menu && readFile(backup)==original && readFile(sdBackup)==original);
+        } else {
+            const char *why=install(id);
+            assert(strstr(why,error==15?"Cannot write":error==17?"mismatch":"no space"));
+            assert(readFile(live)==prior && !present(staged) && !present(previous));
+        }
+        assert(stockWrites==((error==14 || error==15)?2:1));
+    }
+    puts("PASS bounded retry for stock backup and no rewrites on transient readback");
     fresh("update-no-backup");string other=menu;other.back()^=1;put(live,other);
     char oldSD[48], cartAlt[48], sdAlt[48];
     snprintf(oldSD,sizeof oldSD,"sd:/nrioFiles/PREVIOUS/%08lX.DAT",
