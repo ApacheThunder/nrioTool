@@ -808,6 +808,29 @@ static void parent(char *dir)
     else *slash = 0;
 }
 
+static int scan_legacy(uint32_t sector,uint32_t capacity,bool found)
+{
+    if (nrio_slot1_changed()) return -1;
+    char text[128];
+    if (!found) {
+        scanKeys();
+        if (keysHeld() & KEY_B) return -1;
+        snprintf(text,sizeof text,"Reading old map locations...\n%lu of %lu MiB",
+                 (unsigned long)(sector/2048),(unsigned long)(capacity/2048));
+        BrowserDialog("Legacy recovery",text,"Hold B to cancel",sector*100/capacity,-1);
+        return 1;
+    }
+    snprintf(text,sizeof text,"Map at %08lX\nPartial view, first 64 MiB.\nFiles may be older copies.\nCopy to SD only.",
+             (unsigned long)sector*512);
+    BrowserDialog("Legacy recovery",text,"A Open   X Next   B Cancel",-1,-1);
+    for (;;) {
+        unsigned k=input();
+        if (k&KEY_B) return -1;
+        if (k&KEY_X) return 0;
+        if (k&KEY_A) return 1;
+    }
+}
+
 static const char *try_mount_cart(struct volume *target, bool allow_legacy, bool backup)
 {
     BrowserHelp("File Browser", "Please wait", NULL, NULL, "Checking N-Card", NULL);
@@ -818,6 +841,9 @@ static const char *try_mount_cart(struct volume *target, bool allow_legacy, bool
             if (allow_legacy) {
                 BrowserDialog("File Browser","Checking legacy NRIO map...","Please wait",0,-1);
                 const char *label=nrio_legacy_mount();
+                if (!label && !nrio_slot1_changed() &&
+                    confirm("Search for old file maps?\nRead only. May take minutes.","Legacy recovery"))
+                    label=nrio_legacy_find(scan_legacy);
                 if (label) {
                     *target=(struct volume){"legacy:/",label};
                     return NULL;

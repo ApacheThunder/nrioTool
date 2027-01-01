@@ -20,6 +20,9 @@ struct legacy_volume {
     uint16_t fat[2][65536];
     uint8_t visited[8192];
 };
+// Positive continues or selects, zero skips a candidate, negative cancels.
+typedef int (*legacy_scan_fn)(uint32_t lba, uint32_t capacity, bool found);
+bool legacy_scan(struct legacy_volume *, legacy_scan_fn);
 bool legacy_open(struct legacy_volume *v, bool snapshot);
 int legacy_list(struct legacy_volume *v, uint16_t first, struct legacy_entry *out);
 

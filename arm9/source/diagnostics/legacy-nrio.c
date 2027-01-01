@@ -60,19 +60,8 @@ static bool cached_map(struct legacy_volume *v, unsigned pages,
     return true;
 }
 
-bool legacy_open(struct legacy_volume *v, bool snapshot)
+static bool open_volume(struct legacy_volume *v)
 {
-    if (v->capacity<4096 || v->capacity>0x800000) return false;
-    v->snapshot=snapshot;
-    v->sectors=v->capacity;
-    v->map_pages=0;
-    v->single_fat=false;
-    if (snapshot) {
-        static const uint32_t newer[]={0x11650000,0x11690000,0x116d0000,0x116dc000};
-        static const uint32_t sums[]={0x207f1fd0,0x6f63e35a,0x4562612e,0xc910405f};
-        if (!cached_map(v,4,newer,sums) && !cached_map(v,3,legacy_offsets,legacy_crc))
-            return false;
-    }
     uint8_t boot[512] __attribute__((aligned(4)));
     if (!legacy_read_sectors(v,0,1,boot) || half(boot+510)!=0xaa55 || half(boot+11)!=512 ||
         memcmp(boot+54,"FAT16   ",8) || boot[16]!=2) return false;
@@ -95,6 +84,69 @@ bool legacy_open(struct legacy_volume *v, bool snapshot)
         if (!legacy_read_sectors(v,reserved+i*length,length,v->fat[i]) ||
             v->fat[i][0]!=(0xff00|boot[21]) || v->fat[i][1]<0xfff8) return false;
     return true;
+}
+
+bool legacy_open(struct legacy_volume *v, bool snapshot)
+{
+    if (v->capacity<4096 || v->capacity>0x800000) return false;
+    v->snapshot=snapshot;
+    v->sectors=v->capacity;
+    v->map_pages=0;
+    v->single_fat=false;
+    if (snapshot) {
+        static const uint32_t newer[]={0x11650000,0x11690000,0x116d0000,0x116dc000};
+        static const uint32_t sums[]={0x207f1fd0,0x6f63e35a,0x4562612e,0xc910405f};
+        if (!cached_map(v,4,newer,sums) && !cached_map(v,3,legacy_offsets,legacy_crc))
+            return false;
+    }
+    return open_volume(v);
+}
+
+// A legacy metadata snapshot can contain the volume boot record exactly
+// one 256 KiB block before its first map page. Do not infer later pages
+// from proximity: a subsequent generation can occupy the same region.
+bool legacy_scan(struct legacy_volume *v, legacy_scan_fn notify)
+{
+    if (!v || !v->raw || !notify || v->capacity<0x40000 || v->capacity>0x400000) return false;
+    const uint32_t stride=0x40000/512;
+    for (unsigned lba=0x200000/512+stride;lba<=v->capacity-32;lba+=32) {
+        if (!(lba%2048) && notify(lba,v->capacity,false)<=0) return false;
+        uint32_t *map=v->map;
+        if (!v->raw(lba,1,map) || map[0]!=(lba-stride)*512) continue;
+        if (!stable(v,lba,32,map) || map[0]!=(lba-stride)*512) continue;
+        // Use unused FAT workspace to reject duplicate physical pointers.
+        uint8_t *seen=(uint8_t *)v->fat;
+        memset(seen,0,0x4000);
+        bool valid=true;
+        for (unsigned i=0;i<4096;i++) {
+            unsigned ptr=map[i];
+            if (ptr==UINT32_MAX) continue;
+            unsigned index=ptr/LEGACY_CHUNK;
+            if (ptr<0x200000 || ptr%LEGACY_CHUNK || index>=v->capacity/32 ||
+                ptr==lba*512 || (seen[index/8] & (1u<<(index%8)))) {
+                valid=false;
+                break;
+            }
+            seen[index/8]|=1u<<(index%8);
+        }
+        if (!valid || !stable(v,lba-stride,1,v->visited) ||
+            memcmp(v->visited+3,"DSGBAFLS",8)) continue;
+        v->snapshot=true;
+        v->single_fat=false;
+        v->map_pages=1;
+        v->sectors=v->capacity;
+        if (!open_volume(v)) continue;
+        // Require the entire root directory to be readable twice before
+        // offering this candidate. File reads still verify both FAT chains.
+        for (unsigned at=v->root;at<v->data;at++) {
+            if (!legacy_read_sectors(v,at,1,v->visited)) { valid=false; break; }
+        }
+        if (!valid) continue;
+        int choice=notify(lba,v->capacity,true);
+        if (choice>0) return true;
+        if (choice<0) return false;
+    }
+    return false;
 }
 
 static bool visit(struct legacy_volume *v, unsigned c, unsigned copy, bool single)
@@ -196,6 +248,14 @@ bool legacy_file_open(struct legacy_volume *v,const struct legacy_entry *entry,s
     unsigned copy=!v->fat[0][c];
     for (unsigned i=0;i<count;++i) {
         if (!visit(v,c,copy,single)) { free(chain); return false; }
+        if (v->snapshot && v->map_pages==1) {
+            unsigned first=v->data+(c-2)*v->block;
+            unsigned countBytes=f->size-i*v->block*512;
+            unsigned sectors=countBytes<v->block*512 ? (countBytes+511)/512 : v->block;
+            if (first>=4096*32 || sectors>4096*32-first) { free(chain);return false; }
+            for (unsigned j=first/32;j<=(first+sectors-1)/32;j++)
+                if (v->map[j]==UINT32_MAX) { free(chain); return false; }
+        }
         chain[i]=c;
         c=v->fat[copy][c];
     }

@@ -173,7 +173,7 @@ static const devoptab_t device={
     .dirreset_r=reset_dir,.dirnext_r=next_dir,.dirclose_r=close_dir
 };
 
-const char *nrio_legacy_mount(void)
+static const char *mount_legacy(legacy_scan_fn scan)
 {
     struct nrio_raw_info info;
     if (volume || !nrio_slot1_allowed() || nrio_cart_probe_is_foreign()) return NULL;
@@ -185,8 +185,11 @@ const char *nrio_legacy_mount(void)
     volume->capacity=info.sectors;
     // Read-only recovery. Both routes check bounds and repeat reads. Snapshot
     // recovery additionally verifies every cached map page and its generation.
-    if (!legacy_open(volume,false) && !legacy_open(volume,true)) goto failed;
+    if (scan) {
+        if (!legacy_scan(volume,scan)) goto failed;
+    } else if (!legacy_open(volume,false) && !legacy_open(volume,true)) goto failed;
     if (AddDevice(&device)<0) goto failed;
+    if (scan) return "Partial";
     return volume->snapshot ? (volume->map_pages==4 ? "Snapshot" : "Older copy") : "Legacy";
 failed:
     nrio_recovery_shutdown();
@@ -194,6 +197,9 @@ failed:
     volume=NULL;
     return NULL;
 }
+
+const char *nrio_legacy_mount(void) { return mount_legacy(NULL); }
+const char *nrio_legacy_find(legacy_scan_fn scan) { return mount_legacy(scan); }
 
 void nrio_legacy_unmount(void)
 {
