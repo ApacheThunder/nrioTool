@@ -19,7 +19,7 @@ struct format_work {
     uint8_t table[UDISK_FTL_TABLE_BYTES];
     uint8_t fat_work[UDISK_FORMAT_WORKSPACE_BYTES];
     uint8_t page[RECORD], verify[RECORD];
-    uint32_t used_sectors, fat_capacity;
+    uint32_t used_sectors, fat_capacity, chip_sectors;
     uint8_t fat[];
 };
 
@@ -124,7 +124,7 @@ static enum metadata_slot legacy_block(const struct udisk_native_format_io *io,
     for (unsigned i = 0; i < 128; ++i) {
         if (!io->read(io->context, first+i, w->verify)) return SLOT_STOP;
         const uint8_t *s = w->verify + PAGE;
-        if (!udisk_legacy_record(s, first+i, &tag)) return SLOT_SKIP;
+        if (!udisk_legacy_record(s, first+i, w->chip_sectors, &tag)) return SLOT_SKIP;
         if (stable && (!io->read(io->context, first+i, w->page) ||
                        memcmp(w->page+PAGE, s, UDISK_NATIVE_SPARE))) return SLOT_STOP;
     }
@@ -288,6 +288,7 @@ static bool format(const struct udisk_native_format_io *io, uint32_t chip_sector
     struct format_work *w = malloc(sizeof(*w) + fat_capacity * SECTOR);
     if (!w) return false;
     bool ok = false;
+    w->chip_sectors = chip_sectors;
     w->fat_capacity = fat_capacity;
     if (fat32) {
         uint32_t first;
@@ -313,7 +314,7 @@ static bool format(const struct udisk_native_format_io *io, uint32_t chip_sector
     struct format_metadata map = {
         metadata.physical_table_begin, metadata.data_begin, sizeof(w->table), 0xab, w->table, false
     };
-    const bool legacy_geometry = chip_sectors == 0x400000 && erase_pages == 128;
+    const bool legacy_geometry = udisk_legacy_geometry(chip_sectors, erase_pages);
     if (!metadata_space_available(io, w, &map, erase_bytes, legacy_geometry, r) ||
         (full && !metadata_space_available(io, w, &bitmap, erase_bytes, legacy_geometry, r))) goto done;
 

@@ -183,9 +183,9 @@ const char *nrio_legacy_mount(void)
     volume->raw=raw;
     volume->b7=cardReadDumpSector;
     volume->capacity=info.sectors;
-    if (!legacy_open(volume,false) &&
-        !(info.nand_id==0x2555d5ec && info.sectors==0x400000 &&
-          nrio_recovery_pages_per_block()==128 && legacy_open(volume,true))) goto failed;
+    // Read-only recovery. Both routes check bounds and repeat reads. Snapshot
+    // recovery additionally verifies every cached map page and its generation.
+    if (!legacy_open(volume,false) && !legacy_open(volume,true)) goto failed;
     if (AddDevice(&device)<0) goto failed;
     return volume->snapshot ? (volume->map_pages==4 ? "Snapshot" : "Older copy") : "Legacy";
 failed:

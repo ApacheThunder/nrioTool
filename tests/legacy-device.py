@@ -16,6 +16,7 @@ cpu.mem_write(sym['__bss_start__'],bytes(sym['__bss_end__']-sym['__bss_start__']
 stop=0x023ff000
 heap=0x02500000
 dump=Path(sys.argv[1]).read_bytes()
+chip=int(sys.argv[2],0) if len(sys.argv)>2 else 0x2555d5ec
 regs=[UC_ARM_REG_R0,UC_ARM_REG_R1,UC_ARM_REG_R2,UC_ARM_REG_R3]
 def mock(c,pc,size,name):
     global heap
@@ -29,9 +30,8 @@ def mock(c,pc,size,name):
     elif name=='nrio_slot1_allowed': result=1
     elif name=='nrio_open_cart_view':
         assert a==0
-        c.mem_write(b,struct.pack('<III',0x400000,0,0x2555d5ec))
+        c.mem_write(b,struct.pack('<III',0x400000,0,chip))
         result=1
-    elif name=='nrio_recovery_pages_per_block': result=128
     elif name=='nrio_recovery_read':
         data=dump[a*512:(a+b)*512]
         if len(data)!=b*512:
@@ -46,7 +46,7 @@ def mock(c,pc,size,name):
     c.reg_write(UC_ARM_REG_R0,result)
     c.reg_write(UC_ARM_REG_PC,c.reg_read(UC_ARM_REG_LR))
 for name in ('realloc','calloc','malloc','free','nrio_slot1_allowed','nrio_cart_probe_is_foreign',
-             'nrio_open_cart_view','cardReadDumpSector','nrio_recovery_pages_per_block',
+             'nrio_open_cart_view','cardReadDumpSector',
              'nrio_recovery_read','nrio_update_crc32','AddDevice','RemoveDevice','nrio_recovery_shutdown'):
     cpu.hook_add(UC_HOOK_CODE,mock,name,begin=sym[name],end=sym[name])
 def call(name,*args):

@@ -38,8 +38,10 @@ static bool erase_block(void *unused,uint32_t page) {
     if (fault==5) record(page+127)[PAGE_SIZE]=0;
     return true;
 }
+static uint32_t capacity=0x400000, nand_id=1;
 static bool nrio_srl_open(struct nrio_raw_info *info) {
-    info->sectors=0x400000;
+    info->sectors=capacity;
+    info->nand_id=nand_id;
     return true;
 }
 static bool nrio_srl_format_check(uint32_t table,uint32_t start,uint32_t bytes,uint32_t limit,uint32_t *hash) {
@@ -64,6 +66,7 @@ struct nrio_boot_rom nrio_inspect_boot(uint32_t table,uint32_t sectors) {
 bool nrio_udisk_confirm(const char *title,const char *body,const char *action) {
     assert(strstr(title,"game maps") && strstr(action,"Clear") && strstr(body,"MAPS"));
     ++confirms;
+    if (fault==9) ++nand_id;
     if (fault==3) record(GAME_FIRST+2*128+120)[7]^=1;
     if (fault==8) {
         char path[80];
@@ -100,7 +103,7 @@ int main(int argc,char **argv) {
     for(unsigned i=0;i<8;i++)
         assert(xulu_publish_stock_slot(&io,0x300000+i*0x20000,0x40000,0x1000000,0x80000000,map,2048)!=XULU_SLOT_OK);
     assert(!erases && nrio_game_maps(NULL)==NRIO_MAP_LEGACY && !confirms);
-    for(fault=1;fault<=8;fault++) {
+    for(fault=1;fault<=9;fault++) {
         memcpy(flash,original,sizeof flash);
         erases=0;
         assert(nrio_game_maps("sd:/")!=NRIO_MAP_READY);
@@ -116,5 +119,13 @@ int main(int argc,char **argv) {
     uint32_t pair[2];
     assert(xulu_publish_pair(&io,0x40000,0x1000000,0x80000000,map,pair)==XULU_SLOT_OK);
     assert(nrio_game_maps(NULL)==NRIO_MAP_READY);
+    if (argc==1) {
+        for (capacity=0x40000; capacity<0x400000; capacity*=2) {
+            memcpy(flash,original,sizeof flash);
+            erases=0;
+            assert(nrio_game_maps("sd:/")==NRIO_MAP_READY && erases==2);
+        }
+        puts("PASS legacy game map preparation on 128, 256, 512 and 1024 MiB images");
+    }
     puts("PASS blocked slots, backup, cancel, faults, repair, 32 MiB and dual launch maps");
 }

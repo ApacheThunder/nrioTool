@@ -1,3 +1,4 @@
+#include "recovery_nand/geometry.h"
 #include <nds.h>
 #include <errno.h>
 #include <stdio.h>
@@ -460,9 +461,12 @@ result:
 // being replaced. The remaining 24 mapped chunks stay untouched.
 #define LINKER_MAP UINT32_C(0x270672b9)
 #define LINKER_PREFIX UINT32_C(0xf4d0da2a)
-static bool linker_geometry(const struct nrio_raw_info *info)
+// Captured firmware occupies 256 KiB erase blocks. Check the actual geometry,
+// then require the route-specific map, boot and payload checks below.
+static bool legacy_geometry(const struct nrio_raw_info *info)
 {
-    return info->nand_id == 0x2555d5ec && info->sectors == 0x400000 &&
+    return info->sectors && info->sectors == nrio_nand_sectors(info->nand_id) &&
+           info->workspace_bytes == NRIO_RAW_WORKSPACE_BYTES && nrio_nand_pages(info->nand_id) == 128 &&
            nrio_recovery_pages_per_block() == 128;
 }
 
@@ -511,7 +515,7 @@ static bool inspect_disk_map(const struct nrio_raw_info *info, uint32_t *result,
     // entirely below the 2 MiB boundary of the firmware area.
     if (manual) return entries <= (0x200000u - UDISK_PAYLOAD_NAND_OFFSET) / MAP_BYTES;
     if (entries == 72 && revision == 3 && *result == LINKER_MAP)
-        return linker_geometry(info);
+        return legacy_geometry(info);
     // Revision 2 uses the same 48-entry table. Preserve its original footer.
     return entries == UDISK_BYTES / MAP_BYTES ? (revision == 2 || revision == 3) : revision == 1;
 }
@@ -789,8 +793,7 @@ static bool read_saved_block(FILE *backup, const struct nrio_raw_info *info,
 // map and six payload chunks identify it independently of old SD files.
 static bool sunny_boot(const struct nrio_raw_info *info, uint8_t *snapshot)
 {
-    if (!snapshot || info->nand_id != 0x2514d3ec || info->sectors != 0x200000 ||
-        nrio_recovery_pages_per_block() != 128 || info->workspace_bytes != NRIO_RAW_WORKSPACE_BYTES)
+    if (!snapshot || info->sectors != 0x200000 || !legacy_geometry(info))
         return false;
     // Pin all main and spare bytes including the banner, boot handoffs,
     // safe mode, extended map and unused second half of the map block.
@@ -2116,9 +2119,31 @@ static const char *xuludisk_release(uint32_t crc)
 static bool linker_boot(const struct nrio_raw_info *info, struct nrio_boot_rom primary,
                         struct nrio_boot_rom secondary)
 {
-    return linker_geometry(info) && primary.address==0x20000 &&
-           primary.size==0x14e40 && primary.arm7_address==0x34200 &&
+    return legacy_geometry(info) && primary.address==0x20000 &&
+           (primary.size==0x14e40 || (primary.size==0x14600 && primary.handoff==NRIO_HANDOFF_DUAL)) &&
+           primary.arm7_address==0x34200 &&
            secondary.address==UDISK_PAYLOAD_NAND_OFFSET;
+}
+
+// The DS-Linker wrapper can coexist with either its original safe ROM
+// or the universal replacement. Check the whole replacement, not just
+// its handoff word, before offering the missing-filesystem recovery path.
+static bool linker_primary(const struct nrio_raw_info *info, const struct nrio_boot_rom *rom)
+{
+    if (rom->handoff != NRIO_HANDOFF_DUAL) {
+        struct nrio_safe_mode_identity id;
+        return rom->size==0x14e40 && nrio_safe_mode_identity(info->sectors,rom,&id) &&
+               id.arm9_crc==0x903b7b00;
+    }
+    if (rom->kind!=NRIO_BOOT_PATCHED || rom->size!=0x14600) return false;
+    for (uint32_t off=0;off<rom->size;off+=MAP_BYTES) {
+        uint32_t address;
+        if (!read_mapping(NRIO_RAW_PRIMARY_TABLE,off,&address) || address!=rom->address+off)
+            return false;
+    }
+    uint32_t crc;
+    return nrio_boot_fingerprint(read_upgrade_sector,NULL,info->sectors,rom->address,rom->size,&crc)
+           ==NRIO_BOOT_HASH_OK && crc==0x007b460au;
 }
 
 static bool linker_route(const struct nrio_raw_info *info, struct nrio_boot_rom primary,
@@ -2141,10 +2166,8 @@ enum nrio_setup_target nrio_setup_target_for(const struct nrio_raw_info *info)
     if (layout==NRIO_UDISK_LAYOUT_LEGACY_123) return patch?NRIO_SETUP_PATCH:NRIO_SETUP_STOCK;
     uint32_t map,crc;
     if (linker_route(info,first,second)) {
-        struct nrio_safe_mode_identity id;
         if (!disk_map(info,&map) || map!=LINKER_MAP || !disk_source(info,false,&crc) ||
-            crc!=LINKER_PREFIX || !nrio_safe_mode_identity(info->sectors,&first,&id) ||
-            id.arm9_crc!=0x903b7b00) return NRIO_SETUP_UNKNOWN;
+            crc!=LINKER_PREFIX || !linker_primary(info,&first)) return NRIO_SETUP_UNKNOWN;
         return patch?NRIO_SETUP_PATCH:NRIO_SETUP_LINKER;
     }
     bool marked;
@@ -2252,7 +2275,7 @@ static bool install_stock_udisk(const char *root, const struct nrio_raw_info *in
         return false;
     }
     if (bios && !replace_xulu && !archive && (layout != NRIO_UDISK_LAYOUT_LEGACY_123 ||
-                                  info->nand_id != 0x2555d5ec || pages != 128)) {
+                                  !legacy_geometry(info))) {
         region_report("%s\n", "Need a verified stock uDisk\nor hidden XuluMenu layout.");
         return false;
     }
@@ -2877,12 +2900,10 @@ static bool install_custom(const char *root, const struct nrio_raw_info *info, u
             current.size=UDISK_BYTES;
         }
         if (linker || linker_update) {
-            struct nrio_safe_mode_identity identity;
             const bool verified = linker ? live_crc == LINKER_PREFIX :
                                   marked || xuludisk_release(live_crc);
             if (route.map_crc != LINKER_MAP || !verified ||
-                !nrio_safe_mode_identity(info->sectors, &primary, &identity) ||
-                identity.arm9_crc != 0x903b7b00 ||
+                !linker_primary(info,&primary) ||
                 !boot_snapshot(info, snapshot, &route.boot_crc)) {
                 nrio_disk_panel("Check DS-Linker", "Map or firmware mismatch.\nNo changes made.", true);
                 return false;

@@ -86,10 +86,18 @@ ARM7 boot records. Check Cart shows **Universal ARM7 (11 and 19)** under
 **Boot tables** after conversion. The original records remain visible under
 **Boot spare check**.
 
-This image has been tested in emulation. Physical cartridge boot and USB
-recovery are unverified. Keep working stock or previously patched safe mode
-in place. Use this build for diagnosis and rollback after conversion.
-Version 2.3 does not recognize the universal image.
+A 16 Gbit DS-Linker with XuluDisk cold-booted into XuluMenu on a DSi after
+**Install/replace safe mode**. Two EeviCart reads matched the published
+83,456-byte image. All 163 sectors matched through the startup map as well.
+The existing cart used the `1918027E` route. The `1118027E` route has passed
+emulator tests. Physical USB recovery and direct-boot conversion on a real
+single-game cart still need testing. Version 2.3 does not recognize this image.
+
+Keep working safe mode in place. The replacement test preserved the original
+spare records, including a pre-existing difference on page 5. A successful
+boot does not establish that other conflicting records are safe to convert.
+After testing, remove the override from the SD to use the bundled image for
+future conversions.
 
 **Advanced override:** An existing `nrioFiles/safe-replacement.nds` takes
 priority. It must match the cart and already be patched for DSi when

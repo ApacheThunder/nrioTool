@@ -311,7 +311,7 @@ only if the original name is free. Never overwrite a newer cache.
 
 ## Back up older N-Cards
 
-Open **File Browser** on DSi. When the modern filesystem map is missing, nrioTool tries the older NRIO map and then known cached maps. The legacy tab is read-only. **Legacy** uses the live B7 mapping. **Snapshot** and **Older copy** use verified cached tables from the tested DS-Linker 1.23O layout. These tables can show older file versions. The original cart may have different contents from a later recovery overlay.
+Open **File Browser** on DSi. When the modern filesystem map is missing, nrioTool tries the older NRIO map and then known cached maps. The legacy tab is read-only. **Legacy** uses the live B7 mapping. **Snapshot** and **Older copy** use verified cached tables from the tested DS-Linker 1.23O layout. The browser checks the map contents and volume bounds on each cart, regardless of the NAND manufacturer. These tables can show older file versions. The original cart may have different contents from a later recovery overlay.
 
 - **Files and folders** — Select an item, choose **X → Copy** or **Copy folder**, switch to **SD Card** with **L/R**, then choose **X → Paste here**. Use **Select** to mark several files. Unsupported long names fall back to short aliases.
 - **Saves** — Choose **Utility Menu → Saves → Save snapshot (read only) → A**. If no modern map is present, nrioTool reads SRAM twice and tries to copy the old cart’s `SAV` directory to the same new `sd:/SNAPnnn` folder. Check `LEGACY.TXT` and `REPORT.TXT`. Use File Browser for saves stored elsewhere. **Recovery → Back up SRAM** remains independent of the filesystem.

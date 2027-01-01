@@ -40,7 +40,7 @@ After XuluMenu verifies, choose **Restore with File Browser** to copy games and 
 
 If XuluMenu says **No usable game map slot**, run **Check Cart → A Next → Continue after backup**. Do not format again. The launcher stores game maps separately from the filesystem. Old data can remain there after a successful format.
 
-After a format or on a mounted cart, Guided Setup checks the space for game maps. If prompted, choose **Prepare game maps**. On a migrated 2 GiB DS-Linker, nrioTool verifies the boot routes, checks saves and copies up to two complete legacy blocks to a new `sd:/nrioFiles/MAPSnnn` folder. Each file is named by its NAND byte address and includes spare bytes. Keep that backup.
+After a format or on a mounted cart, Guided Setup checks the space for game maps. If prompted, choose **Prepare game maps**. On a migrated cart with verified 128-page legacy blocks, nrioTool verifies the boot routes, checks saves and copies up to two complete legacy blocks to a new `sd:/nrioFiles/MAPSnnn` folder. Each file is named by its NAND byte address and includes spare bytes. Keep that backup.
 
 When a game save is pending, nrioTool reads SRAM twice and tries to verify a backup in a new `sd:/SNAPnnn` folder. Check the save name and press **A** on **Finish pending save** to write it back. The normal path verifies the save and checks that the pending record has cleared.
 
@@ -118,6 +118,9 @@ first erase can still leave a partially written image.
 For the tested dump layout, the manager can review a 72-entry revision-3
 table even when the outer ROM size is zero. It checks the NAND geometry,
 patched safe mode, safe-mode ARM9, table and all three firmware blocks.
+The check accepts the original DS-Linker route or the verified universal
+replacement. It uses the detected capacity and erase size across supported
+NAND manufacturers. A matching NAND ID alone cannot establish compatibility.
 The expected review shows **DS-Linker 1.23O** and **3 blocks**. On one 2 GiB DS-Linker (NAND ID `2555D5EC`), the owner verified XuluDisk
 installation, an update before formatting, recovery access and normal boot.
 Quick Format verified 64 KiB clusters and skipped 43 blocks on this cart.
@@ -201,7 +204,7 @@ stock firmware. The original session failed verification at NAND page
 `0x130`. Select **Install XuluDisk** from the main menu. No previous
 backup or specific folder is required. Keep any existing stock backup
 separately. The installer identifies this interrupted update from the
-live NAND ID, geometry, complete raw boot and map blocks, and two matching
+1 GiB capacity, 128-page blocks, complete raw boot and map blocks, and two matching
 reads of all six firmware allocations. Unrecognized layouts remain read-only.
 
 The optional **XuluDisk Manager → Review / verify** shows **Sunny Flash

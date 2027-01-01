@@ -3,7 +3,7 @@
 enum { GAME_FIRST=0x300000/PAGE_SIZE, GAME_END=0x400000/PAGE_SIZE,
        GAME_PAGES=128, GAME_BYTES=GAME_PAGES*PAGE_RECORD_SIZE };
 struct game_plan {
-    uint32_t pages[2], count, primary, secondary, map;
+    uint32_t pages[2], count, primary, secondary, map, sectors, id;
 };
 static bool game_blank(const uint8_t *record)
 {
@@ -17,9 +17,12 @@ static bool game_layout(struct game_plan *plan)
     struct nrio_raw_info info;
     if (nrio_slot1_changed() || nrioTool_check_report_filesystem(&fat)!=NRIO_CART_FS_READY ||
         fat.read_errors || fat.rejected || fat.map_address<0xf00000 ||
-        !nrio_srl_open(&info) || info.sectors!=0x400000 ||
+        !nrio_srl_open(&info) || !udisk_legacy_geometry(info.sectors,GAME_PAGES) ||
+        (plan->sectors && (info.sectors!=plan->sectors || info.nand_id!=plan->id)) ||
         nrio_recovery_pages_per_block()!=GAME_PAGES ||
         nrio_setup_target_for(&info)!=NRIO_SETUP_FORMAT) return false;
+    plan->sectors=info.sectors;
+    plan->id=info.nand_id;
     plan->map=fat.map_address;
     struct nrio_boot_rom primary=nrio_inspect_boot(NRIO_RAW_PRIMARY_TABLE,info.sectors);
     return primary.kind==NRIO_BOOT_PATCHED &&
@@ -38,14 +41,16 @@ static enum nrio_map_status game_scan(struct game_plan *plan)
     unsigned pages=nrio_recovery_pages_per_block();
     if ((pages!=64 && pages!=128) || info.sectors<0x4000) return NRIO_MAP_UNKNOWN;
     static uint8_t buf[PAGE_RECORD_SIZE] __attribute__((aligned(4)));
+    plan->sectors=info.sectors;
+    plan->id=info.nand_id;
     unsigned available=0;
     for (unsigned first=GAME_FIRST;first<GAME_END;first+=pages) {
-        bool legacy=pages==GAME_PAGES && info.sectors==0x400000;
+        bool legacy=udisk_legacy_geometry(info.sectors,pages);
         bool reusable=true, ended=false;
         uint32_t tag=0;
         for (unsigned i=0;i<pages;i++) {
             if (nrio_slot1_changed() || !read_page(NULL,first+i,buf)) return NRIO_MAP_ERROR;
-            if (legacy && !udisk_legacy_record(buf+PAGE_SIZE,first+i,&tag)) legacy=false;
+            if (legacy && !udisk_legacy_record(buf+PAGE_SIZE,first+i,info.sectors,&tag)) legacy=false;
             if (!reusable) continue;
             if (i%64==0) ended=false;
             if (game_blank(buf)) { ended=true; continue; }
@@ -123,7 +128,7 @@ enum nrio_map_status nrio_game_maps(const char *root)
         for (unsigned j=0;j<GAME_PAGES;j++) {
             uint8_t *record=data+j*PAGE_RECORD_SIZE;
             if (nrio_slot1_changed() || !read_page(NULL,page+j,record) ||
-                !udisk_legacy_record(record+PAGE_SIZE,page+j,&tag)) goto done;
+                !udisk_legacy_record(record+PAGE_SIZE,page+j,plan.sectors,&tag)) goto done;
         }
         if (!game_compare(page,data) || !game_backup(dir,page,data,true)) goto done;
     }
@@ -136,7 +141,8 @@ enum nrio_map_status nrio_game_maps(const char *root)
         goto done;
     }
     OperationPage(false,"Preparing game maps","Rechecking backups and cart.\nClearing verified old blocks.\nChecking game map space.","Keep power connected",NULL);
-    if (!game_layout(&again) || again.map!=plan.map || again.primary!=plan.primary ||
+    if (!game_layout(&again) || again.id!=plan.id || again.sectors!=plan.sectors ||
+        again.map!=plan.map || again.primary!=plan.primary ||
         again.secondary!=plan.secondary) goto done;
     for (unsigned i=0;i<plan.count;i++)
         if (!game_backup(dir,plan.pages[i],saved+i*GAME_BYTES,false) ||

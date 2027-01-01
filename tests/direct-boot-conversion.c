@@ -924,6 +924,15 @@ static int sunny_recovery_replay(const char *sample, const char *disk)
         nrio_manage_xuludisk("manager",&info,snapshot_buffer,false);
         assert(!backup_ready && !erases);
     }
+    // Same verified boot layout, different supported NAND manufacturer.
+    assert(!mkdir("alternate",0777));
+    copy_image(disk,"alternate/XuluDisk.nds");
+    reset(true,false);
+    info.nand_id=0x2514d3ad;
+    nrio_manage_xuludisk("alternate",&info,snapshot_buffer,false);
+    assert(backup_ready && erases==3 && !memcmp(before,flash,raw_offset(0x80000)));
+    puts("PASS Sunny Flash layout on alternate NAND, boot blocks preserved");
+    info.nand_id=0x2514d3ec;
     reset(true,false);
     ++info.nand_id;
     nrio_manage_xuludisk("manager",&info,snapshot_buffer,false);
@@ -1281,6 +1290,13 @@ static int linker_replay(const char *capture, const char *disk)
     assert(restore_safe_mode(pages,work,&error));
     memcpy(before,flash,sizeof before);
     reset(true,false);
+    const char *universal=getenv("NRIO_LINKER_UNIVERSAL");
+    if (universal) {
+        load_fixture(universal,main_dump,0x14600);
+        for (unsigned i=0;i<0x14600;i++) before[raw_offset(0x20000+i)]=main_dump[i];
+        reset(true,false);
+        puts("Testing DS-Linker with universal safe mode");
+    }
     assert(nrio_setup_target_for(&info)==NRIO_SETUP_LINKER);
     assert(nrio_manage_xuludisk("linker",&info,snapshot_buffer,true));
     assert(!erases && !backup_ready && !next_region("linker"));
@@ -1299,6 +1315,25 @@ static int linker_replay(const char *capture, const char *disk)
         assert(!nrio_install_unmapped_linker("linker",&info,snapshot_buffer));
         assert(backup_ready && !erases && !change_after_confirm);
     }
+    const struct { uint32_t id, sectors; } variants[]={
+        {0x2514d3ad,0x200000},{0x2514dc98,0x100000},{0x2555d52c,0x400000}
+    };
+    for (unsigned i=0;i<sizeof variants/sizeof *variants;i++) {
+        info.nand_id=variants[i].id;
+        info.sectors=variants[i].sectors;
+        reset(false,false);
+        assert(nrio_setup_target_for(&info)==NRIO_SETUP_LINKER);
+        assert(!nrio_install_unmapped_linker("linker",&info,snapshot_buffer));
+        assert(backup_ready && !erases && !memcmp(before,flash,STORAGE));
+    }
+    info.sectors=0x400000;
+    for (unsigned i=0;i<2;i++) {
+        info.nand_id=i?0x1514d5ec:0x2514d3ec;
+        reset(true,false);
+        assert(!nrio_install_unmapped_linker("linker",&info,snapshot_buffer));
+        assert(!backup_ready && !erases);
+    }
+    info.nand_id=0x2555d5ec;
     reset(true,false);
     info.nand_id++;
     assert(!nrio_install_unmapped_linker("linker",&info,snapshot_buffer));
