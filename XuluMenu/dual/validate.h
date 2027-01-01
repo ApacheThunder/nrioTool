@@ -12,6 +12,29 @@ static inline uint32_t dual_word(const uint8_t *p) {
     return value;
 }
 
+// Translations sometimes change just the 12-byte display title. Check
+// the supplied header checksum first, then compare a normalized copy.
+// Never normalize game ID, revision, layout or either executable.
+static inline unsigned dual_header_crc16(const uint8_t *h) {
+    unsigned crc=0xffff;
+    for(unsigned i=0;i<0x15e;i++){
+        crc^=h[i];
+        for(unsigned j=0;j<8;j++)crc=(crc>>1)^((crc&1)?0xa001:0);
+    }
+    return crc;
+}
+
+static inline int dual_build(const struct dual_profile *p,uint8_t *h,uint32_t code) {
+    if(dual_revision(p,crc32(0,h,512),code))return 1;
+    if(dual_header_crc16(h)!=(dual_word(h+0x15c)>>16))return 0;
+    const char *title=h[14]=='E'?"POKEMON B2\0":"POKEMON W2\0";
+    memcpy(h,title,12);
+    unsigned crc=dual_header_crc16(h);
+    h[0x15e]=crc;
+    h[0x15f]=crc>>8;
+    return dual_revision(p,crc32(0,h,512),code);
+}
+
 // Use the same bounded workspace in the 4 MiB cart menu and DSi launcher.
 // Validate before save preparation or publishing either table.
 static inline const char *dual_validate(const char *path,uint32_t size,
@@ -47,7 +70,7 @@ static inline const char *dual_validate(const char *path,uint32_t size,
         }
         if(!cpu){
             error="Unsupported ARM9 revision.";
-            if(!dual_revision(p,crc32(0,h,512),sum))goto done;
+            if(!dual_build(p,h,sum))goto done;
         }else{
             error="Unsupported ARM7 revision.";
             if(sum!=0x6960d3cb)goto done;

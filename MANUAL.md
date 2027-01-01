@@ -575,3 +575,18 @@ cluster number and the counts of recovered and unreadable files.
 A bus fault, uncorrectable sector, unsafe directory traversal, more than
 512 matching files or more than 16 nested directories stops the scan.
 Invalid headers and homebrew are skipped. Nothing is launched or installed.
+
+## Check the development builds together
+
+From the nrioTool root with devkitARM and the test dependencies installed,
+run `python3 tools/verify-stack.py ../XuluMenu --emulator ../Melon-DS-N-card-DEV-EMU --build`.
+This checks the shared driver and formatter, builds local DS binaries,
+compares the embedded files and runs disposable tests. It never publishes
+files or opens a physical reader. Omit `--emulator` for the DS projects alone.
+
+Use `--sources-only` for a quick comparison. If the formatter changed,
+run `python3 tools/sync-disk-format.py ../nrioTool` from XuluMenu first.
+Add `--sync` to the verification command to update the listed common sources
+in nrioTool and the emulator from XuluMenu. It refuses to overwrite local
+edits. Review the diff before committing. Platform-specific loader files
+remain separate.
