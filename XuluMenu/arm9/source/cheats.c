@@ -255,6 +255,7 @@ bool ar_runtime_data(const char *rom,const uint8_t *payload,unsigned bytes)
         else wrote=true;
     }
     if (guarded || !profile(rom,&ar_selected)) return false;
+    ar_selected.line[AR_HELPER_SLOT-1]=(struct ar_line){0,0};
     memcpy(ar_selected.line,payload,bytes);
     if (problem(ar_selected.line,count,&cost)) return false;
     ar_selected.count=count;
@@ -349,7 +350,7 @@ const char *ar_save_choices(const char *rom,const struct ar_catalog *c) {
     return ok?NULL:"Could not save AR choices";
 }
 const char *ar_prepare(const char *rom) {
-    ar_selected.count=0;
+    memset(&ar_selected,0,sizeof ar_selected);
     struct identity id;
     struct choices sel;
     if (!game_id(rom,&id) || !saved(id,&sel)) return NULL;

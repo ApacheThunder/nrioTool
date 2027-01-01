@@ -30,6 +30,21 @@ static void store(uint32_t a, unsigned n, uint32_t v) {
 void ar_tick(const struct ar_list *codes) {
     unsigned count=codes->count;
     if (count>AR_LINES) return;
+    // Publish the complete helper before the guarded instruction. The
+    // destination and length are fixed, never read from a command.
+    if (codes==(const struct ar_list *)(AR_BASE+AR_OFFSET) && count==3 &&
+        codes->line[AR_HELPER_SLOT-1].op==AR_HELPER_TAG) {
+        if (codes->site!=0xf4 || codes->line[AR_HELPER_SLOT-1].value!=76 ||
+            codes->line[0].op!=0x520009f8 || codes->line[1].op!=0x020009f8 ||
+            codes->line[2].op!=0xd2000000 || codes->line[2].value) return;
+        uint32_t current=load(0x020009f8,4);
+        if (current!=codes->line[0].value && current!=codes->line[1].value) return;
+        volatile uint32_t *dst=(volatile uint32_t *)0x023ff100;
+        for (unsigned i=0;i<19;i++) {
+            struct ar_line line=codes->line[AR_HELPER_SLOT+i/2];
+            dst[i]=(i&1)?line.value:line.op;
+        }
+    }
     uint32_t offset=0,data=0;
     unsigned skip=0,loop=0,left=0,budget=1024;
     for (unsigned pc=0;pc<count && budget;pc++) {

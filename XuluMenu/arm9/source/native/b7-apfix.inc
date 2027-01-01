@@ -1,4 +1,4 @@
-// Build only complete data overlays. Never run pack code or modify the ROM.
+// Never modify the original ROM. Runtime records use a separate DS path.
 #ifdef XULU_MENU
 #include "../cheats.h"
 #endif
@@ -6,6 +6,26 @@
 
 static unsigned ap16(const uint8_t *p) { return p[0] | (unsigned)p[1]<<8; }
 static unsigned ap32(const uint8_t *p) { return ap16(p) | ap16(p+2)<<16; }
+
+#ifdef XULU_MENU
+// Keep the opaque helper at its original address. It cannot be moved to
+// the ARM7 runtime page. Only the pinned build-time index can
+// request this layout. Ordinary cheats never gain high-memory access.
+static void ap_stage_helper(const char *path, const uint8_t *data, unsigned bytes)
+{
+    if (bytes!=120 || ap32(data)!=0x520009f8 || ap32(data+8)!=0x020009f8 ||
+        ap32(data+24)!=0x023ff100 || ap32(data+32)!=0xe23ff104 ||
+        ap32(data+36)!=72 || !ar_runtime_data(path,data,24)) return;
+    if (ar_selected.site!=0xf4) {
+        ar_selected.count=0;
+        return;
+    }
+    uint8_t *storage=(uint8_t *)&ar_selected.line[AR_HELPER_SLOT];
+    memcpy(storage,data+28,4);
+    memcpy(storage+4,data+40,72);
+    ar_selected.line[AR_HELPER_SLOT-1]=(struct ar_line){AR_HELPER_TAG,76};
+}
+#endif
 
 // Pass one collects unique sorted chunks. Pass two applies records in file
 // order, including overlaps and records straddling a 16 KiB boundary.
@@ -82,22 +102,31 @@ static bool ap_prepare(const char *path, unsigned bytes, char cache[32], struct 
     if (!raw || fread(h,1,512,rom)!=512 ||
         uncompress(raw,&length,ap_blob,sizeof ap_blob)!=Z_OK || length!=AP_BYTES ||
         memcmp(raw,".PCK",4) || ap32(raw+4)>(AP_BYTES-16)/16) goto done;
-    const uint8_t *entry=NULL;
+    const uint8_t *entry=NULL, *fallback=NULL;
     for (unsigned i=0;i<ap32(raw+4);i++) {
         const uint8_t *row=raw+16+i*16;
-        if (!memcmp(row,h+3,4) && !memcmp(row+4,(uint8_t *)h+350,2)) {
+        if (memcmp(row,h+3,4)) continue;
+        if (ap16(row+4)==0xffff && row[14]==1 && ap_layout(i) &&
+            ap_layout(i)==ap16((uint8_t *)h+350)) fallback=row;
+        if (!memcmp(row+4,(uint8_t *)h+350,2)) {
             if (entry) goto done;
             entry=row;
         }
     }
+    if (!entry) entry=fallback;
     if (!entry) { ok=true; goto done; }
     unsigned pos=ap32(entry+6), len=ap32(entry+10);
     if (pos>AP_BYTES || len>AP_BYTES-pos) goto done;
     if (entry[14]) {
 #ifdef XULU_MENU
-        if (entry[14]==1 && !entry[15] && ap16(entry+4)!=0xffff &&
-            !policy.native_dsi && !policy.banked && bytes<=0x10000000)
-            ar_runtime_data(path,raw+pos,len);
+        if (entry[14]==1 && !entry[15] && !policy.native_dsi && !policy.banked &&
+            bytes<=0x10000000 && !ar_native && !ar_selected.count) {
+            unsigned known=ap_layout((entry-raw-16)/16);
+            if (known && known==ap16((uint8_t *)h+350))
+                ap_stage_helper(path,raw+pos,len);
+            else if (ap16(entry+4)!=0xffff)
+                ar_runtime_data(path,raw+pos,len);
+        }
 #endif
         ok=true;
         goto done;

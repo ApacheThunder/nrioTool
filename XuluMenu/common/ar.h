@@ -13,6 +13,9 @@
 #define DS_STAGE_HALFWORDS ((AR_STAGE-0x06020000u)/2u)
 #define AR_OFFSET 0x800u
 #define AR_LINES 128
+// Only a three-line DS program can carry this out-of-band helper.
+#define AR_HELPER_SLOT 96
+#define AR_HELPER_TAG 0x41504c42u
 struct ar_line { uint32_t op, value; };
 struct ar_list {
     uint32_t original, site, count;
