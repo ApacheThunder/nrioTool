@@ -70,6 +70,8 @@ def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,
                       "_ZL8DumpNand12NandDumpMode","nrioTool_quick_format","_Z7DoErrorPKcb"):
             calls.append(name)
             if removed: stubs["nrio_slot1_changed"]=1
+        elif name=="_ZL17DoStorageRecoveryi":
+            calls.append(("block",c.reg_read(UC_ARM_REG_R0)))
         elif name=="DrawPicker":
             title=text_at(c.reg_read(UC_ARM_REG_R0))
             ptr=c.reg_read(UC_ARM_REG_R1)
@@ -131,6 +133,8 @@ def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,
                  _ZN8filemenu8saveIdleEv=idle, _ZL20InitSlotForXMenuBootv=0,
                  nrioTool_prepare_xmenu_via_udisk=0 if map_ok else stop+128,
                  _Z7SetSCFGv=0, runLaunchEngine=0,launchCartXuluMenu=0)
+    if entry=="dumps":
+        stubs.update(_ZL17DoStorageRecoveryi=0)
     if entry in ("guide","conversion"):
         stubs.update(nrio_review_pending=snapshot,nrio_finish_reviewed=finish,nrio_manual_disk=0,nrio_setup_target_for=0,nrio_guided_recovery=0,nrio_file_browser=0,nrio_backup_browser=0,
                      nrio_snapshot_menu=0,nrioTool_export_recovery=0,_ZL8DumpNand12NandDumpMode=0,
@@ -139,7 +143,7 @@ def replay(keys,dsi=True,foreign=False,emergency=False,sd=True,usb=False,save=0,
                      _Z15InstallXuluMenuv=installed)
     for name in stubs:
         c.hook_add(UC_HOOK_CODE,hook,name,begin=sym[name],end=sym[name])
-    start={"conversion":"_ZL14RunGuidedSetupPKc22nrio_recovery_followup","guide":"_ZL13RunSetupGuidePKc22nrio_recovery_followup","utility":"_ZL14RunUtilityMenuPKc","main":"_ZL8MainMenuv",
+    start={"dumps":"_ZL11RunDumpMenuv","conversion":"_ZL14RunGuidedSetupPKc22nrio_recovery_followup","guide":"_ZL13RunSetupGuidePKc22nrio_recovery_followup","utility":"_ZL14RunUtilityMenuPKc","main":"_ZL8MainMenuv",
            "menu":"_ZL15MainInstallMenuv","disk":"_ZL14RunDiskInstallPKcb"}[entry]
     c.emu_start(sym[start]|1,stop,count=500000)
     assert not keys and c.reg_read(UC_ARM_REG_PC)==stop,(views,keys)
@@ -302,3 +306,15 @@ assert conversion([A],[10,2],fs_checks=[1])==[16,14,"_Z7DoErrorPKcb"]
 assert conversion([A,B],[10,2],fs_checks=[2,2])==[16,14]
 assert conversion([A,A,A,A,A],[10,2],fs_checks=[2,2])==[16,14,format_cart,"install",browser]
 print("PASS direct-boot preview, removal, cancel, format and menu setup")
+
+# Every visible operation on the dump pages must be non-destructive to the cartridge.
+views,calls=replay([A,RIGHT,B],entry="dumps")
+assert calls==[("block",2)]
+labels=set(label for _,rows,_ in views for label in rows)
+assert {"Dump block 0","Back up SRAM (read only)","Save snapshot (read only)","Dump main SRL",
+        "Dump FAT sector 0","Dump FAT image","Dump uDisk map area","Export recovery bundle",
+        "Dump banner","Quick NAND sample (3300)","Full NAND dump to DSi SD"} <= labels,labels
+assert not any("restore" in label.lower() for label in labels)
+labels=replay([B],entry="dumps",sd=False,dsi=False)[0][0][1]
+assert "Dump block 0" not in labels and "Dump FAT image" not in labels
+print("PASS dump shortcuts, block 0 dispatch, storage detection and restore separation")

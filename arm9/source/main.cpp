@@ -419,7 +419,6 @@ static void DoGM9iBoot() {
     ErrorState=true;
 }
 
-static void PrintPickerLabel(const char *label, unsigned y, unsigned limit);
 
 static void NandDumpError(const char *detail) {
     MessagePage("NAND dump stopped",detail);
@@ -990,13 +989,6 @@ struct MenuItem {
 	const char *label;
 	bool available = true;
 };
-
-static void PrintPickerLabel(const char *label, unsigned y, unsigned limit) {
-	// The console can only position text on eight-pixel tile boundaries.
-	const unsigned length = strnlen(label, limit);
-	WorkspaceAt(((32 - length) / 2) * 8, y);
-	printf("%.*s", (int)length, label);
-}
 
 static MenuAction PickVisible(const char *title, const MenuItem *const *visible,
                               unsigned count, bool exits) {
@@ -1908,17 +1900,40 @@ static void RunDldiMenu() {
 
 static void RunDumpMenu() {
 	while (!ErrorState) {
+		const char *root=RecoveryStorageRoot();
+		const bool sd=wasDSi && sdMounted && nrio_slot1_allowed();
 		const MenuItem items[] = {
+			{MenuAction::SaveBlock0, "Dump block 0", root && nrio_slot1_allowed()},
+			{MenuAction::RawSram, "Back up SRAM (read only)", sd},
+			{MenuAction::SaveSnapshot, "Save snapshot (read only)", sd},
 			{MenuAction::DumpMain, "Dump main SRL", rawNandAvailable},
 			{MenuAction::DumpCartRom, "Dump cartridge ROM", RecoveryStorageRoot() != nullptr},
 			{MenuAction::DumpStage2, srlLayout.bootleg ? "Dump bootleg SRL" : "Dump Safe Mode SRL", srlLayout.stage2_table != 0},
 			{MenuAction::DumpUdisk, "Dump uDisk SRL", srlLayout.udisk_table != 0},
 			{MenuAction::DumpFireline, "Dump FireLine OS", srlLayout.fireline && RecoveryStorageRoot()},
 			{MenuAction::DumpBanner, "Dump banner", rawNandAvailable},
+			{MenuAction::UdiskMapDump, "Dump uDisk map area", sd},
+			{MenuAction::DumpFatSector, "Dump FAT sector 0", sd},
+			{MenuAction::DumpFatImage, "Dump FAT image", sd},
+			{MenuAction::ExportRecovery, "Export recovery bundle", root && nrio_slot1_allowed()},
 			{MenuAction::QuickNandDump, "Quick NAND sample (3300)"},
 			{MenuAction::FullNandDump, "Full NAND dump to DSi SD", wasDSi},
 		};
 		switch (PickAction("Dump Cart Data", items)) {
+			case MenuAction::SaveBlock0: DoStorageRecovery(2); break;
+			case MenuAction::RawSram: nrio_raw_sram_menu(); break;
+			case MenuAction::SaveSnapshot: nrio_snapshot_menu(); break;
+			case MenuAction::UdiskMapDump: DumpNand(NandDumpMode::UdiskMap); break;
+			case MenuAction::DumpFatSector: nrioTool_sector0_action(root,false); break;
+			case MenuAction::DumpFatImage: DoImageDump(); break;
+			case MenuAction::ExportRecovery:
+				if (root) {
+					LoadTopScreen(true);
+					SelectBotConsole();
+					nrioTool_export_recovery(root);
+					LoadTopScreen(WarningPosted);
+				}
+				break;
 			case MenuAction::DumpMain: DoNandDump("stage1.bin", STAGE1OFFSET, STAGE1SECTORCOUNT); break;
 			case MenuAction::DumpCartRom:
 				if (const char *root = RecoveryStorageRoot()) {
@@ -2012,8 +2027,7 @@ int main(int argc, char **argv) {
 	SelectBotConsole();
 	consoleClear();
 	if (startupCartReady) {
-		PrintPickerLabel(autoBootCart ? "Launching XuluMenu" : "Checking Cart", 88, 28);
-		PrintPickerLabel("Please wait...", 96, 28);
+		DrawStartupStatus(autoBootCart);
 	} else {
 		// Continuing without a cart never arms a later automatic boot.
 		autoBootCart = false;
@@ -2039,6 +2053,7 @@ int main(int argc, char **argv) {
 	if (!wasDSi && !mountAfterCardInit) MountFATDevices();
 	toncset((void*)0x02000000, 0, 0x800);
 	const u32 cardStatus = startupCartReady ? CardInit() : 0;
+	if (startupCartReady) WorkspaceEnd();
 	if (cardStatus && nrio_slot1_allowed()) {
 		LoadTopScreen(true);
 		if (cardStatus == CARD_INIT_NOT_NCARD) {

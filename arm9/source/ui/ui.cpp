@@ -139,6 +139,17 @@ void WorkspaceBegin() {
 	dmaCopy(pixels,bgGetGfxPtr(bgSub),sizeof pixels);
 }
 
+// The console report renderer removes leading spaces. Draw these two
+// lines with the same proportional font and pixel alignment as the picker.
+void DrawStartupStatus(bool autoBoot) {
+    BeginPanel(true);
+    picker::backdrop(pixels,reinterpret_cast<const u8 *>(botConsoleBitmap));
+    picker::text(pixels,0,76,256,autoBoot?"Launching XuluMenu":"Checking Cart",picker::Title,ui::Center);
+    picker::text(pixels,0,100,256,"Please wait...",picker::Caption,ui::Center);
+    DC_FlushRange(pixels,sizeof pixels);
+    dmaCopy(pixels,bgGetGfxPtr(bgSub),sizeof pixels);
+}
+
 void DrawPicker(const char *title, const char *const *names, unsigned count,
                 unsigned first, unsigned selected, bool exits) {
 	picker::render(pixels,reinterpret_cast<const u8 *>(botConsoleBitmap),title,names,{count,first,selected},exits);

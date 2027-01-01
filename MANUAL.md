@@ -326,7 +326,9 @@ The Main Menu probes Slot-1 with the read-only NAND backend. **Dump Cart Data** 
 
 The SRL and banner dumps save to the current storage's `nrioFiles` directory. They publish the finished file after a successful read and close. Press **B** during a dump to cancel. Safe-mode dumps get numbered filenames when a previous dump exists. Move other existing outputs before repeating a dump.
 
-**Dump Cart Data** reads the main NAND area without spare bytes.
+**Dump Cart Data → Dump block 0** saves the first erase block with its spare bytes and boot references. Use Left/Right to see additional pages. Depending on the cart and available storage, the menu also offers SRAM backups, save snapshots, the uDisk map, FAT sector 0, the FAT image and a recovery bundle. Block 0 restore remains under **Advanced NAND tools**.
+
+The quick and full NAND dumps read the main NAND area without spare bytes.
 **Quick NAND sample (3300)** saves 3,300 sectors to `nrioFiles/nrio_data.bin`.
 **Full NAND dump to DSi SD** saves the main area of every sector on a
 recognized chip to `sd:/nrioFiles/nrio-full.bin`. A single image must fit

@@ -20,6 +20,7 @@ void OperationPage(bool upper, const char *title, const char *body,
 void DrawPicker(const char *title, const char *const *names, unsigned count,
                 unsigned first, unsigned selected, bool exits);
 void WorkspaceBegin(void);
+void DrawStartupStatus(bool autoBoot);
 void WorkspaceEnd(void);
 void WorkspaceRect(unsigned x, unsigned y, unsigned w, unsigned h, unsigned color);
 void WorkspaceAt(unsigned x, unsigned y);
