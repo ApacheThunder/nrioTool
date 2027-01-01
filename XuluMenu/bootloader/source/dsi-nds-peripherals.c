@@ -2,6 +2,7 @@
 
 #include <nds.h>
 #include <nds/arm7/audio.h>
+#include <nds/arm7/i2c.h>
 #include <nds/arm7/serial.h>
 
 enum {
@@ -31,8 +32,51 @@ static bool spi_pair(u16 control, u8 command, u8 value)
     return wait_spi();
 }
 
+// BPTWL register 12h bit 0 routes power-button events to DSi software.
+// DS games have no such handler. Restore hardware handling before the
+// DSi registers are locked, without issuing a reset or changing volume.
+static bool pm_wait(void)
+{
+    for (unsigned i=0; i<4096; ++i)
+        if (!(REG_I2CCNT & 0x80)) return true;
+    return false;
+}
+
+static bool pm_send(u8 data, u8 control)
+{
+    REG_I2CDATA=data;
+    REG_I2CCNT=control;
+    if (!pm_wait()) return false;
+    // Match the PM device's inter-byte delay without using a BIOS SWI.
+    for (volatile unsigned i=0; i<0x180; ++i) {}
+    return (REG_I2CCNT & 0x10)!=0;
+}
+
+static void restore_power_button(void)
+{
+    if (!pm_wait()) return;
+    for (unsigned pass=0; pass<2; ++pass) {
+        if (!pm_send(I2C_PM,0xc2) || !pm_send(0x12,0xc0) ||
+            !pm_send(I2C_PM|1,0xc2)) break;
+        REG_I2CCNT=0xe0;
+        if (!pm_wait()) return;
+        u8 mode=REG_I2CDATA;
+        for (volatile unsigned i=0; i<0x180; ++i) {}
+        REG_I2CCNT=0xc5;
+        if (!pm_wait() || mode==0xff || !(mode & 1)) return;
+        if (!pm_send(I2C_PM,0xc2) || !pm_send(0x12,0xc0) ||
+            !pm_send(mode & ~1u,0xc0)) break;
+        REG_I2CCNT=0xc5;
+        if (!pm_wait() || pass==1) return;
+    }
+    if (REG_I2CCNT & 0x80) return;
+    REG_I2CCNT=0xc5;
+    (void)pm_wait();
+}
+
 void prepare_dsi_nds_peripherals(void)
 {
+    restore_power_button();
     // Legacy games expect the NTR sound engine and DMA behavior. Select
     // just those two compatibility bits when SCFG_EXT7 is writable.
     REG_SOUNDCNT = 0;
