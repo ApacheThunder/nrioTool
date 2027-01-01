@@ -180,7 +180,7 @@ const char *bank_inspect(const struct bank_device *d, struct bank_job *j, bank_p
     if (!pattern(j->pattern))
         return "Check bundled bank pattern.";
     if (!bank_capture_region(d, j->image, false, progress) ||
-        !bank_capture_region(d, j->image, true, progress))
+        !bank_compare_setup(d, j->image, progress))
         return "NAND or FTL read mismatch.";
     uint32_t possible_save;
     if (!bank_plan_empty(d, j->image, &j->plan, &possible_save)) {
@@ -268,14 +268,14 @@ const char *bank_install(const struct bank_device *d, struct bank_job *j, bank_p
         (j->legacy ? (!j->legacy_confirmed || !bank_plan_legacy(d,j->image,&plan)) :
                      !bank_plan_empty(d,j->image,&plan,NULL)) || memcmp(&plan, &j->plan, sizeof plan) ||
         !backup_files(j, false) || !idle() || info(NEW, NULL) != 0 || !original(j) ||
-        !pattern(j->pattern) || !bank_capture_region(d, j->image, true, progress))
+        !pattern(j->pattern) || !bank_compare_setup(d, j->image, progress))
         return "Preflight changed. Stopped.";
     uint32_t rows[] = {0xfeefab01u, plan.pair.addr[0], 0xfeefab02u, plan.pair.addr[1]};
     memcpy(j->db + j->bytes, rows, sizeof rows);
     // The staged file also keeps an interrupted qualification from being
     // mistaken for a fresh setup on the following boot.
     if (!write_new(NEW, j->db, j->bytes + 16) || !original(j) || !idle() ||
-        !bank_capture_region(d, j->image, true, progress))
+        !bank_compare_setup(d, j->image, progress))
         return "Stage failed. Keep backup.";
     // The last full-window scan takes time. Recheck the SD evidence and
     // staged registration after it, before issuing the first raw erase.
@@ -286,7 +286,7 @@ const char *bank_install(const struct bank_device *d, struct bank_job *j, bank_p
         return "Bank test failed.\nKeep BANKNEW.TMP and SD copy.";
     // Verify the entire reserved window, including the six areas that
     // must have stayed unchanged. Only the new pair may differ.
-    if (!bank_verify_region(d, &plan, j->image, progress))
+    if (!bank_verify_region(d, &plan, j->image, progress, j->legacy))
         return "Window verify failed.";
     if (!backup_files(j, false))
         return "SD backup changed. Not registered.";

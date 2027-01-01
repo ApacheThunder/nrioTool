@@ -31,6 +31,8 @@ static void flip_first(const char *name)
     assert(fputc(byte ^ 1, f) != EOF && !fclose(f));
 }
 static unsigned unstable_page, unreadable, alternating, flip;
+static unsigned transient_at, transient_mask, transient_count;
+static bool transient_spare;
 static struct bank_device device;
 static struct bank_job job;
 static uint32_t allowed[2];
@@ -111,6 +113,10 @@ static bool read_raw(uint32_t at, uint8_t *data, uint8_t *spare)
     memcpy(data, p, BANK_PAGE);
     if (at == alternating && (++flip & 1)) data[0] ^= 1;
     memcpy(spare, p + BANK_PAGE, 64);
+    if (at==transient_at && transient_count) {
+        (transient_spare ? spare : data)[0]^=transient_mask;
+        transient_count--;
+    }
     if (at == unstable_page) {
         data[0] ^= 1;
         unstable_page = 0;
@@ -217,7 +223,33 @@ int main(int argc, char **argv)
         }
     }
     static uint8_t legacy[SETUP_REGION];
+    if (!window) {
+        uint8_t *tag=nand+7*SETUP_BANK+80*SETUP_PAGE+BANK_PAGE;
+        tag[0]=4;tag[1]=9;tag[4]=15;
+        memset(tag+20,255,44);
+    }
     memcpy(legacy,nand,sizeof nand);
+    transient_at=BANK_FIRST+7*BANK_BYTES+80*BANK_PAGE;
+    transient_mask=1;
+    transient_count=1;
+    assert(bank_compare_setup(&device,legacy,NULL));
+    transient_count=20;
+    assert(!bank_compare_setup(&device,legacy,NULL));
+    transient_count=1;
+    transient_mask=3;
+    assert(!bank_compare_setup(&device,legacy,NULL));
+    transient_mask=1;
+    transient_count=1;
+    transient_spare=true;
+    assert(!bank_compare_setup(&device,legacy,NULL));
+    transient_spare=false;
+    transient_count=1;
+    assert(!bank_capture_region(&device,legacy,true,NULL));
+    transient_at=BANK_FIRST+3*BANK_BYTES;
+    transient_count=1;
+    assert(!bank_compare_setup(&device,legacy,NULL));
+    assert(!writes);
+    puts("PASS untouched legacy page reread, persistent change, multiple bits, spare and selected bank refusal");
     nand[3*SETUP_BANK+32]=0xff;
     assert(inspect() && !job.legacy);
     memcpy(nand,legacy,sizeof nand);
@@ -236,6 +268,14 @@ int main(int argc, char **argv)
     assert(bank_install(&device,&job,NULL) && !writes);
     memcpy(nand,legacy,sizeof nand);
     assert(!bank_install(&device,&job,NULL) && bank_verify_install(&device,&job));
+    transient_at=BANK_FIRST+7*BANK_BYTES+80*BANK_PAGE;
+    transient_count=1;
+    assert(bank_verify_region(&device,&job.plan,legacy,NULL,true));
+    transient_count=1;
+    assert(!bank_verify_region(&device,&job.plan,legacy,NULL,false));
+    transient_at=allowed[1];
+    transient_count=1;
+    assert(!bank_verify_region(&device,&job.plan,legacy,NULL,true));
     for (unsigned i=0;i<8;i++)
         if(i!=3 && i!=5) assert(!memcmp(legacy+i*SETUP_BANK,nand+i*SETUP_BANK,SETUP_BANK));
     puts("PASS legacy bank review, refusal, changed data, qualification and six adjacent regions preserved");

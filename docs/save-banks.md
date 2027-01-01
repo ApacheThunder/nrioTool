@@ -31,8 +31,11 @@ XuluMenu installer, snapshot tool and firmware actions remain separate.
   carts when there are no blank banks. Two nearly zero areas with uniform
   legacy allocation tags can be reused. This erases both old areas.
   Press **B** if you still need to recover files from the old layout.
-  Keep the entire SD backup. If reads disagree, stop and keep the cart
-  unchanged.
+  Keep the entire SD backup. For a single changing data bit on an old
+  page outside the proposed banks, nrioTool retries up to 12 times.
+  Two consecutive reads must match the original page exactly. The selected
+  banks and all spare bytes must match on the first check. Stop if the
+  screen reports a read mismatch.
 - **No empty bank areas** or **Only one empty bank area** means fewer than
   two complete regions are erased. Freeing space in the file browser will
   not free reserved save banks. This screen does not offer reuse.

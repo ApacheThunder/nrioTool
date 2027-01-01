@@ -22,10 +22,11 @@ enum registration bank_registration(const struct bank_device *, const uint8_t *,
 bool bank_geometry_ok(const struct bank_device *);
 bool bank_capture_region(const struct bank_device *, uint8_t *image, bool compare,
                          bank_progress_fn);
+bool bank_compare_setup(const struct bank_device *, uint8_t *image, bank_progress_fn);
 bool bank_plan_empty(const struct bank_device *, const uint8_t *image, struct bank_plan *, uint32_t *possible_save);
 bool bank_plan_legacy(const struct bank_device *, const uint8_t *, struct bank_plan *);
 bool bank_verify_region(const struct bank_device *, const struct bank_plan *, const uint8_t *,
-                        bank_progress_fn);
+                        bank_progress_fn, bool legacy);
 bool bank_qualify_empty(const struct bank_device *, const struct bank_plan *,
                         const uint8_t *pattern, uint8_t *work, bank_progress_fn, const uint8_t *legacy);
 bool bank_pair_check(const struct bank_device *, const struct bank_pair *,

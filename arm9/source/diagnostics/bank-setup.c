@@ -156,10 +156,44 @@ static bool table_read(const struct bank_device *d, raw_page *p)
            (s[7] == 0xab) + (s[11] == 0xab) + (s[15] == 0xab) >= 2;
 }
 
+// A few old allocation pages outside the proposed pair show one
+// intermittent data bit. Never synthesize bytes or accept a different
+// page. Require two consecutive exact rereads of the saved page.
+static bool retry_untouched(const struct bank_device *d, const struct bank_plan *legacy,
+                            unsigned page, const uint8_t *saved, raw_page *read)
+{
+    unsigned slot=page/128;
+    uint32_t base=BANK_FIRST+slot*BANK_BYTES;
+    if (!legacy || base==legacy->pair.addr[0] || base==legacy->pair.addr[1])
+        return false;
+    const uint8_t *tag=saved+BANK_PAGE;
+    if ((tag[0]!=4 && tag[0]!=0x84) || tag[2] || tag[3] || tag[4]!=slot+8 ||
+        !blank(tag+20,44) || memcmp(tag,read->spare,64)) return false;
+    for (unsigned i=5;i<20;i++) if (tag[i]) return false;
+    unsigned pos=0;
+    while (pos<BANK_PAGE && saved[pos]==read->data[pos]) pos++;
+    if (pos==BANK_PAGE) return false;
+    unsigned bit=saved[pos]^read->data[pos];
+    if ((bit&(bit-1)) || memcmp(saved+pos+1,read->data+pos+1,BANK_PAGE-pos-1))
+        return false;
+    unsigned consecutive=0;
+    for (unsigned i=0;i<12;i++) {
+        if (!d->read(BANK_FIRST+page*BANK_PAGE,read->data,read->spare)) return false;
+        if (!memcmp(saved,read,SETUP_PAGE)) {
+            if (++consecutive==2) return true;
+        } else {
+            if ((saved[pos]^read->data[pos])!=bit || memcmp(saved,read,pos) ||
+                memcmp(saved+pos+1,(uint8_t *)read+pos+1,SETUP_PAGE-pos-1)) return false;
+            consecutive=0;
+        }
+    }
+    return false;
+}
+
 // A successful driver mount already validated every filesystem block mapping.
 // Bracket the reserved-window scan with independent reads of the live table.
-bool bank_capture_region(const struct bank_device *d, uint8_t *image, bool compare,
-                         bank_progress_fn progress)
+static bool scan_window(const struct bank_device *d, uint8_t *image, bool compare,
+                        bank_progress_fn progress, const struct bank_plan *legacy)
 {
     static raw_page marker, check;
     if (!image || !bank_geometry_ok(d) || !table_read(d, &marker))
@@ -171,12 +205,28 @@ bool bank_capture_region(const struct bank_device *d, uint8_t *image, bool compa
         if (!d->read(BANK_FIRST + page * BANK_PAGE, check.data, check.spare))
             return false;
         if (compare) {
-            if (memcmp(saved, &check, sizeof check))
+            if (memcmp(saved, &check, sizeof check) && !retry_untouched(d,legacy,page,saved,&check))
                 return false;
         } else
             memcpy(saved, &check, sizeof check);
     }
     return table_read(d, &check) && !memcmp(&marker, &check, sizeof check);
+}
+
+bool bank_capture_region(const struct bank_device *d, uint8_t *image, bool compare,
+                         bank_progress_fn progress)
+{
+    return scan_window(d,image,compare,progress,NULL);
+}
+
+bool bank_compare_setup(const struct bank_device *d, uint8_t *image, bank_progress_fn progress)
+{
+#if !defined(NRIO_BANK_INSPECT_ONLY) && (!defined(NRIO_BANK_REPLACE) || defined(NRIO_BANK_SETUP))
+    struct bank_plan legacy;
+    if (bank_plan_legacy(d,image,&legacy))
+        return scan_window(d,image,true,progress,&legacy);
+#endif
+    return scan_window(d,image,true,progress,NULL);
 }
 
 bool bank_plan_empty(const struct bank_device *d, const uint8_t *image, struct bank_plan *p, uint32_t *possible_save)
@@ -322,7 +372,7 @@ bool bank_qualify_empty(const struct bank_device *d, const struct bank_plan *p,
 }
 
 bool bank_verify_region(const struct bank_device *d, const struct bank_plan *plan,
-                        const uint8_t *image, bank_progress_fn progress)
+                        const uint8_t *image, bank_progress_fn progress, bool legacy)
 {
     static raw_page expected, actual, marker;
     if (!bank_geometry_ok(d) || !bank_layout(d, &plan->pair) || !table_read(d, &marker))
@@ -337,7 +387,8 @@ bool bank_verify_region(const struct bank_device *d, const struct bank_plan *pla
             const void *wanted =
                 selected ? (const void *)&expected : image + slot * SETUP_BANK + j * SETUP_PAGE;
             if (!d->read(base + j * BANK_PAGE, actual.data, actual.spare) ||
-                memcmp(&actual, wanted, sizeof actual))
+                (memcmp(&actual, wanted, sizeof actual) &&
+                 (!legacy || selected || !retry_untouched(d,plan,slot*128+j,wanted,&actual))))
                 return false;
         }
     }
