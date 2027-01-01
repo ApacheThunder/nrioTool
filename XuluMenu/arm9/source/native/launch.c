@@ -5,6 +5,7 @@
 #include "b7-cache.h"
 #include "b7-auto.h"
 #include <fat.h>
+#include <unistd.h>
 #include <errno.h>
 #include "../../nrio-driver/nand/checked_read.h"
 #include "rom-map.h"
@@ -30,6 +31,29 @@
 #include "../../nrio-driver/ftl/state.h"
 #include "../../nrio-driver/card/bus.h"
 #include "../../nrio-driver/nand/page.h"
+
+// Keep DS filesystem access and raw map translation on the same NRIO
+// state. The embedded DLDI remains available to child homebrew. Leave
+// foreign DLDI devices and the separate recovery bridge on their own mounts.
+static bool linked_ds;
+#ifdef XULU_MENU
+bool xulu_mount_ds_cart(void)
+{
+    static const DISC_INTERFACE cart = {
+        .ioType = 'N' | ('R' << 8) | ('I' << 16) | ('O' << 24),
+        .features = FEATURE_MEDIUM_CANREAD | FEATURE_MEDIUM_CANWRITE | FEATURE_SLOT_NDS,
+        .startup = DLDI_Startup, .isInserted = DLDI_IsInserted,
+        .readSectors = DLDI_ReadSectors, .writeSectors = DLDI_WriteSectors,
+        .clearStatus = DLDI_ClearStatus, .shutdown = DLDI_Shutdown,
+    };
+    const DISC_INTERFACE *driver = dldiGetInternal();
+    linked_ds=false;
+    if (!driver || driver->ioType!=cart.ioType) return fatInitDefault();
+    sysSetCardOwner(BUS_OWNER_ARM9);
+    linked_ds=fatMountSimple("fat",&cart) && chdir("fat:/")==0;
+    return linked_ds;
+}
+#endif
 
 static bool read_sector(void *context, uint32_t lba, uint8_t out[512])
 {
@@ -882,7 +906,7 @@ void xulu_launch_homebrew(const char *path, int argc, const char **argv)
             return;
         }
         if (st.st_size >= 0x8200) {
-            slot = prepare_b7_map(path, &st, false, false, false, false);
+            slot = prepare_b7_map(path, &st, linked_ds, false, false, false);
             // Don't silently let an updater use a stale mapping.
             if (!slot && !confirm_launch_without_b7()) return;
         }
@@ -966,7 +990,7 @@ void xulu_launch_native_game(const char *path)
     const enum xulu_stage_result saved = nand_id ? XULU_STAGE_READY : xulu_prepare_retail_save(path, save_type, false, &overlay);
     if (saved == XULU_STAGE_CANCELLED) return;
     if (saved != XULU_STAGE_READY) goto prompt;
-    stock_slot = prepare_b7_map(path, &st, false, overlay, true, false);
+    stock_slot = prepare_b7_map(path, &st, linked_ds, overlay, true, false);
     if (stock_slot) {
         // Stock selects the verified map and final save mode on ARM9,
         // then the ARM7 loader reads the table and opens the raw ROM path.

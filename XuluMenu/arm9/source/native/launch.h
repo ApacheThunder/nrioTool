@@ -11,6 +11,7 @@ bool xulu_stock_browser_init(void);
 enum xulu_slot1_init { XULU_SLOT1_INIT_SKIPPED, XULU_SLOT1_INIT_OK, XULU_SLOT1_INIT_FAILED };
 enum xulu_slot1_init xulu_stock_slot1_init(bool from_nand);
 bool xulu_stock_stage1_commands(uint32_t setup_word);
+bool xulu_mount_ds_cart(void);
 bool xulu_finish_pending_native_save(void);
 enum xulu_stage_result { XULU_STAGE_ERROR, XULU_STAGE_READY, XULU_STAGE_CANCELLED };
 bool xulu_confirm_unpatched(void);

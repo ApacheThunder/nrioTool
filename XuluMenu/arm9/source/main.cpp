@@ -457,7 +457,7 @@ int main(void) {
 		for (;;) swiWaitForVBlank();
 	}
 	// We are already the selected file. Never dispatch back to uDisk.
-	if (xulu_stock_browser_init() && fatInitDefault()) {
+	if (xulu_stock_browser_init() && xulu_mount_ds_cart()) {
 		browser::readState();
 		return FileBrowser();
 	}

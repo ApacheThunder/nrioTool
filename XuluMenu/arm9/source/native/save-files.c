@@ -268,6 +268,9 @@ static bool pending(void *p, bool *exists)
 #endif
         return true;
     }
+#ifdef XULU_MENU
+    XULU_STEP("Reading save record...");
+#endif
     if (!read_record(&c->owner)) return false;
     c->bound=true;
     // Stock completion markers are empty or exactly one zero sector.
@@ -441,6 +444,7 @@ static bool mark_pending(void *p)
 
 static bool publish_save(void *p, const void *data, size_t bytes)
 {
+    XULU_STEP("Writing previous save...");
     const struct save_context *c = p;
     char target[XULU_SAVE_PATH_BYTES + sizeof(XULU_SAVE_DEVICE) - 1];
     snprintf(target, sizeof(target), XULU_SAVE_DEVICE "%s", c->path);
@@ -471,6 +475,9 @@ static bool publish_save(void *p, const void *data, size_t bytes)
 
 static bool clear_pending(void *p)
 {
+#ifdef XULU_MENU
+    XULU_STEP("Closing save record...");
+#endif
     return release_owner(p,NULL);
 }
 
@@ -1280,7 +1287,9 @@ enum xulu_stage_result xulu_stage_launch_save(const char *rom, const struct xulu
         return begin_banked(rom,overlay);
 #endif
     }
-    if (mkdir("fat:/dsystem", 0777) && errno != EEXIST) return XULU_STAGE_ERROR;
+    // A pending record was just read from this directory. Only initial
+    // save creation can require a new directory.
+    if (!exists && mkdir("fat:/dsystem", 0777) && errno != EEXIST) return XULU_STAGE_ERROR;
     uint8_t *first = malloc(XULU_STOCK_SRAM_BYTES), *second = malloc(XULU_STOCK_SRAM_BYTES);
     if (!first || !second) {
         free(first);
@@ -1295,6 +1304,9 @@ enum xulu_stage_result xulu_stage_launch_save(const char *rom, const struct xulu
     // Keep that mode across readback and retries. The retail loader
     // selects the actual game's mode later, before entering the game.
     const bool uses_sram = exists || standard;
+#ifdef XULU_MENU
+    if (exists) XULU_STEP("Selecting save memory...");
+#endif
     if (uses_sram && !xulu_sram_select_standard_eeprom(bus)) {
         puts("Could not initialize menu save mode.");
         free(first);
@@ -1332,7 +1344,7 @@ enum xulu_stage_result xulu_stage_launch_save(const char *rom, const struct xulu
         result = keep_unmatched_save(&c, first, second)
                  ? XULU_SAVE_OK : XULU_SAVE_COMMIT_FAILED;
     } else {
-        if (exists) XULU_STEP("Writing previous save...");
+        if (exists) XULU_STEP("Reading save memory...");
         result = exists ? xulu_save_finish(&io, first, second, XULU_STOCK_SRAM_BYTES)
                         : XULU_SAVE_OK;
     }
