@@ -75,6 +75,48 @@ inline bool stock(const char *path) {
     }
     return !fclose(f) && ok;
 }
+// Stock 2.56 permits in-place artwork changes. Pin the entire executable,
+// header, NitroFS tables, BMP headers, settings, database and padding.
+// Only the checksummed v1 banner and bitmap pixels/palette may vary.
+inline bool stockSkin(const char *path, size_t bytes) {
+    if (bytes!=0x140000) return false;
+    static constexpr struct Range { unsigned begin, end; uint32_t crc; } fixed[]={
+        {0,0xd7c00,0x711832c7}, {0xd7c04,0xd7c20,0x807077e9},
+        {0xd8440,0xd8636,0x52fee757}, {0xfc636,0xfc836,0xc6e01807},
+        {0x120836,0x123236,0x920ab706}, {0x124636,0x140000,0x5ed9e901}
+    };
+    FILE *f=fopen(path,"rb");
+    if (!f) return false;
+    static uint8_t buf[2048];
+    bool ok=true;
+    for (const auto &range:fixed) {
+        if (fseek(f,range.begin,SEEK_SET)) { ok=false; break; }
+        uint32_t crc=UINT32_MAX;
+        for (unsigned left=range.end-range.begin;left;) {
+            unsigned n=left<sizeof(buf)?left:sizeof(buf);
+            if (fread(buf,1,n,f)!=n) { ok=false; break; }
+            crc=nrio_update_crc32(crc,buf,n);
+            left-=n;
+        }
+        if (!ok || (crc^UINT32_MAX)!=range.crc) { ok=false; break; }
+    }
+    if (ok) {
+        ok=!fseek(f,0xd7c00,SEEK_SET) && fread(buf,1,32,f)==32 && buf[0]==1 && !buf[1];
+        unsigned expected=buf[2]|(buf[3]<<8), crc=0xffff;
+        for (unsigned left=0x820;ok && left;) {
+            unsigned n=left<sizeof(buf)?left:sizeof(buf);
+            if (fread(buf,1,n,f)!=n) { ok=false; break; }
+            for (unsigned i=0;i<n;i++) {
+                crc^=buf[i];
+                for (unsigned j=0;j<8;j++) crc=(crc>>1)^((crc&1)?0xa001:0);
+            }
+            left-=n;
+        }
+        ok=ok && crc==expected;
+    }
+    return !fclose(f) && ok;
+}
+
 // Match complete images, including the boot code outside the three
 // resources used for bank support. Never infer the version from a name.
 inline bool identifyStock(const char *path, nrio_file_id bundled, nrio_file_id &found)
@@ -85,7 +127,7 @@ inline bool identifyStock(const char *path, nrio_file_id bundled, nrio_file_id &
         const bool archived =
             (actual.bytes == 0x140000 && (actual.crc == 0x1dc78c29 || actual.crc == 0xeb9a248c)) ||
             (actual.bytes == 0x100000 && (actual.crc == 0xb20bc417 || actual.crc == 0x721c4854));
-        if (!archived || !stock(path)) return false;
+        if (archived ? !stock(path) : !stockSkin(path,actual.bytes)) return false;
     }
     found = actual;
     return true;

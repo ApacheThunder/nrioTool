@@ -505,6 +505,29 @@ int main(int argc,char **argv) {
         fresh(name);
         put(live,menu); put(backup,original); put(sdBackup,original);
     };
+    seed("restore-skin");
+    string skin=original;
+    skin[0xd8636]^=1;
+    skin[0xfc836]^=1;
+    skin[0x123236]^=1;
+    skin[0xd7c20]^=1;
+    unsigned bannerCrc=0xffff;
+    for (unsigned i=0xd7c20;i<0xd8440;i++) {
+        bannerCrc^=(unsigned char)skin[i];
+        for (int j=0;j<8;j++) bannerCrc=(bannerCrc>>1)^((bannerCrc&1)?0xa001:0);
+    }
+    skin[0xd7c02]=bannerCrc&255;skin[0xd7c03]=bannerCrc>>8;
+    put(backup,skin);put(sdBackup,skin);
+    review();
+    for (unsigned off:{0x20,0x400,0xcca00,0xd7800,0xd7a00,0xd7c20,0xd8601,0x120a00,0x120e00}) {
+        string bad=skin;bad[off]^=1;
+        put(backup,bad);put(sdBackup,bad);
+        assert(reviewRestore(plan) && readFile(live)==menu);
+    }
+    put(backup,skin);put(sdBackup,skin);
+    review();assert(!restoreStock(plan) && readFile(live)==skin);
+    assert(!strcmp(finishRestore(plan),"Stock XMenu restored. Verified."));
+    puts("PASS stock skin restore, executable, table, banner and settings validation");
     seed("restore");
     put(journal,string(512,0)); put(testBoot,"unrelated");
     put(XuluConfig::live,"Theme=Blue\nAutoXMenu=0\n");

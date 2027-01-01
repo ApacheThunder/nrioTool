@@ -328,8 +328,10 @@ to get past a warning.
    versions and no cart copy, the tool cannot select a version safely. Besides bundled stock,
    the verified archives include MK5 2.56 (`1DC78C29`), DS Fire Link 2.55
    (`EB9A248C`), DS Linker 2.55 (`B20BC417`) and N-Card 2.55 v27
-   (`721C4854`). Custom builds can pass the
-   three-resource check and still fail this stricter check.
+   (`721C4854`). The bundled layout also accepts custom banner artwork with a valid
+   banner checksum and in-place skin bitmap changes. The program code,
+   filesystem tables, bitmap headers, settings and save database must still
+   match. The three-resource check alone cannot authorize a restore.
 2. Press **B** to cancel without writing. To proceed, keep power connected,
    release the selection button and press **A** again. The tool verifies
    a copy of the installed XuluMenu at `sd:/nrioFiles/XXXXXXXX.XUL`,
