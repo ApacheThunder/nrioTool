@@ -25,6 +25,7 @@
 #include <new>
 #include <dirent.h>
 #include <errno.h>
+#include <zlib.h>
 #include "browser-state.h"
 #include "cheats.h"
 #include "save-library.h"
@@ -457,6 +458,42 @@ static int incompleteReview(const char *name,XuluNdsKind kind,bool *dsOnce,bool 
     return 1;
 }
 
+// The winter scene in one English revision-zero dump stalls on a
+// damaged model. Check only its 16 KiB chunk. A matching XOV entry is
+// advisory here; the loader verifies the entire overlay before mapping.
+static bool winterMismatch(const char *name) {
+    constexpr unsigned chunk=0x3657, size=16384;
+    constexpr uint32_t bad=0x365c6704, good=0xddfb89fc;
+    FILE *f=fopen(name,"rb");
+    if (!f) return false;
+    uint8_t *data=(uint8_t *)malloc(size);
+    bool warn=data && !fseek(f,chunk*size,SEEK_SET) && fread(data,1,size,f)==size &&
+              crc32(0,data,size)==bad;
+    fclose(f);
+    size_t n=strlen(name);
+    char path[256];
+    if (warn && n>4 && n<sizeof path && name[n-4]=='.') {
+        memcpy(path,name,n-4);
+        memcpy(path+n-4,".XOV",5);
+        f=fopen(path,"rb");
+        if (f) {
+            const uint32_t *m=(const uint32_t *)data;
+            if (fread(data,1,size,f)==size && m[0]==0x31564f58 && m[2]<=640 &&
+                m[size/4-1]==crc32(0,data,size-4)) {
+                for (unsigned i=0;i<m[2];i++) {
+                    if (m[4+3*i]!=chunk || m[5+3*i]!=bad || m[6+3*i]!=good) continue;
+                    if (!fseek(f,(i+1)*size,SEEK_SET) && fread(data,1,size,f)==size &&
+                        crc32(0,data,size)==good) warn=false;
+                    break;
+                }
+            }
+            fclose(f);
+        }
+    }
+    free(data);
+    return warn;
+}
+
 // Advisory checks before leaving the picker. The loader still validates
 // the selected file independently and never uses these values as a map.
 bool browserLaunchReview(const char *name, bool *dsOnce,bool graphics) {
@@ -469,17 +506,16 @@ bool browserLaunchReview(const char *name, bool *dsOnce,bool graphics) {
     if (review) return review>0;
     if (dualCandidate(b,view->fileBytes)) {
         bool useDS=!isDSiMode() || forceDS(name);
-        if (!useDS && dsOnce && kind==XULU_NDS_TWL_ENHANCED && !memcmp(b.gameCode,"IRDO",4)) {
-            drawMenu("White 2 launch mode","A  DS once    X  DSi    B  Back",nullptr);
-            option(0,"English White 2, revision 0",nullptr,false);
-            option(2,"DSi may freeze after naming",nullptr,true);
-            option(3,"your rival. DS is recommended.",nullptr,false);
-            option(5,prefs.value[SeparateDSiSaves]?"DS uses the separate DS save.":"Both modes share your save.",nullptr,false);
-            option(6,"Set DS in Game Info to skip.",nullptr,false);
+        if (kind==XULU_NDS_TWL_ENHANCED && !memcmp(b.gameCode,"IRDO",4) &&
+            winterMismatch(name)) {
+            drawMenu("White 2 winter data","A  Continue    B  Back",nullptr);
+            option(0,"Winter scene data mismatch",nullptr,true);
+            option(2,"May freeze after rival naming.",nullptr,false);
+            option(3,"Check your game backup.",nullptr,false);
+            option(5,"A verified .XOV can fix this.",nullptr,false);
             int answer;
-            do { answer=input(KEY_X)&(KEY_A|KEY_X|KEY_B); } while (!answer);
-            if (answer!=KEY_A && answer!=KEY_X) return false;
-            useDS=answer==KEY_A;
+            do { answer=input()&(KEY_A|KEY_B); } while (!answer);
+            if (answer!=KEY_A) return false;
         }
         if(dsOnce)*dsOnce=useDS;
         return true;
@@ -581,6 +617,7 @@ const char *browserLaunchMode(const char *name) {
     if(dual) strcpy(mapping,"2 x 256 MiB");
     else snprintf(mapping,sizeof mapping,"%u chunks",chunks);
     const char *repairs=repairFiles(name);
+    const bool winter=dual && !memcmp(b.gameCode,"IRDO",4) && winterMismatch(name);
     const unsigned dsType=xulu_launch_selector(name,b.gameCode);
     const char *types[]={"None","EEP 4 Kbit","EEP 64/512K","Flash 2 Mbit","Flash 4 Mbit"};
     const bool bw=nativeBW(name,b,view->fileBytes);
@@ -598,7 +635,7 @@ const char *browserLaunchMode(const char *name) {
         bool enhanced=only?candidate:canChoose && !ds;
         unsigned type=dsType;
         const char *warning=dual?(type!=4?"Needs Flash 4 Mbit":
-            enhanced && !memcmp(b.gameCode,"IRDO",4)?"DS recommended for White 2":nullptr):gameWarning(view->fileBytes,only,b.nand,enhanced,type,bw,name);
+            winter?"Check winter scene data":nullptr):gameWarning(view->fileBytes,only,b.nand,enhanced,type,bw,name);
         strcpy(save,name);
         char *ext=strrchr(save,'.');
         if (!ext) return "Invalid filename";
