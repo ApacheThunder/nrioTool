@@ -61,20 +61,33 @@ enum nrio_file_result nrio_write_new_file(const char *destination, const char *t
     if (result != NRIO_FILE_OK) return result;
     if (unused_path(temporary) != NRIO_FILE_OK) return NRIO_FILE_ERROR;
     FILE *out = fopen(temporary, "wb");
-    if (!out) return NRIO_FILE_ERROR;
+    if (!out) return errno == ENOSPC ? NRIO_FILE_NO_SPACE : NRIO_FILE_ERROR;
 #ifdef ARM9
     const bool menu = !strcmp(temporary,"cart:/XULU.TMP") && nrio_menu_begin();
 #endif
+    errno = 0;
     bool ok = write(context, out);
-    if (fclose(out)) ok = false;
+    int failure = ok ? 0 : errno;
+    if (fclose(out)) {
+        if (ok) failure = errno;
+        ok = false;
+    }
 #ifdef ARM9
-    if (menu && !nrio_menu_end()) return NRIO_FILE_ERROR;
+    // The mounted driver rejects further I/O after a failed FAT flush.
+    // Leave any staging file for the next clean mount.
+    if (menu && !nrio_menu_end()) return NRIO_FILE_FLUSH_FAILED;
 #endif
-    if (ok) ok = nrio_file_matches(temporary, expected);
-    if (ok) ok = unused_path(destination) == NRIO_FILE_OK && rename(temporary, destination) == 0;
     if (!ok) {
         remove(temporary);
-        return NRIO_FILE_ERROR;
+        return failure == ENOSPC ? NRIO_FILE_NO_SPACE : NRIO_FILE_ERROR;
+    }
+    if (!nrio_file_matches(temporary, expected)) {
+        remove(temporary);
+        return NRIO_FILE_VERIFY_FAILED;
+    }
+    if (unused_path(destination) != NRIO_FILE_OK || rename(temporary, destination)) {
+        remove(temporary);
+        return NRIO_FILE_RENAME_FAILED;
     }
     return NRIO_FILE_OK;
 }
@@ -84,7 +97,8 @@ struct file_input { FILE *file; size_t bytes; };
 static bool copy_file_stream(void *input, FILE *out)
 {
     struct file_input *source = input;
-    uint8_t buffer[2048];
+    // ARM9 also needs stack space for libfat and the linked NAND driver.
+    static uint8_t buffer[2048] __attribute__((aligned(4)));
     size_t remaining = source->bytes;
     while (remaining) {
         size_t chunk = remaining < sizeof(buffer) ? remaining : sizeof(buffer);

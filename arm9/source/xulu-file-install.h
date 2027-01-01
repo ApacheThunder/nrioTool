@@ -174,6 +174,49 @@ inline const char *menuStatus(nrio_file_id menu, nrio_file_id &installed) {
     return stock(live) ? "Stock XMenu" : "Unknown menu";
 }
 
+// Only installer staging names may be reclaimed. Never unlink the live
+// menu, rollback or a nonempty file on the strength of its name alone.
+inline int stagingFile(const char *path) {
+    struct stat st;
+    if (stat(path,&st)) return errno==ENOENT ? 0 : -1;
+    if (!S_ISREG(st.st_mode)) return -1;
+    if (st.st_size!=0) return 1;
+    if (unlink(path) || present(path)!=0) return -1;
+    showStep("Cleared empty staging file.");
+    return 0;
+}
+
+inline const char *stageMenu(nrio_file_id menu) {
+    constexpr const char *temp="cart:/XULU.TMP";
+    const int ready=stagingFile(staged);
+    if (ready<0) return "Cannot check XULU.NEW.\nRun Check Cart.";
+    if (ready && !nrio_file_matches(staged,menu)) return "Check XULU.NEW on cart.";
+    const int pending=stagingFile(temp);
+    if (pending<0) return "Cannot check XULU.TMP.\nRun Check Cart.";
+    if (pending) {
+        if (ready || !nrio_file_matches(temp,menu))
+            return "XULU.TMP kept on cart.\nMove it to SD, then retry.\nKeep xmenu.dat.";
+        if (present(staged)!=0 || rename(temp,staged))
+            return "Cannot rename XULU.TMP.\nKeep xmenu.dat and retry.";
+        showStep("Resuming verified XULU.TMP.");
+    } else if (!ready) {
+        switch (nrio_copy_new_file(source,staged,temp,menu)) {
+        case NRIO_FILE_OK: break;
+        case NRIO_FILE_NO_SPACE:
+            return "Cart reports no space.\nCheck free space and root\ndirectory slots. Keep xmenu.dat.";
+        case NRIO_FILE_FLUSH_FAILED:
+            return "Cart write or FAT sync failed.\nReopen and run Check Cart.\nKeep xmenu.dat.";
+        case NRIO_FILE_VERIFY_FAILED:
+            return "Menu copy failed readback.\nRun Check Cart. Keep xmenu.dat.";
+        case NRIO_FILE_RENAME_FAILED:
+            return "Cannot stage XULU.NEW.\nCheck the cart root directory.\nKeep xmenu.dat.";
+        default:
+            return "Menu copy failed.\nCheck SD and cart access.\nKeep xmenu.dat.";
+        }
+    }
+    return ready || nrio_file_matches(staged,menu) ? nullptr : "Check XULU.NEW on cart.";
+}
+
 inline const char *install(nrio_file_id menu, bool *verified=nullptr) {
     if (verified) *verified=false;
     static XuluConfig config{};
@@ -228,7 +271,8 @@ inline const char *install(nrio_file_id menu, bool *verified=nullptr) {
     if (updating && needStock) {
         snprintf(rollback,sizeof rollback,"sd:/nrioFiles/PREVIOUS/%08lX.DAT",(unsigned long)old.crc);
         if (!directory("sd:/nrioFiles/PREVIOUS") ||
-            (!present(rollback) && nrio_copy_new_file(live,rollback,"sd:/nrioFiles/XPR.TMP",old)!=NRIO_FILE_OK) ||
+            (!present(rollback) && (stagingFile("sd:/nrioFiles/XPR.TMP") ||
+             nrio_copy_new_file(live,rollback,"sd:/nrioFiles/XPR.TMP",old)!=NRIO_FILE_OK)) ||
             !nrio_file_matches(rollback,old))
             return "Cannot back up old XuluMenu.\nCheck nrioFiles/PREVIOUS.\nCurrent menu unchanged.";
         showStep("Previous XuluMenu saved to SD.");
@@ -245,6 +289,7 @@ inline const char *install(nrio_file_id menu, bool *verified=nullptr) {
     }
     if (needStock) {
         if (present(cartPath)==0) {
+            if (stagingFile("cart:/DSYSTEM/XMB.TMP")) return "Check cart DSYSTEM/XMB.TMP.";
             auto result=fromStock ?
                 nrio_copy_new_file(live,cartPath,"cart:/DSYSTEM/XMB.TMP",original) :
                 nrio_write_new_file(cartPath,"cart:/DSYSTEM/XMB.TMP",original,bundled,nullptr);
@@ -261,9 +306,13 @@ inline const char *install(nrio_file_id menu, bool *verified=nullptr) {
         sdPath=stockPath(original,alternate);
     }
     const bool createSD=present(sdPath)==0;
-    if (createSD &&
-        nrio_copy_new_file(cartPath,sdPath,"sd:/nrioFiles/XMB.TMP",original)!=NRIO_FILE_OK)
-        return "Cannot save stock menu to SD.\nCheck free space and write\naccess, then retry.";
+    if (createSD) {
+        const char *temp="sd:/nrioFiles/XMB.TMP";
+        if (stagingFile(temp)) return "Check SD nrioFiles/XMB.TMP.";
+        const auto result=nrio_copy_new_file(cartPath,sdPath,temp,original);
+        if (result==NRIO_FILE_NO_SPACE) return "SD reports no space.\nKeep xmenu.dat and retry.";
+        if (result!=NRIO_FILE_OK) return "SD stock backup failed.\nCheck SD and cart access.";
+    }
     if (!nrio_file_matches(sdPath,original))
         return "SD backup conflict or error.\nKeep both files. No menu swap.";
 
@@ -274,10 +323,7 @@ inline const char *install(nrio_file_id menu, bool *verified=nullptr) {
     showStep(updating ? "Updating xmenu.dat..." : "Installing xmenu.dat...");
     // Resume a verified staged image after an interrupted rename.
     if (exists && present(previous)!=0) return "Check XULU.OLD on cart.";
-    if (!present(staged) &&
-        nrio_copy_new_file(source,staged,"cart:/XULU.TMP",menu)!=NRIO_FILE_OK)
-        return "Cannot copy the new menu.\nCheck cart space and retry.\nCurrent menu unchanged.";
-    if (!nrio_file_matches(staged,menu)) return "Check XULU.NEW on cart.";
+    if (const char *error=stageMenu(menu)) return error;
     // Copying the new menu may take long enough for storage to change.
     if (!nrio_file_matches(cartPath,original) || !nrio_file_matches(sdPath,original))
         return "Stock backup changed.\nMenu not replaced.";

@@ -41,7 +41,7 @@ for spec in 120:12:64 512:16 1024:16 2032:16:64 2048:32; do
     IFS=: read -r mib fat sectors <<< "$spec"
     cluster=()
     if [[ -n $sectors ]]; then cluster=(-s "$sectors"); fi
-    for start in first stock missing unknown; do
+    for start in interrupted-copy first stock missing unknown; do
         truncate -s 0 cart.img sd.img
         truncate -s "${mib}M" cart.img
         truncate -s 128M sd.img
@@ -57,10 +57,14 @@ for spec in 120:12:64 512:16 1024:16 2032:16:64 2048:32; do
         if [[ $start == missing || $start == unknown ]]; then
             phases=("$start" "review-$start")
         fi
+        if [[ $start == interrupted-copy ]]; then
+            phases=(interrupted-copy retry-copy review-copy)
+        fi
         for phase in "${phases[@]}"; do
             opts=loop,nosuid,nodev,noexec
             case "$phase" in repeat*|review-*|stock-check) opts+=,ro ;; esac
             for vol in cart sd; do mount -t vfat -o "$opts" "$vol.img" "$vol:"; done
+            if [[ $phase == retry-copy ]]; then df -B1 cart:; fi
             ./test "$rom" "$t/stock" "$phase" "$prior"
             for vol in cart sd; do
                 umount "$vol:"

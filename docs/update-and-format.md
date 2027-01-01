@@ -283,6 +283,18 @@ booting the cart again.
 - If the backup is unfamiliar or differs from the stock menu being replaced, nrioTool keeps it, shows a warning and puts the verified stock copy in `cart:/DSYSTEM/MENUS/`. A different SD backup is also preserved, with the new copy under `sd:/nrioFiles/MENUS/`.
 - This version includes the 4 Mbit save resources. An unrecognized `XMENU.BAK` can still prevent stock restoration. Keep a copy of that file before replacing it with a verified stock menu. Check **XuluMenu → Status** for **Resources OK**.
 
+### Retry an interrupted menu copy
+
+Keep `xmenu.dat` in place. Reopen nrioTool and choose **Install XuluMenu** again.
+An update clears empty installer staging files and reuses a complete
+`XULU.TMP` or `XULU.NEW` only if it matches the bundled menu. If nrioTool
+reports an unfamiliar temporary file, preserve it on SD before retrying.
+Leave `XULU.OLD` in place if a previous swap was interrupted.
+
+If the cart reports no space despite free bytes, check for a full root
+directory on FAT12 or FAT16. For a write, FAT sync or verification error,
+reopen nrioTool and run **Check Cart** before retrying.
+
 ### If a backup check fails during a menu update
 
 - **Stock backup changed** means the installer stopped before replacing

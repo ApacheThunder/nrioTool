@@ -15,6 +15,10 @@ extern "C" FILE *__real_fopen(const char *,const char *);
 extern "C" FILE *__wrap_fopen(const char *path,const char *mode) {
     assert(!readOnly || !strcmp(mode,"rb"));
     if (denyBackupRead && !strcmp(path,backup)) { errno=EIO;return nullptr; }
+    if (!strcmp(path,"cart:/XULU.TMP") && !strcmp(mode,"wb") && (fault==11 || fault==12)) {
+        errno=fault==11 ? ENOSPC : EIO;
+        return nullptr;
+    }
     return __real_fopen(path,mode);
 }
 extern "C" int __real_mkdir(const char *,mode_t);
@@ -30,6 +34,7 @@ extern "C" int __wrap_unlink(const char *path) {
 extern "C" int __real_rename(const char *,const char *);
 extern "C" int __wrap_rename(const char *from,const char *to) {
     assert(!readOnly);
+    if (fault==13 && !strcmp(to,staged)) {errno=EIO;return -1;}
     if (fault==7 && !strcmp(to,staged)) {
         // SD interrupted while the replacement file was being staged.
         int rc=__real_rename(from,to);
@@ -165,6 +170,27 @@ int main(int argc,char **argv) {
         plan.from=backup;
         assert(nrio_asset_info(NRIO_ASSET_XMENU,&plan.stockId.bytes,&plan.stockId.crc));
         snprintf(plan.rollback,sizeof(plan.rollback),"sd:/nrioFiles/%08lX.XUL",(unsigned long)id.crc);
+        if (phase=="interrupted-copy" || phase=="retry-copy" || phase=="review-copy") {
+            if (phase=="interrupted-copy") {
+                assert(directory("cart:/DSYSTEM") && directory("sd:/nrioFiles"));
+                put(source,menu);put(live,earlier);put(backup,original);put(sdBackup,original);
+                put(ds,string(524288,'D'));put(database,selectors);
+                put("cart:/XULU.TMP","");put("cart:/OTHER.TMP","");
+                return 0;
+            }
+            if (phase=="retry-copy") {
+                assert(readFile(live)==earlier && readFile("cart:/XULU.TMP").empty());
+                run("XuluMenu updated and verified.");
+            } else {
+                readOnly=true;
+                run("XuluMenu already installed.");
+            }
+            assert(!present("cart:/XULU.TMP") && readFile("cart:/OTHER.TMP").empty());
+            assert(readFile(live)==menu && readFile(backup)==original && readFile(sdBackup)==original);
+            assert(readFile(ds)==string(524288,'D') && readFile(database)==selectors);
+            assert(!present(staged) && !present(previous));
+            return 0;
+        }
         if (phase=="missing" || phase=="unknown" || phase=="review-missing" || phase=="review-unknown") {
             const bool missing=phase.find("missing")!=string::npos;
             if (phase.find("review-")==0) {
@@ -431,6 +457,34 @@ int main(int argc,char **argv) {
     puts("PASS manual upgrade, distinct result and backup recheck failure");
     fresh("damaged");fault=2;put(live,original);run("Menu verification failed.");
     assert(readFile(live)==original && readFile(backup)==original);
+    constexpr const char *tmp="cart:/XULU.TMP";
+    fresh("empty-temp");put(live,prior);put(tmp,"");put(staged,"");
+    put("sd:/nrioFiles/XPR.TMP","");put("sd:/nrioFiles/XMB.TMP","");put("cart:/DSYSTEM/XMB.TMP","");
+    run("XuluMenu updated and verified.");
+    assert(readFile(live)==menu && readFile(backup)==original && readFile(sdBackup)==original);
+    assert(!present(tmp) && !present(staged) && !present(previous));
+    fresh("verified-temp");put(live,prior);put(backup,original);put(tmp,menu);fault=11;
+    run("XuluMenu updated and verified.");
+    assert(readFile(live)==menu && !present(tmp) && !present(staged));
+    fresh("partial-temp");put(live,prior);put(backup,original);put(tmp,"partial");
+    run("XULU.TMP kept on cart.\nMove it to SD, then retry.\nKeep xmenu.dat.");
+    assert(readFile(tmp)=="partial" && readFile(live)==prior && !present(staged));
+    fresh("temp-directory");put(live,prior);put(backup,original);assert(!mkdir(tmp,0777));
+    run("Cannot check XULU.TMP.\nRun Check Cart.");
+    assert(present(tmp)<0 && readFile(live)==prior);
+    fresh("empty-rollback");put(live,prior);put(previous,"");put(tmp,"");
+    run("Check XULU.OLD on cart.");
+    assert(readFile(previous).empty() && readFile(tmp).empty() && readFile(live)==prior);
+    for (int error:{11,12,13}) {
+        fresh(("copy-failure-"+std::to_string(error)).c_str());
+        put(live,prior);put(backup,original);fault=error;
+        run(error==11 ? "Cart reports no space.\nCheck free space and root\ndirectory slots. Keep xmenu.dat." :
+            error==12 ? "Menu copy failed.\nCheck SD and cart access.\nKeep xmenu.dat." :
+                        "Cannot stage XULU.NEW.\nCheck the cart root directory.\nKeep xmenu.dat.");
+        assert(readFile(live)==prior && !present(previous) && !present(staged));
+        fault=0;run("XuluMenu updated and verified.");
+    }
+    puts("PASS empty staging cleanup, verified resume, unknown file preservation and copy errors");
     fresh("stale");put(live,original);put(staged,"not ours");run("Check XULU.NEW on cart.");
     assert(readFile(live)==original && readFile(staged)=="not ours");
     fresh("interrupted");put(previous,original);put(staged,menu);put(backup,original);

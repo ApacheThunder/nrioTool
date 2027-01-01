@@ -16,6 +16,10 @@ enum nrio_file_result {
     NRIO_FILE_EXISTS,
     NRIO_FILE_MISSING,
     NRIO_FILE_ERROR,
+    NRIO_FILE_NO_SPACE,
+    NRIO_FILE_FLUSH_FAILED,
+    NRIO_FILE_VERIFY_FAILED,
+    NRIO_FILE_RENAME_FAILED,
 };
 
 bool nrio_file_identify(const char *path, size_t limit, struct nrio_file_id *id);
