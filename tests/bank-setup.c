@@ -426,7 +426,13 @@ int main(int argc, char **argv)
     assert(!unlink(OLD));
     put(DB, starter, size);
     assert(strstr(inspect(), "No safe pair"));
-    puts("PASS unstable window, missing receipt, stranded initialized banks");
+    assert(!job.plan.pair.pages && strstr(job.review,"00400000"));
+    fresh(128,true);
+    memset(nand,0,sizeof nand);
+    assert(strstr(inspect(),"No empty bank") && !job.plan.pair.pages && !writes);
+    memset(nand,255,SETUP_BANK);
+    assert(strstr(inspect(),"Only one empty") && !job.plan.pair.pages && !writes);
+    puts("PASS unstable window, missing receipt, stranded initialized banks and incomplete pairs");
     if (argc >= 4) {
         fresh(128, true);
         assert(read_file(argv[2], nand, sizeof nand) == sizeof nand);

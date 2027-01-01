@@ -24,8 +24,12 @@ XuluMenu installer, snapshot tool and firmware actions remain separate.
 - **Two empty areas found.** No pair is registered and two erased regions
   qualified for review. The physical programming tests have yet to run.
   Back out with B unless this is an unregistered cart you intend to set up.
-- **No safe pair.** There is insufficient blank space or possible evidence
-  of an existing save. No occupied area is reclaimed.
+- **Possible old save** shows the address of the first area with save-like
+  metadata but no registration. Keep the original files and any backups of
+  this cart’s SAVETYPE.SDB. The marker alone cannot identify the game.
+- **No empty bank areas** or **Only one empty bank area** means fewer than
+  two complete regions are erased. Freeing space in the file browser will
+  not free reserved save banks. No occupied area is reclaimed.
 
 The registration keys are FEEFAB01 and FEEFAB02. They belong to the whole
 cart. Do not import another cartridge's addresses. An existing pair is

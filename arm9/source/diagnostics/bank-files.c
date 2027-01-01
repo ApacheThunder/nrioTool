@@ -182,8 +182,21 @@ const char *bank_inspect(const struct bank_device *d, struct bank_job *j, bank_p
     if (!bank_capture_region(d, j->image, false, progress) ||
         !bank_capture_region(d, j->image, true, progress))
         return "NAND or FTL read mismatch.";
-    if (!bank_plan_empty(d, j->image, &j->plan))
-        return "No safe pair. Data preserved.";
+    uint32_t possible_save;
+    if (!bank_plan_empty(d, j->image, &j->plan, &possible_save)) {
+        // A partial plan is neither a registered pair nor an offer to repair.
+        unsigned blank = j->plan.blank;
+        j->plan = (struct bank_plan){0};
+        if (possible_save) {
+            snprintf(j->review, sizeof j->review, "Possible old save at %08lX.\nKeep the original SAVETYPE.SDB.",
+                     (unsigned long)possible_save);
+            return "No safe pair. Data preserved.";
+        }
+        if (blank < 2)
+            return blank ? "Only one empty bank area.\nSetup needs two. Data kept."
+                         : "No empty bank areas.\nSetup needs two. Data kept.";
+        return "Cannot verify bank layout.\nData preserved.";
+    }
     return NULL;
 }
 
@@ -246,7 +259,7 @@ const char *bank_install(const struct bank_device *d, struct bank_job *j, bank_p
     struct bank_pair pair;
     if (!j->db || !j->image || !j->pattern || !j->work || j->bytes > SETUP_DB_MAX ||
         bank_registration(d, j->db, j->bytes, &pair) != UNREGISTERED ||
-        !bank_plan_empty(d, j->image, &plan) || memcmp(&plan, &j->plan, sizeof plan) ||
+        !bank_plan_empty(d, j->image, &plan, NULL) || memcmp(&plan, &j->plan, sizeof plan) ||
         !backup_files(j, false) || !idle() || info(NEW, NULL) != 0 || !original(j) ||
         !pattern(j->pattern) || !bank_capture_region(d, j->image, true, progress))
         return "Preflight changed. Stopped.";

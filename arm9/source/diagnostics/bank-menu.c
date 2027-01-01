@@ -240,7 +240,7 @@ void nrio_bank_menu(void)
         msg = bank_inspect(&d, &job, progress);
 #ifdef NRIO_BANK_REPLACE
         struct bank_move move = {0};
-        bool requested = job.review[0] && nrio_slot1_allowed();
+        bool requested = job.plan.pair.pages && job.review[0] && nrio_slot1_allowed();
         if (requested && !sdMounted)
             msg="Repair needs an SD backup.\nRun from the DSi SD.";
         else if (requested) {
@@ -310,7 +310,7 @@ const char *nrio_check_banks(char *details, size_t capacity)
             size_t used = strlen(details);
             snprintf(details + used, capacity - used, "\n%s", job.review);
         }
-    } else snprintf(details,capacity,"No confirmed bank pair.");
+    } else snprintf(details,capacity,"%s",job.review[0] ? job.review : "No confirmed bank pair.");
     bank_job_free(&job);
     return result ? result : "Banks unregistered.";
 }

@@ -179,8 +179,9 @@ bool bank_capture_region(const struct bank_device *d, uint8_t *image, bool compa
     return table_read(d, &check) && !memcmp(&marker, &check, sizeof check);
 }
 
-bool bank_plan_empty(const struct bank_device *d, const uint8_t *image, struct bank_plan *p)
+bool bank_plan_empty(const struct bank_device *d, const uint8_t *image, struct bank_plan *p, uint32_t *possible_save)
 {
+    if (possible_save) *possible_save = 0;
     if (!p || !image || !bank_geometry_ok(d))
         return false;
     *p = (struct bank_plan){.data_base = d->data_base, .table = d->table, .pair.pages = d->pages};
@@ -192,8 +193,10 @@ bool bank_plan_empty(const struct bank_device *d, const uint8_t *image, struct b
             for (unsigned j = 0; j < 128; j++) {
                 const uint8_t *s = area + j * SETUP_PAGE + BANK_PAGE;
                 if ((s[0] == 0x55 || s[2] == 0x55) && (s[1] == 0xaa || s[3] == 0xaa) &&
-                    (!s[7] || !s[11] || !s[15]))
+                    (!s[7] || !s[11] || !s[15])) {
+                    if (possible_save) *possible_save = BANK_FIRST + i * BANK_BYTES;
                     return false;
+                }
             }
             continue;
         }
