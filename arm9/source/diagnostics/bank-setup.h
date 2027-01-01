@@ -23,10 +23,11 @@ bool bank_geometry_ok(const struct bank_device *);
 bool bank_capture_region(const struct bank_device *, uint8_t *image, bool compare,
                          bank_progress_fn);
 bool bank_plan_empty(const struct bank_device *, const uint8_t *image, struct bank_plan *, uint32_t *possible_save);
+bool bank_plan_legacy(const struct bank_device *, const uint8_t *, struct bank_plan *);
 bool bank_verify_region(const struct bank_device *, const struct bank_plan *, const uint8_t *,
                         bank_progress_fn);
 bool bank_qualify_empty(const struct bank_device *, const struct bank_plan *,
-                        const uint8_t *pattern, uint8_t *work, bank_progress_fn);
+                        const uint8_t *pattern, uint8_t *work, bank_progress_fn, const uint8_t *legacy);
 bool bank_pair_check(const struct bank_device *, const struct bank_pair *,
                      enum bank_state states[2], uint8_t *work);
 bool nrio_bank_page(uint32_t, uint8_t *, uint8_t *);
@@ -40,6 +41,7 @@ struct bank_job {
     bool starter;
     char backup[32];
     char review[144];
+    bool legacy, legacy_confirmed;
 };
 bool bank_review_registered(const struct bank_device *, struct bank_job *);
 const char *bank_inspect(const struct bank_device *d, struct bank_job *job,

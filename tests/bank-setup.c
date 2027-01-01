@@ -199,6 +199,46 @@ int main(int argc, char **argv)
     assert(size == 9952);
     assert(!mkdir("init", 0700) && !chdir("init"));
     struct bank_pair p;
+    // A mounted modern volume may still carry the previous format's
+    // allocation records in the bank window. Never offer an ordinary setup.
+    fresh(128, true);
+    const char *window=getenv("NRIO_BANK_LEGACY");
+    if (window) {
+        assert(read_file(window,nand,sizeof nand)==sizeof nand);
+    } else {
+        memset(nand,0,sizeof nand);
+        for (unsigned slot=3;slot<=5;slot+=2) {
+            for (unsigned k=0;k<128;k++) {
+                uint8_t *s=nand+slot*SETUP_BANK+k*SETUP_PAGE+BANK_PAGE;
+                s[0]=4;s[1]=8;s[4]=8+slot;
+                memset(s+20,255,44);
+            }
+            nand[slot*SETUP_BANK+15]=3;
+        }
+    }
+    static uint8_t legacy[SETUP_REGION];
+    memcpy(legacy,nand,sizeof nand);
+    nand[3*SETUP_BANK+32]=0xff;
+    assert(inspect() && !job.legacy);
+    memcpy(nand,legacy,sizeof nand);
+    nand[3*SETUP_BANK+BANK_PAGE+20]=0;
+    assert(inspect() && !job.legacy);
+    memcpy(nand,legacy,sizeof nand);
+    nand[BANK_PAGE]=0x55;nand[BANK_PAGE+1]=0xaa;nand[BANK_PAGE+7]=0;
+    assert(inspect() && !job.legacy);
+    memcpy(nand,legacy,sizeof nand);
+    bank_job_free(&job);
+    plan();
+    assert(job.legacy && allowed[0]==0x4c0000 && allowed[1]==0x540000);
+    assert(bank_install(&device,&job,NULL) && !writes);
+    job.legacy_confirmed=true;
+    nand[5*SETUP_BANK+10]^=1;
+    assert(bank_install(&device,&job,NULL) && !writes);
+    memcpy(nand,legacy,sizeof nand);
+    assert(!bank_install(&device,&job,NULL) && bank_verify_install(&device,&job));
+    for (unsigned i=0;i<8;i++)
+        if(i!=3 && i!=5) assert(!memcmp(legacy+i*SETUP_BANK,nand+i*SETUP_BANK,SETUP_BANK));
+    puts("PASS legacy bank review, refusal, changed data, qualification and six adjacent regions preserved");
     for (unsigned pages = 64; pages <= 128; pages *= 2) {
         fresh(pages, true);
         uint32_t rows[] = {0xfeefab01, 0x400000, 0xfeefab02, 0x440000, 0xfeefab01, 0x480000};

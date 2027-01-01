@@ -184,6 +184,12 @@ const char *bank_inspect(const struct bank_device *d, struct bank_job *j, bank_p
         return "NAND or FTL read mismatch.";
     uint32_t possible_save;
     if (!bank_plan_empty(d, j->image, &j->plan, &possible_save)) {
+#if !defined(NRIO_BANK_INSPECT_ONLY) && (!defined(NRIO_BANK_REPLACE) || defined(NRIO_BANK_SETUP))
+        if (!possible_save && !j->plan.blank && bank_plan_legacy(d,j->image,&j->plan)) {
+            j->legacy=true;
+            return NULL;
+        }
+#endif
         // A partial plan is neither a registered pair nor an offer to repair.
         unsigned blank = j->plan.blank;
         j->plan = (struct bank_plan){0};
@@ -259,7 +265,8 @@ const char *bank_install(const struct bank_device *d, struct bank_job *j, bank_p
     struct bank_pair pair;
     if (!j->db || !j->image || !j->pattern || !j->work || j->bytes > SETUP_DB_MAX ||
         bank_registration(d, j->db, j->bytes, &pair) != UNREGISTERED ||
-        !bank_plan_empty(d, j->image, &plan, NULL) || memcmp(&plan, &j->plan, sizeof plan) ||
+        (j->legacy ? (!j->legacy_confirmed || !bank_plan_legacy(d,j->image,&plan)) :
+                     !bank_plan_empty(d,j->image,&plan,NULL)) || memcmp(&plan, &j->plan, sizeof plan) ||
         !backup_files(j, false) || !idle() || info(NEW, NULL) != 0 || !original(j) ||
         !pattern(j->pattern) || !bank_capture_region(d, j->image, true, progress))
         return "Preflight changed. Stopped.";
@@ -275,7 +282,7 @@ const char *bank_install(const struct bank_device *d, struct bank_job *j, bank_p
     if (!backup_files(j, false) || !idle() || !original(j) ||
         !same(NEW, j->db, j->bytes + 16))
         return "Staging changed. No bank erase.";
-    if (!bank_qualify_empty(d, &plan, j->pattern, j->work, progress))
+    if (!bank_qualify_empty(d, &plan, j->pattern, j->work, progress, j->legacy ? j->image : NULL))
         return "Bank test failed.\nKeep BANKNEW.TMP and SD copy.";
     // Verify the entire reserved window, including the six areas that
     // must have stayed unchanged. Only the new pair may differ.

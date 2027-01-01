@@ -27,9 +27,15 @@ XuluMenu installer, snapshot tool and firmware actions remain separate.
 - **Possible old save** shows the address of the first area with save-like
   metadata but no registration. Keep the original files and any backups of
   this cart’s SAVETYPE.SDB. The marker alone cannot identify the game.
+- **Old filesystem data found** offers a separate review on 128-page
+  carts when there are no blank banks. Two nearly zero areas with uniform
+  legacy allocation tags can be reused. This erases both old areas.
+  Press **B** if you still need to recover files from the old layout.
+  Keep the entire SD backup. If reads disagree, stop and keep the cart
+  unchanged.
 - **No empty bank areas** or **Only one empty bank area** means fewer than
   two complete regions are erased. Freeing space in the file browser will
-  not free reserved save banks. No occupied area is reclaimed.
+  not free reserved save banks. This screen does not offer reuse.
 
 The registration keys are FEEFAB01 and FEEFAB02. They belong to the whole
 cart. Do not import another cartridge's addresses. An existing pair is
@@ -48,7 +54,11 @@ cart first. Do not test on your only working cart.
    stops setup. Any live journal, overlay or interrupted setup also blocks it.
 2. The planner verifies a recognized 64- or 128-page erase geometry and the
    filesystem mapping table. It reads the reserved 4–6 MiB window twice
-   and chooses the first two fully erased 256 KiB areas, including spare bytes.
+   and prefers two fully erased 256 KiB areas, including spare bytes.
+   Legacy reuse requires matching reads of all pages and their spare bytes,
+   no detected save markers and a verified backup before erasure.
+   A legacy candidate can have at most two set bits in its 256 KiB data
+   area. This conservative limit comes from a DS-Linker capture.
 3. Review the proposed addresses. **B** cancels. Press **X** to review,
    release the buttons, then hold **L + R + A** for three seconds to approve. Keep the console powered throughout the operation.
 4. A new SD BANKnnn folder holds WINDOW.BIN (raw pages and spare), ORIGINAL.SDB

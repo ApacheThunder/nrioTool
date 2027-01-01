@@ -170,7 +170,9 @@ static const char *offer(struct bank_job *j)
     consoleClear();
     puts("4 Mbit setup / optional");
     describe(j);
-    puts("\nTwo empty areas found.\nX  Review setup    B  Back");
+    if (j->legacy)
+        puts("Old filesystem data found.\nTwo areas are nearly zero.\nX  Review reuse    B  Back");
+    else puts("\nTwo empty areas found.\nX  Review setup    B  Back");
     unsigned k;
     do {
         if (!nrio_slot1_allowed())
@@ -184,7 +186,9 @@ static const char *offer(struct bank_job *j)
     consoleClear();
     puts("First 4 Mbit bank setup\nExperimental NAND write.");
     describe(j);
-    puts("Test and register both banks.\nBackup to SD before writes.\nKeep power connected.\n"
+    if (j->legacy)
+        puts("Erase both old areas?\nOld data will be replaced.\nVerified SD backup first.\nHold L + R + A for 3 seconds.\nB cancels.");
+    else puts("Test and register both banks.\nBackup to SD before writes.\nKeep power connected.\n"
          "Release all buttons first.\nHold L + R + A for 3 seconds.\nB cancels.");
     do {
         if (!nrio_slot1_allowed()) return "Card changed.";
@@ -196,6 +200,7 @@ static const char *offer(struct bank_job *j)
     if (!confirm())
         return "Cancelled. No changes.";
     consoleClear();
+    j->legacy_confirmed = j->legacy;
     puts("Saving backup on SD...");
     if (!bank_backup(j))
         return "SD backup failed. Cart intact.";
@@ -257,7 +262,7 @@ void nrio_bank_menu(void)
 #else
         nrioTool_unmount_setup_cart();
 #endif
-        // Only a successful empty-window plan can enter first-time setup.
+        // Only a successful first-time plan can enter first-time setup.
         // A failed repair must never fall through to allocation.
         if (!msg && nrio_slot1_allowed()) {
 #if defined(NRIO_BANK_INSPECT_ONLY) || (defined(NRIO_BANK_REPLACE) && !defined(NRIO_BANK_SETUP))
@@ -311,6 +316,7 @@ const char *nrio_check_banks(char *details, size_t capacity)
             snprintf(details + used, capacity - used, "\n%s", job.review);
         }
     } else snprintf(details,capacity,"%s",job.review[0] ? job.review : "No confirmed bank pair.");
+    if (job.legacy) result="Old areas. Review in Saves.";
     bank_job_free(&job);
     return result ? result : "Banks unregistered.";
 }

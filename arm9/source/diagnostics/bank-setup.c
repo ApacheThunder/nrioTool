@@ -208,6 +208,37 @@ bool bank_plan_empty(const struct bank_device *d, const uint8_t *image, struct b
 }
 
 #if !defined(NRIO_BANK_INSPECT_ONLY) && (!defined(NRIO_BANK_REPLACE) || defined(NRIO_BANK_SETUP))
+// Some legacy filesystems left zero-filled allocation blocks in the
+// reserved window. Only consider uniform old tags, never directory pages,
+// mixed blocks, modern bank records or data-bearing areas. Even a few
+// isolated set bits require an explicit replacement review and backup.
+static bool legacy_zero_area(const uint8_t *area, unsigned slot)
+{
+    const uint8_t *tag = area + BANK_PAGE;
+    if ((tag[0] != 4 && tag[0] != 0x84) || tag[2] || tag[3] || tag[4] != 8 + slot ||
+        !blank(tag + 20, 44)) return false;
+    for (unsigned i=5; i<20; ++i) if (tag[i]) return false;
+    unsigned bits=0;
+    for (unsigned i=0; i<128; ++i, area+=SETUP_PAGE) {
+        if (memcmp(area+BANK_PAGE,tag,64)) return false;
+        for (unsigned k=0; k<BANK_PAGE; ++k)
+            for (unsigned v=area[k]; v; v&=v-1)
+                if (++bits>2) return false;
+    }
+    return true;
+}
+
+bool bank_plan_legacy(const struct bank_device *d, const uint8_t *image, struct bank_plan *plan)
+{
+    uint32_t possible;
+    if (!image || !plan || !bank_geometry_ok(d) || d->pages!=128 ||
+        bank_plan_empty(d,image,plan,&possible) || possible || plan->blank) return false;
+    for (unsigned i=0; i<8 && plan->blank<2; ++i)
+        if (legacy_zero_area(image+i*SETUP_BANK,i))
+            plan->pair.addr[plan->blank++]=BANK_FIRST+i*BANK_BYTES;
+    return plan->blank==2 && bank_layout(d,&plan->pair);
+}
+
 static void seed(raw_page *p)
 {
     memset(p, 255, sizeof *p);
@@ -232,8 +263,21 @@ static bool check_blank(const struct bank_device *d, uint32_t base)
     return true;
 }
 
+static bool check_source(const struct bank_device *d, uint32_t base, const uint8_t *image)
+{
+    if (!image) return check_blank(d,base);
+    unsigned slot=(base-BANK_FIRST)/BANK_BYTES;
+    const uint8_t *area=image+slot*SETUP_BANK;
+    static raw_page page;
+    if (!legacy_zero_area(area,slot)) return false;
+    for (unsigned i=0; i<128; ++i)
+        if (!d->read(base+i*BANK_PAGE,page.data,page.spare) ||
+            memcmp(&page,area+i*SETUP_PAGE,SETUP_PAGE)) return false;
+    return true;
+}
+
 bool bank_qualify_empty(const struct bank_device *d, const struct bank_plan *p,
-                        const uint8_t *pattern, uint8_t *work, bank_progress_fn progress)
+                        const uint8_t *pattern, uint8_t *work, bank_progress_fn progress, const uint8_t *legacy)
 {
     static raw_page desired, actual;
     if (!p || !pattern || !work || !bank_geometry_ok(d) || !d->erase || !d->program ||
@@ -241,14 +285,14 @@ bool bank_qualify_empty(const struct bank_device *d, const struct bank_plan *p,
         !bank_layout(d, &p->pair))
         return false;
     for (unsigned i = 0; i < 2; i++)
-        if (!check_blank(d, p->pair.addr[i]))
+        if (!check_source(d, p->pair.addr[i],legacy))
             return false;
     for (unsigned pass = 0; pass < 3; pass++)
         for (unsigned i = 0; i < 2; i++) {
             uint32_t base = p->pair.addr[i];
             if (progress)
                 progress(pass == 0 ? "Pattern" : pass == 1 ? "Inverse" : "Seed ECC", i + 1);
-            if (!pass && !check_blank(d, base))
+            if (!pass && !check_source(d, base,legacy))
                 return false;
             for (unsigned off = 0; off < BANK_BYTES; off += d->pages * BANK_PAGE)
                 if (!d->erase(base + off))
