@@ -32,6 +32,8 @@ firmware and menu files before applying the same patch again.
 3. Review the plan before confirming with **L + R + A**. On a direct-boot cart, the tool can install missing safe mode if it can verify a suitable area and boot route. **Secondary firmware is kept** means the existing secondary route is retained. If it warns that there is no secondary route, normal boot may not work until you set up uDisk. Cancel if you don’t have a plan for that.
 4. Wait for the verification screen, rerun Check Cart, then test normal boot through to uDisk or XuluMenu.
 
+**Uses six mapped chunks** means the replacement extends into a 16 KiB chunk already mapped after the installed ROM. nrioTool checks the extra bytes and both boot routes before writing. Cancel if your existing safe mode already boots correctly. On the 8 Gbit FPGA DS-Linker, restoring the cart’s own patched block 0 worked on hardware. The universal replacement on this layout has only been tested in emulation.
+
 ### Header checksum after an ARM7 patch
 
 The compact header CRC covers bytes `0x000–0x15D`. It includes the banner

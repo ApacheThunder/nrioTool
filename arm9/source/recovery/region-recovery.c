@@ -868,11 +868,18 @@ static bool save_undo_manifest(const char *directory, struct nrio_undo_manifest 
 struct safe_layout {
     struct verified_source route;
     uint32_t secondary_crc;
+    unsigned mapped_count;
 };
 
 static bool compact_layout(const struct safe_layout *layout, uint32_t sectors, uint32_t *result)
 {
     if (!same_primary_route(&layout->route, sectors)) return false;
+    // The previous header may describe fewer chunks than this installation.
+    for (unsigned i=0;i<layout->mapped_count;i++) {
+        uint32_t address;
+        if (!read_mapping(NRIO_RAW_PRIMARY_TABLE,i*MAP_BYTES,&address) ||
+            address!=layout->route.primary_map[i]) return false;
+    }
     struct nrio_boot_rom secondary = nrio_inspect_boot(NRIO_RAW_SECONDARY_TABLE, sectors);
     if ((secondary.kind != NRIO_BOOT_UDISK && secondary.kind != NRIO_BOOT_XULU &&
          secondary.kind != NRIO_BOOT_COMPACT) || !secondary.size ||
@@ -1103,6 +1110,8 @@ static bool run_plan(const char *root, const struct nrio_raw_info *info, uint8_t
         char body[224];
         snprintf(body, sizeof body, "!Replace safe mode?\nThe cart may fail to boot if\nthe ROM is incompatible.\n"
                  "Both boot maps stay in place.\n#Backup folder\n%s\nKeep power connected.", directory);
+        if (layout->mapped_count*MAP_BYTES >= layout->route.primary.size+MAP_BYTES)
+            snprintf(body,sizeof body,"!Use next mapped chunk?\nARM9 changes. Boot untested.\nKeep both boot maps.\n#Backup folder\n%s\nKeep power connected.",directory);
         nrio_disk_panel("Replace safe mode", body, false);
     }
     if (bios && mode == PLAN_WRITE) {
@@ -1878,17 +1887,28 @@ static void install_safe_replacement(const char *root, const struct nrio_raw_inf
         region_report("Unaligned ROM sections.\n");
         goto done;
     }
-    if (used > mapped_blocks * MAP_BYTES) {
+    // An early DS-Linker declares five chunks but already maps a sixth
+    // inside block 0. Never extend a map or infer space from NAND capacity.
+    const bool growing = used > mapped_blocks * MAP_BYTES;
+    const bool universal = used==0x14600 &&
+        (nrio_update_crc32(UINT32_MAX,replacement,used)^UINT32_MAX)==0x007b460au;
+    if (growing && (!universal || !root || !snapshot || mapped_compact ||
+                    boot.kind!=NRIO_BOOT_PATCHED || boot.address!=0x20000 ||
+                    mapped_blocks!=5 || nrio_recovery_pages_per_block()!=128)) {
         nrio_disk_panel("Safe mode unchanged", "Replacement is too large.\nUse a smaller compatible ROM.\nNo changes made.", true);
         region_report("%s\n", "Replacement exceeds the live\nROM's verified mapping.");
         goto done;
     }
 
+    if (growing) mapped_blocks=(used+MAP_BYTES-1)/MAP_BYTES;
+    const bool check_layout=mapped_compact || growing;
+    layout.mapped_count=mapped_blocks;
     uint32_t *mapped = layout.route.primary_map;
     for (uint32_t i = 0; i < mapped_blocks; ++i) {
         uint32_t address;
         if (!read_mapping(NRIO_RAW_PRIMARY_TABLE, i * MAP_BYTES, &address) ||
             !full_map_entry(address, info->sectors) ||
+            (growing && address != 0x20000+i*MAP_BYTES) ||
             (mapped_compact && (address < 0x20000 || address >= SAFE_LIMIT)) ||
             address < 0x18000 || (address >= NRIO_RAW_SECONDARY_TABLE && address < 0x50000)) {
             nrio_disk_panel("Safe mode unchanged", "The ROM map leaves the\nsafe-mode area. Run Check Cart.\nNo changes made.", true);
@@ -1905,7 +1925,7 @@ static void install_safe_replacement(const char *root, const struct nrio_raw_inf
         mapped[i] = address;
     }
 
-    if (mapped_compact && !compact_layout(&layout, info->sectors, &layout.secondary_crc)) {
+    if (check_layout && !compact_layout(&layout, info->sectors, &layout.secondary_crc)) {
         nrio_disk_panel("Safe mode unchanged", "Cannot separate safe mode\nfrom the second boot route.\nRun Check Cart. No writes.", true);
         region_report("Secondary layout not verified.\n");
         goto done;
@@ -1952,6 +1972,8 @@ static void install_safe_replacement(const char *root, const struct nrio_raw_inf
         region_report("%s\n", "Could not allocate ROM buffers.");
         goto done;
     }
+    bool occupied=false;
+    uint32_t tail_crc=UINT32_MAX;
     uint32_t count = 0;
     for (uint32_t offset = 0; offset < verify_bytes; offset += SECTOR) {
         uint8_t live[SECTOR];
@@ -1965,12 +1987,12 @@ static void install_safe_replacement(const char *root, const struct nrio_raw_inf
         }
         if (offset >= used) continue;
         uint32_t bytes = used - offset < SECTOR ? used - offset : SECTOR;
-        if (mapped_compact && bytes > original_bytes &&
-            !blank(live + original_bytes, bytes - original_bytes) &&
-            memcmp(live + original_bytes, replacement + offset + original_bytes, bytes - original_bytes)) {
-            nrio_disk_panel("Safe mode unchanged", "Extra space contains data.\nUse a ROM no larger than\nthe current one. No writes.", true);
-            region_report("Occupied safe-mode padding.\n");
-            goto done;
+        if (check_layout && bytes>original_bytes) {
+            const uint8_t *tail=live+original_bytes;
+            unsigned extra=bytes-original_bytes;
+            tail_crc=nrio_update_crc32(tail_crc,tail,extra);
+            if (!blank(tail,extra) && memcmp(tail,replacement+offset+original_bytes,extra))
+                occupied=true;
         }
         if (!memcmp(live, replacement + offset, bytes)) continue;
         memcpy(expected + count * SECTOR, live, SECTOR);
@@ -1980,6 +2002,16 @@ static void install_safe_replacement(const char *root, const struct nrio_raw_inf
                                                      expected + count * SECTOR};
         ++count;
     }
+    // The archived 1118027E image retains 1,984 bytes from an older ROM.
+    // Check both the entire live ROM and exactly the bytes to be replaced.
+    // Never accept arbitrary nonblank padding or touch the later banner.
+    if (occupied && !(growing && stock_used==0x13e40 && boot.handoff==0x1118027e &&
+            (nrio_update_crc32(UINT32_MAX,original,stock_used)^UINT32_MAX)==0xc6701df2u &&
+            (tail_crc^UINT32_MAX)==0x544ae7a3u)) {
+        nrio_disk_panel("Safe mode unchanged","Extra space contains data.\nUse a smaller ROM. No writes.",true);
+        region_report("Occupied safe-mode padding.\n");
+        goto done;
+    }
     /* Diagnose cross-revision boot risk on the confirmation screen.
        A successful ROM write does not test the uDisk handoff. */
     char handoff_note[120];
@@ -1987,7 +2019,9 @@ static void install_safe_replacement(const char *root, const struct nrio_raw_inf
     uint32_t dest = word(replacement + 0x38);
     uint32_t incoming = safe_mode_payload_word(replacement + word(replacement + 0x30),
                                                dest, word(replacement + 0x3c));
-    if (mapped_compact) {
+    if (growing) {
+        warning = "Uses six mapped chunks.\nARM9 changes. Boot untested.\nKeep the block 0 backup.";
+    } else if (mapped_compact) {
         warning = "Replacing compact safe mode.\nBoot compatibility untested.\nKeep the block backup.\nUse B if unsure.";
     } else if (!incoming) {
         warning = "Replacement handoff unknown.\nBoot compatibility unverified.";
@@ -2010,7 +2044,7 @@ static void install_safe_replacement(const char *root, const struct nrio_raw_inf
     free(replacement);
     replacement = NULL;
     run_plan(root, info, snapshot, patches, count, bundled ? "Install universal safe mode" : "Install safe-mode replacement",
-             !mapped_compact, NULL, NULL, NULL, warning, PLAN_WRITE, mapped_compact ? &layout : NULL);
+             !check_layout, NULL, NULL, NULL, warning, PLAN_WRITE, check_layout ? &layout : NULL);
 
 done:
     free(patches);

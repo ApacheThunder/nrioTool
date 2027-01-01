@@ -36,6 +36,9 @@ if [ "$1" = --bundled ]; then
     python3 "$conversion_tests" "$bundle" "$tmp/check"
     exit 0
 fi
+if [ -n "${NRIO_FPGA_BLOCK0:-}" ]; then
+    python3 tests/fpga-block0.py "$NRIO_FPGA_BLOCK0" "$tmp/check" "${NRIO_UNIVERSAL_ROM:?Supply the universal safe-mode image}"
+fi
 if [ -n "${NRIO_LINKER_CAPTURE:-}" ]; then
     linker=$(realpath "$NRIO_LINKER_CAPTURE")
     (cd "$tmp" && ./check --linker "$linker" "$disk")

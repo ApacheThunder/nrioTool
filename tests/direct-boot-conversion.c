@@ -94,6 +94,7 @@ bool nand_program_page(u32 page, const u8 *in)
 }
 uint32_t nrio_recovery_pages_per_block(void) { return pages; }
 static unsigned fail_header_read;
+static bool fpga_anchors;
 bool nrio_recovery_read(uint32_t sector, uint32_t count, void *out)
 {
     if (fail_final_lba && erases && sector == fail_final_lba) {
@@ -102,6 +103,12 @@ bool nrio_recovery_read(uint32_t sector, uint32_t count, void *out)
     }
     if (sector == 0x80000 / SECTOR_SIZE && fail_header_read && !--fail_header_read)
         return false;
+    // The secondary ARM7 code is outside the capture. Its header defines
+    // this range, and classification uses the known secondary header.
+    if (fpga_anchors && sector==0x16f800/SECTOR_SIZE && count==1) {
+        memset(out,255,SECTOR_SIZE);
+        return true;
+    }
     assert(sector + count <= END / SECTOR_SIZE);
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t at = sector + i;
@@ -1496,8 +1503,62 @@ static void manual_disk_replay(const char *safe, const char *disk)
     puts("PASS unfamiliar cart manual review, changed source, cancel, map preservation and verified XuluDisk on both geometries");
 }
 
+// Private interleaved block 0 plus two backup.info anchors. This test
+// exercises mapped replacement, not execution of the missing secondary.
+static int fpga_replay(const char *path, const char *replacement)
+{
+    fpga_anchors=true;
+    pages=128;
+    struct nrio_raw_info info={0x200000,NRIO_RAW_WORKSPACE_BYTES,0x2514d3ec};
+    memset(before,255,sizeof before);
+    FILE *f=fopen(path,"rb");
+    assert(f && fread(before,1,info.workspace_bytes,f)==info.workspace_bytes);
+    for (unsigned i=0;i<2;i++)
+        assert(fread(before+raw_offset(i?0x80000:0x40000),1,512,f)==512);
+    assert(fgetc(f)==EOF && !fclose(f));
+    assert(!mkdir("fpga",0777));
+    copy_image(replacement,"fpga/safe-replacement.nds");
+    reset(true,false);
+    // Valid aligned secondary entry pointing into the proposed sixth chunk.
+    memcpy(flash+raw_offset(0x40000+4),flash+raw_offset(0x8000+5*4),4);
+    nrio_install_region("fpga",&info,snapshot_buffer,false,false);
+    assert(!erases && !backup_ready);
+    const unsigned damage[]={0x8000+5*4,0x33e41,0x34010,0x20000+0x300,0x40000};
+    for (unsigned i=0;i<sizeof damage/sizeof *damage;i++) {
+        reset(true,false);
+        flash[raw_offset(damage[i])]^=1;
+        nrio_install_region("fpga",&info,snapshot_buffer,false,false);
+        assert(!erases && !backup_ready);
+        reset(true,false);
+        change_after_confirm=raw_offset(damage[i]);
+        nrio_install_region("fpga",&info,snapshot_buffer,false,false);
+        assert(!erases && backup_ready && !change_after_confirm);
+    }
+    reset(false,false);
+    nrio_install_region("fpga",&info,snapshot_buffer,false,false);
+    assert(!erases && backup_ready && !memcmp(before,flash,STORAGE));
+    reset(true,false);
+    nrio_install_region("fpga",&info,snapshot_buffer,false,false);
+    assert(erases==1 && !erase_order[0] && backup_ready);
+    assert(!memcmp(before,flash,raw_offset(0x20000)));
+    assert(!memcmp(before+raw_offset(0x34600),flash+raw_offset(0x34600),PAGE_SIZE-0x600));
+    assert(!memcmp(before+raw_offset(0x34800),flash+raw_offset(0x34800),STORAGE-raw_offset(0x34800)));
+    assert(nrio_inspect_boot(0x8000,info.sectors).handoff==NRIO_HANDOFF_DUAL);
+    f=fopen(replacement,"rb");
+    for (unsigned i=0;i<0x14600;i+=512) {
+        assert(f && fread(work,1,512,f)==512);
+        assert(!memcmp(work,flash+raw_offset(0x20000+i),512));
+    }
+    assert(!fclose(f));
+    nrio_install_region("fpga",&info,snapshot_buffer,false,false);
+    assert(erases==1);
+    puts("PASS FPGA DS-Linker sixth chunk, occupied tail, changed maps, cancellation and retry");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc==4 && !strcmp(argv[1],"--fpga")) return fpga_replay(argv[2],argv[3]);
     if (argc==4 && !strcmp(argv[1],"--manual")) {
         manual_disk_replay(argv[2],argv[3]);
         return 0;
