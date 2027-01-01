@@ -288,8 +288,10 @@ int FileBrowser() {
 		puts("Previous save writeback failed.\nPower off and retry.");
 		for (;;) swiWaitForVBlank();
 	}
+	XULU_STEP("Loading file handlers...");
 	vector<string> extensionList=argsGetExtensionList();
     if (dsiMode) extensionList.push_back(".app");
+    XULU_STEP("Opening file browser...");
     string selected;
 	while(1) {
 		bool dsOnce=false, gba=false;

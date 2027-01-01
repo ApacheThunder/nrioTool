@@ -277,7 +277,12 @@ static bool pending(void *p, bool *exists)
     while (i<n && i<512 && !c->owner.bytes[i]) ++i;
     if (i==n || i==512) {
         if ((c->owner.size!=0 && c->owner.size!=512) ||
-            !same_record(c) || unlink(journal)) return false;
+            !same_record(c)) return false;
+        // A completed stock record is idle. Deleting it on first boot can
+        // trigger a full FAT block rewrite before the browser ever opens.
+        bool staged;
+        if (!regular_or_missing(JOURNAL_PATH ".xulu-new",&staged) || staged)
+            return false;
         c->bound=false;
         *exists=false;
     }
@@ -404,11 +409,25 @@ static bool retry_changed(void *p, const void *wanted, const void *actual, size_
 
 #endif
 
+// Accept only the two stock completion markers. Recheck immediately
+// before a new game takes ownership. Startup and previews never consume one.
+static bool journal_available(bool consume)
+{
+    struct stat st;
+    if (stat(journal,&st)) return errno==ENOENT;
+    if (!S_ISREG(st.st_mode) || (st.st_size!=0 && st.st_size!=512)) return false;
+    static const uint8_t zeros[512]={0};
+    if (!matches_file(journal,zeros,st.st_size,NULL)) return false;
+    if (!consume) return true;
+    return matches_file(journal,zeros,st.st_size,NULL) && !unlink(journal);
+}
+
 static bool create_record(const uint8_t *record, size_t bytes)
 {
     bool found;
-    return bytes && regular_or_missing(journal,&found) && !found &&
-           regular_or_missing(JOURNAL_PATH ".xulu-old",&found) && !found &&
+    return bytes && regular_or_missing(JOURNAL_PATH ".xulu-old",&found) && !found &&
+           regular_or_missing(JOURNAL_PATH ".xulu-new",&found) && !found &&
+           journal_available(true) && regular_or_missing(journal,&found) && !found &&
            publish_file(journal,record,bytes,false);
 }
 
@@ -470,7 +489,8 @@ static bool open_banks(struct bank_device *d, struct bank_pair *pair)
 // Only for staging a new launch. A pending save still requires real bank data.
 static bool first_bank_launch(void)
 {
-    const char *blockers[] = {journal, JOURNAL_PATH ".xulu-old", JOURNAL_PATH ".xulu-new",
+    if (!journal_available(false)) return false;
+    const char *blockers[] = {JOURNAL_PATH ".xulu-old", JOURNAL_PATH ".xulu-new",
                               "fat:/dsystem/BANKNEW.TMP", "fat:/dsystem/X4NEW20.TMP"};
     for (unsigned i=0; i<sizeof(blockers)/sizeof(*blockers); ++i) {
         bool exists;
@@ -786,7 +806,7 @@ bool irai_preview_storage(const char *path, const struct xulu_sram_bus *bus,
     struct bank_device d;
     struct bank_pair pair;
     bool present;
-    if (!regular_or_missing(journal,&present) || present ||
+    if (!journal_available(false) ||
         !regular_or_missing(JOURNAL_PATH ".xulu-old",&present) || present ||
         !regular_or_missing(JOURNAL_PATH ".xulu-new",&present) || present ||
         !open_banks(&d,&pair) || !read_bank_image(path,image) ||
@@ -883,7 +903,7 @@ bool irai_restore_banks(const uint8_t *image, const char *path)
     struct bank_device d;
     struct bank_pair pair,confirmed;
     bool found;
-    if (!image || !regular_or_missing(journal,&found) || found ||
+    if (!image || !journal_available(false) ||
         !regular_or_missing(JOURNAL_PATH ".xulu-old",&found) || found ||
         !regular_or_missing(JOURNAL_PATH ".xulu-new",&found) || found ||
         !bw_clean_target(names.dsi) || !bw_clean_target(BANK_OVERLAY) ||
@@ -936,7 +956,7 @@ bool irai_restore_banks(const uint8_t *image, const char *path)
         matches_file(BANK_OVERLAY,image,BANK_BYTES,NULL) &&
         open_banks(&d,&confirmed) && !memcmp(&pair,&confirmed,sizeof(pair)) &&
         verified_overlay(&confirmed) && matches_file(source,save,BANK_SAVE_BYTES,NULL) &&
-        regular_or_missing(journal,&found) && !found;
+        journal_available(false);
     if (ok) {
         XULU_STEP("Restoring DSi save...");
         ok=bank_restore(&d,&pair,save,check);
