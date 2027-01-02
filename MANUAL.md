@@ -586,6 +586,14 @@ This checks the shared driver and formatter, builds local DS binaries,
 compares the embedded files and runs disposable tests. It never publishes
 files or opens a physical reader. Omit `--emulator` for the DS projects alone.
 
+The default **development** selection checks the marker and checksum in
+`../XuluMenu/XuluDisk.nds`. For the reviewed **historical** image, add
+`--firmware historical` to the verification command. With `--build` it
+runs `make release-firmware` and bundles `data/release/XuluDisk.nds`.
+The historical image must match the pinned SHA-256. Use the same
+`--firmware` selection with `tools/package-xulu.py`. Both tools compare
+the embedded firmware byte for byte against the selected file.
+
 Use `--sources-only` for a quick comparison. If the formatter changed,
 run `python3 tools/sync-disk-format.py ../nrioTool` from XuluMenu first.
 Add `--sync` to the verification command to update the listed common sources

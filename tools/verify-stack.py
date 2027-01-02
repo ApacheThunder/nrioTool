@@ -56,6 +56,7 @@ def main():
     parser.add_argument('--sync',action='store_true',help='Refresh clean mirrored sources only')
     parser.add_argument('--build',action='store_true',help='Build local menus, disk and nrioTool before testing')
     parser.add_argument('--sources-only',action='store_true')
+    parser.add_argument('--firmware',choices=['development','historical'],default='development')
     args=parser.parse_args()
     menu=args.menu.resolve(strict=True)
     emulator=args.emulator.resolve(strict=True) if args.emulator else None
@@ -67,11 +68,17 @@ def main():
     package=runpy.run_path(str(TOOLS/'package-xulu.py'))
     package['verify_driver'](ROOT,VENDOR)
     if args.sources_only: return
+    disk=package['firmware_path'](menu,args.firmware)
     if args.build:
         run(menu,'make','all')
-        run(ROOT,'make',f'NRIO_XULUDISK_FILE={menu/"XuluDisk.nds"}')
+        if args.firmware=='historical':
+            run(menu,'make','release-firmware')
+        run(ROOT,'make',f'NRIO_XULUDISK_FILE={disk}')
     files=package['nitro_files']((ROOT/'nrioTool.nds').read_bytes())
-    for name,embedded in [('xmenu.dat','xmenu.dat'),('xulumenu.dsi','xulumenu.dsi'),('XuluDisk.nds','XuluDisk-063.nds')]:
+    if 'XuluDisk-063.nds' not in files:
+        raise ValueError('No bundled XuluDisk. Run again with --build.')
+    package['verify_disk'](menu,args.firmware,files['XuluDisk-063.nds'])
+    for name,embedded in [('xmenu.dat','xmenu.dat'),('xulumenu.dsi','xulumenu.dsi')]:
         if files[embedded] != (menu/name).read_bytes():
             raise ValueError('Bundled file differs: '+name)
     run(ROOT,sys.executable,'tests/bank-bundle.py')
@@ -81,7 +88,7 @@ def main():
     if emulator:
         run(emulator,'bash','tools/ncard/format-test.sh')
         run(emulator,'bash','tools/ncard/test.sh')
-    print('Development stack verified')
+    print('Stack verified with '+args.firmware+' firmware')
 
 
 if __name__=='__main__':

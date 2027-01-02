@@ -16,8 +16,11 @@ def pack_gm9(raw):
     return b"NRIOGM01" + pack("<2I", len(raw), zlib.crc32(raw)) + zlib.compress(raw, 9)
 
 
+HISTORICAL_SHA256 = "cc2e50b2d88c00cb86310b288a1c3cca95215d9a631c9fcda33a2e40c1560b30"
+
+
 def check_disk(image):
-    if hashlib.sha256(image).hexdigest() == "cc2e50b2d88c00cb86310b288a1c3cca95215d9a631c9fcda33a2e40c1560b30":
+    if hashlib.sha256(image).hexdigest() == HISTORICAL_SHA256:
         return
     if not (512 <= len(image) <= 0xc0000 and image[0x12] == 0 and
             unpack_from("<II", image, 0x80) == (len(image), 512) and

@@ -11,7 +11,28 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
-check_disk = runpy.run_path(str(ROOT / "prepare_nitrofs.py"))["check_disk"]
+firmware = runpy.run_path(str(ROOT / "prepare_nitrofs.py"))
+check_disk = firmware["check_disk"]
+
+
+def firmware_path(menu, kind):
+    if kind == "development":
+        return menu / "XuluDisk.nds"
+    if kind == "historical":
+        return menu / "data/release/XuluDisk.nds"
+    raise ValueError("Unknown firmware selection")
+
+
+def verify_disk(menu, kind, embedded):
+    path = firmware_path(menu, kind)
+    image = path.read_bytes()
+    check_disk(image)
+    historical = hashlib.sha256(image).hexdigest() == firmware["HISTORICAL_SHA256"]
+    if historical != (kind == "historical"):
+        raise ValueError(f"Wrong firmware type for {kind}: {path}")
+    if embedded != image:
+        raise ValueError(f"Embedded firmware differs from {path}. Rebuild nrioTool with NRIO_XULUDISK_FILE={path}")
+    print(f"Verified {kind} XuluDisk {hashlib.sha256(image).hexdigest()}")
 
 
 def digest(data):
@@ -75,7 +96,7 @@ def verify_links(entries):
                 raise ValueError(f'Missing packaged link in {name}: {target}')
 
 
-def package(menu, output):
+def package(menu, output, kind="development"):
     vendor = ROOT / "XuluMenu"
     common = verify_driver(ROOT, vendor)
     shared = ["arm9/source/native/bank-patch.c", "arm9/source/native/bank-resources.inc", "data/apfix.pck", "tools/build-apfix.py", "arm9/source/ui-compact.h", "third_party/nds-bootstrap/LICENSE", "common/retail-nand.h", "common/twl-native-boot.h", "common/ar.h", "bootloader/load.ld", "bootloader/source/boot.c", "bootloader/source/retail_map.h",
@@ -100,9 +121,7 @@ def package(menu, output):
     if "XuluDisk-063.nds" not in files:
         raise ValueError("Rebuild nrioTool with NRIO_XULUDISK_FILE set to the standalone XuluDisk.nds")
     disk = files["XuluDisk-063.nds"]
-    check_disk(disk)
-    if disk != (menu / "XuluDisk.nds").read_bytes():
-        raise ValueError("Embedded firmware differs from the standalone XuluDisk.nds")
+    verify_disk(menu, kind, disk)
     gm9 = (ROOT / "nrioFiles/GM9Nrio.nds").read_bytes()
     packed = files["GM9Nrio.z"]
     header = struct.pack("<8sII", b"NRIOGM01", len(gm9), zlib.crc32(gm9))
@@ -150,5 +169,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("menu", type=Path, help="built standalone XuluMenu checkout")
     parser.add_argument("output", type=Path, help="new archive path")
+    parser.add_argument("--firmware", choices=("development", "historical"), default="development")
     args = parser.parse_args()
-    package(args.menu, args.output)
+    package(args.menu, args.output, args.firmware)
